@@ -1,3 +1,4 @@
+import { MobileEmptyState } from "./MobileEmptyState";
 import { useRef, useState } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { errorMessage } from "../../src/bridge";
@@ -5,7 +6,7 @@ import { Button } from "../components/button";
 import { Input } from "../components/input";
 import { useIsMobile } from "../../src/hooks/use-mobile";
 import { useScrollOverflow } from "../hooks/use-scroll-overflow";
-import { propertyIconGroups } from "./property-icon-options";
+import { propertyIconGroups } from "./property-icon-groups";
 import "./note-properties.css";
 
 export function PropertyIconPicker({ id, selected, ready, readError, disabled, onRetry, onSave, onSelect }: {
@@ -45,6 +46,7 @@ export function PropertyIconPicker({ id, selected, ready, readError, disabled, o
 export function IconOptions({ selected, disabled, onSelect, autoFocus, query: sharedQuery }: {
   selected?: string; disabled: boolean; onSelect: (value: string) => void; autoFocus?: boolean; query?: string;
 }) {
+  const smallScreen = useIsMobile();
   const [localQuery, setLocalQuery] = useState("");
   const query = sharedQuery ?? localQuery;
   const needle = query.trim().toLowerCase();
@@ -65,7 +67,7 @@ export function IconOptions({ selected, disabled, onSelect, autoFocus, query: sh
           </Button>;
         })}</div>
       </div>)}
-      {!groups.length && <p role="status" className="px-1 py-2 text-secondary">没有匹配的图标</p>}
+      {!groups.length && (smallScreen ? <MobileEmptyState role="status" kind="loupe" title="没有匹配的图标" description="试试其他关键词。" /> : <p role="status" className="px-1 py-2 text-secondary">没有匹配的图标</p>)}
     </div>
   </div>;
 

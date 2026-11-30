@@ -681,10 +681,7 @@ export class BrowserVault {
     return { notes, nextCursor, coverage: snapshot.coverage, filterCounts, recentQuickFilterTags, quickFilterTagCounts };
   }
 
-  private async attachment(selected: Binding, params: Record<string, unknown>): Promise<unknown> {
-    this.invalidateSnapshot();
-    const name = checkString(params.name, "name");
-    if (!name || /[/\\]/.test(name) || name.includes("\0")) throw new BrowserVaultError("INVALID_ATTACHMENT", "图片名称不能包含目录。");
+  private async decodeAttachment(params: Record<string, unknown>) {
     let bytes: Uint8Array;
     try {
       const base64 = checkString(params.base64, "base64");
@@ -698,6 +695,25 @@ export class BrowserVault {
     if (type.extension === "heic") throw new BrowserVaultError("UNSUPPORTED_ATTACHMENT", "此浏览器无法可靠读取 HEIC 或 HEIF 图片，请先转换为 PNG 或 JPEG。");
     try { await this.decodeImage(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: type.mime })); }
     catch { throw new BrowserVaultError("INVALID_ATTACHMENT", "无法解码这张图片，请重新选择有效的 PNG、JPEG、GIF 或 WebP 图片。"); }
+    return { bytes, extension: type.extension };
+  }
+
+  private async attachment(selected: Binding, params: Record<string, unknown>): Promise<unknown> {
+    this.invalidateSnapshot();
+    const name = checkString(params.name, "name");
+    if (!name || /[/\\]/.test(name) || name.includes("\0")) throw new BrowserVaultError("INVALID_ATTACHMENT", "图片名称不能包含目录。");
+    let content: Blob | Uint8Array;
+    let extension: string;
+    if (params.file instanceof Blob && /\.dng$/i.test(name)) {
+      const { isDngFile } = await import('./dng-file');
+      if (!await isDngFile(params.file)) throw new BrowserVaultError("INVALID_ATTACHMENT", "无法识别这张 DNG 原片。");
+      content = params.file;
+      extension = "dng";
+    } else {
+      const image = await this.decodeAttachment(params);
+      content = image.bytes;
+      extension = image.extension;
+    }
     return this.lock(`memocard:browser:vault:${selected.vaultId}`, async () => {
       const snapshot = await this.scan(selected);
       const id = params.noteId === undefined ? undefined : canonicalId(params.noteId);
@@ -706,13 +722,25 @@ export class BrowserVault {
       const note = snapshot.parsed.find(({ note }) => note.id === id)?.note;
       if (note?.deletedAt) throw new BrowserVaultError("NOTE_DELETED", "此笔记已删除，无法导入图片。");
       const notePath = note?.relativePath ?? this.newNotePath(params.notePath, id ?? "new", snapshot);
-      const relativePath = `assets/${createId()}.${type.extension}`;
+      const filename = `${createId()}.${extension}`;
+      const relativePath = `assets/${filename}`;
       await this.active(selected);
-      await selected.handle.getDirectoryHandle("assets", { create: true });
-      const file = await fileAt(selected.handle, relativePath, "assets", true);
-      const stream = await file.createWritable({ mode: "exclusive" });
-      try { await stream.write(bytes); await this.active(selected); await stream.close(); }
-      catch (error) { await stream.abort().catch(() => undefined); throw error; }
+      const assets = await selected.handle.getDirectoryHandle("assets", { create: true });
+      const file = await assets.getFileHandle(filename, { create: true });
+      let stream: BrowserWritable | undefined;
+      try {
+        stream = await file.createWritable({ mode: "exclusive" });
+        await stream.write(content);
+        await this.active(selected);
+        await stream.close();
+      } catch (error) {
+        await stream?.abort().catch(() => undefined);
+        try {
+          const current = await assets.getFileHandle(filename);
+          if (await current.isSameEntry(file) && (await current.getFile()).size === 0) await assets.removeEntry(filename);
+        } catch { /* The placeholder may already have been removed. */ }
+        throw error;
+      }
       return { relativePath, markdownPath: "../".repeat(notePath.split("/").length - 1) + relativePath, notePath };
     });
   }
@@ -724,8 +752,14 @@ export class BrowserVault {
     this.requireBinding(context, expectedBinding);
     await this.active(context);
     safeParts(path, this.compatible ? "vault" : "assets");
-    if (!/\.(png|jpe?g|webp|gif|heic|heif)$/i.test(path)) throw new BrowserVaultError("PATH_NOT_ALLOWED", "只允许读取笔记库中的图片附件。");
+    if (!/\.(png|jpe?g|webp|gif|heic|heif|dng)$/i.test(path)) throw new BrowserVaultError("PATH_NOT_ALLOWED", "只允许读取笔记库中的图片附件。");
     const file = await (await fileAt(context.handle, path, this.compatible ? "vault" : "assets")).getFile();
+    if (/\.dng$/i.test(path)) {
+      const { dngPreview } = await import('./dng-preview');
+      const preview = await dngPreview(file);
+      this.requireBinding(context, expectedBinding);
+      return preview;
+    }
     if (file.size > 20 * 1024 * 1024) throw new BrowserVaultError("INVALID_ATTACHMENT", "图片超过 20 MB。");
     const bytes = new Uint8Array(await file.arrayBuffer());
     const { imageType } = await import('./browser-image-type');
@@ -824,7 +858,7 @@ export class BrowserVault {
           if (name.startsWith(".")) continue;
           const path = parent + name;
           if (child.kind === "directory") await walk(child, path + "/");
-          else if (/\.(png|jpe?g|webp|gif|heic|heif)$/i.test(path)) paths.push(path);
+          else if (/\.(png|jpe?g|webp|gif|heic|heif|dng)$/i.test(path)) paths.push(path);
         }
       };
       await walk(selected.handle);

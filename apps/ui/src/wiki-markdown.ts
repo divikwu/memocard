@@ -16,7 +16,7 @@ export function wikiMarkdown() {
         for (const match of text.matchAll(/(!?)\[\[([^\]\n]+)\]\]/g)) {
           nodes.push({ type: "text", value: text.slice(offset, match.index) });
           const [target, label] = splitWikiTarget(match[2]);
-          if (match[1] && /\.(png|jpe?g|webp|gif|heic|heif)$/i.test(target)) nodes.push({ type: "image", url: `memocard-wiki:${encodeURIComponent(target)}`, alt: label ?? target });
+          if (match[1] && /\.(png|jpe?g|webp|gif|heic|heif|dng)$/i.test(target)) nodes.push({ type: "image", url: `memocard-wiki:${encodeURIComponent(target)}`, alt: label ?? target });
           else if (!match[1]) nodes.push({ type: "link", url: `memocard-wiki:${encodeURIComponent(target)}`, children: [{ type: "text", value: label ?? target }] });
           else nodes.push({ type: "text", value: match[0] });
           offset = match.index! + match[0].length;

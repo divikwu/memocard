@@ -1,7 +1,8 @@
+import { pickImages } from "../pick-images";
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import type { Note } from '@memocard/contracts';
-import { errorMessage, request, type Attachment, type Draft } from '../bridge';
+import { errorMessage, request, type Draft } from '../bridge';
 import { createId } from '../uuid';
 import { inlineTags, normalizePropertyTag } from '../inline-tags';
 import { commitQuickCapture } from '../quick-capture-operation';
@@ -173,12 +174,14 @@ export function useQuickCapture({vaultId, draftScope, vaultBinding, rootNotes, t
     working.current=true; setBusy(true); setError('');
     try {
       const current=captureCurrent.current;
-      const image=await request<Attachment | null>('pickImage', {noteId:current.id,notePath:current.relativePath,vaultId,...(vaultBinding ? {vaultBinding} : {})});
-      if (image && mounted.current) {
+      const {attachments,errors}=await pickImages({noteId:current.id,notePath:current.relativePath,vaultId,...(vaultBinding ? {vaultBinding} : {})});
+      if (!mounted.current) return;
+      if (attachments.length) {
         const latest=captureCurrent.current;
-        const next={...latest,relativePath:image.notePath ?? latest.relativePath,images:[...latest.images,image]};
+        const next={...latest,relativePath:attachments[0].notePath ?? latest.relativePath,images:[...latest.images,...attachments]};
         changeCapture(next);
       }
+      if (errors.length) setError(errors.join('\n'));
     } catch(cause) {if(mounted.current)setError(errorMessage(cause));}
     finally {working.current=false; if(mounted.current)setBusy(false);}
   }

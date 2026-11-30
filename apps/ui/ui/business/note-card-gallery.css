@@ -1,6 +1,6 @@
 .ui-note-card-cover img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
 .ui-note-card-cover:not([data-image-state="loaded"]) img { visibility: hidden; }
-.ui-card-gallery { position: relative; z-index: 1; min-width: 0; overflow: hidden; border-radius: var(--radius-item); pointer-events: auto; }
+.ui-card-gallery { position: relative; z-index: 1; min-width: 0; overflow: hidden; border-radius: var(--radius-card); pointer-events: auto; }
 .ui-card-gallery [data-slot="carousel-content"], .ui-gallery-slide { width: 100%; height: 100%; }
 .ui-card-gallery [data-slot="carousel-content"] { touch-action: pan-y pinch-zoom; }
 .ui-note-cover-slot > [role="alert"] { position: relative; z-index: 1; pointer-events: auto; }

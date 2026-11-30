@@ -46,6 +46,10 @@ export const utilities = [...source.matchAll(/@utility ([\w-]+)\s*\{/g)].map(([,
 }));
 
 const projectColors = new Set([
+  "--color-fill-subtle",
+  "--color-background-collection",
+  "--color-background-action",
+  "--color-control-selected",
   "--color-background-control",
   "--color-background-glass",
   "--color-background-selection",

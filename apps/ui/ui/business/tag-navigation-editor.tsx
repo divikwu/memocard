@@ -1,3 +1,5 @@
+import { useIsMobile } from "../../src/hooks/use-mobile";
+import { MobileEmptyState } from "./MobileEmptyState";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Collapsible } from "@base-ui/react/collapsible";
 import { defaultRangeExtractor, observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
@@ -59,6 +61,7 @@ export function EmojiPicker({ selected, disabled, onSelect, autoFocus = false, s
   const [category, setCategory] = useState("smileys_people");
   const custom = query.trim();
   const needle = custom.toLocaleLowerCase();
+  const smallScreen = useIsMobile();
   const customEmoji = isSingleEmoji(custom);
   const items = useMemo(() => needle
     ? Object.values(emojis).flat().filter(item => nativeEmoji(item.u) === custom || item.n.some(name => name.toLocaleLowerCase().includes(needle)))
@@ -112,13 +115,13 @@ export function EmojiPicker({ selected, disabled, onSelect, autoFocus = false, s
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedRow(null); }}>
       {rows.getVirtualItems().flatMap(({ index }) => items.slice(index * columns, (index + 1) * columns).map((item, column) => {
         const emoji = nativeEmoji(item.u);
-        return <Button key={item.u} type="button" size={embedded ? "icon-sm" : "icon"} variant="ghost" className={cn("text-xl", selected === emoji && "bg-control")}
+        return <Button key={item.u} type="button" size={embedded ? "icon-sm" : "icon"} variant="ghost" className="text-xl aria-pressed:bg-control-selected"
           style={{ gridRow: index + 1, gridColumn: column + 1 }} aria-label={item.n.join("、")} aria-pressed={selected === emoji} disabled={disabled}
           onFocus={() => setFocusedRow(index)} onClick={() => onSelect(emoji)}><span className="ui-sidebar-emoji">{emoji}</span></Button>;
       }))}
     </div>
-    {!items.length && !customEmoji && <p role="status" className="text-sm text-secondary">没有匹配的 Emoji</p>}
-    <TooltipProvider><div role="group" aria-label="Emoji 分类" className="ui-sidebar-emoji-categories">{Object.entries(categories).map(([key, { label, icon }]) => <Tooltip key={key}><TooltipTrigger render={<Button type="button" size={embedded ? "icon-sm" : "icon"} variant="ghost" className={cn("text-icon-secondary", category === key && !needle && "bg-control text-primary")} aria-label={`Emoji 分类：${label}`} aria-pressed={category === key && !needle} disabled={disabled} onClick={() => { setCategory(key); setQuery(""); }}><HugeiconsIcon icon={icon} strokeWidth={2} aria-hidden="true" /></Button>} /><TooltipContent>{label}</TooltipContent></Tooltip>)}</div></TooltipProvider>
+    {!items.length && !customEmoji && (smallScreen ? <MobileEmptyState role="status" kind="loupe" title="没有匹配的 Emoji" description="试试其他关键词，或直接输入 Emoji。" /> : <p role="status" className="text-sm text-secondary">没有匹配的 Emoji</p>)}
+    <TooltipProvider><div role="group" aria-label="Emoji 分类" className="ui-sidebar-emoji-categories">{Object.entries(categories).map(([key, { label, icon }]) => <Tooltip key={key}><TooltipTrigger render={<Button type="button" size={embedded ? "icon-sm" : "icon"} variant="ghost" className="text-icon-secondary aria-pressed:bg-control-selected aria-pressed:text-primary" aria-label={`Emoji 分类：${label}`} aria-pressed={category === key && !needle} disabled={disabled} onClick={() => { setCategory(key); setQuery(""); }}><HugeiconsIcon icon={icon} strokeWidth={2} aria-hidden="true" /></Button>} /><TooltipContent>{label}</TooltipContent></Tooltip>)}</div></TooltipProvider>
   </section>;
 }
 

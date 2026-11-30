@@ -2,6 +2,8 @@ import type { ComponentType, ComponentProps, SVGProps } from "react";
 import { useEffect, useRef, useState } from 'react';
 import type { NoteProperty, PropertyChange } from '@memocard/contracts';
 import { Combobox } from '@base-ui/react/combobox';
+import { useIsMobile } from "./hooks/use-mobile";
+import { MobileEmptyState } from "@ui/business/MobileEmptyState";
 import PropertyOptionList from './PropertyOptionList';
 import { ChoicePill } from './ChoicePill';
 
@@ -19,6 +21,7 @@ function normalizeOptionName(value:string) {
 }
 
 function ChoicePropertyEditor({property, busy, error, fixedOptions = false, onSave}: {fixedOptions?:boolean; property:NoteProperty; busy:boolean; error:string; onSave:(change:PropertyChange, keepOpen?:boolean)=>Promise<void>}) {
+  const mobile = useIsMobile();
   const multiple = property.type === 'multiSelect';
   const [options, setOptions] = useState(property.options ?? []);
   const [selected, setSelected] = useState(Array.isArray(property.value) ? property.value : property.value ? [String(property.value)] : []);
@@ -91,7 +94,9 @@ function ChoicePropertyEditor({property, busy, error, fixedOptions = false, onSa
             deleteDescription={`将从库内所有「${property.name}」属性中删除此选项及对应已选值，其他属性和标签保留。`} /> }
         </div>}
       </PropertyOptionList>
-      {!candidates.length && name && <p className="note-tag-hint text-xs text-secondary">{fixedOptions ? '没有匹配的选项。' : '没有匹配的选项，名称最多 100 个字。'}</p>}
+      {mobile && !candidates.length && (fixedOptions || !name) ? <MobileEmptyState kind={name ? "loupe" : "drawer"}
+        title={name ? "没有匹配项" : "还没有选项"} description={name || fixedOptions ? "试试其他关键词。" : "输入名称即可创建。"} />
+        : !candidates.length && name && <p className="note-tag-hint text-xs text-secondary">{fixedOptions ? '没有匹配的选项。' : '没有匹配的选项，名称最多 100 个字。'}</p>}
     {error && <p role="alert" className="px-3 pb-2 text-sm text-error">{error}</p>}
       </div>
     </Combobox.Root>

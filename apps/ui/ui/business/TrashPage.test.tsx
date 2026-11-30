@@ -13,6 +13,7 @@ import { TooltipHints } from "../components/tooltip";
 let detach: (() => void) | undefined;
 const style = document.createElement("style");
 beforeEach(() => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   resetStorybookBridge();
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   style.textContent = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "trash.css"), "utf8");

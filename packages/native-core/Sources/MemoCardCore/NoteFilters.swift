@@ -38,7 +38,7 @@ func noteQuickFilters(_ note: Note) -> Set<NoteQuickFilter> {
             text = source.replacingCharacters(in: match.range, with: "\(source.substring(with: match.range(at: 1)))[\(label)](\(target))")
         }
     }
-    let images = #"(?i)!\[[^\]\n]*\]\([^)\n]+\)|!\[\[[^\]\n]+\.(?:png|jpe?g|webp|gif|heic|heif)(?:\|[^\]\n]*)?\]\]|<img\b[^>]*>"#
+    let images = #"(?i)!\[[^\]\n]*\]\([^)\n]+\)|!\[\[[^\]\n]+\.(?:png|jpe?g|webp|gif|heic|heif|dng)(?:\|[^\]\n]*)?\]\]|<img\b[^>]*>"#
     let links = text.replacingOccurrences(of: images, with: "", options: .regularExpression)
     var filters = Set<NoteQuickFilter>()
     if note.tags.isEmpty { filters.insert(.untagged) }

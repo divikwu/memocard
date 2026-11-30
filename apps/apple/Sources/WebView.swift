@@ -1,5 +1,8 @@
 import SwiftUI
 import WebKit
+#if os(iOS)
+import Combine
+#endif
 
 #if os(macOS)
 typealias PlatformWebRepresentable = NSViewRepresentable
@@ -22,6 +25,7 @@ struct WebView: PlatformWebRepresentable {
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         let view = WKWebView(frame: .zero, configuration: configuration)
         #if os(iOS)
+        coordinator.installInlineSegments(in: view)
         if #available(iOS 26.0, *) {
             view.scrollView.topEdgeEffect.style = .soft
             view.scrollView.bottomEdgeEffect.style = .soft
@@ -53,6 +57,46 @@ struct WebView: PlatformWebRepresentable {
         let host: NativeHost
         var loading: [ObjectIdentifier: Task<Void, Never>] = [:]
         #if os(iOS)
+        private var segmentsSubscription: AnyCancellable?
+        private var segmentsView: (UIView & UIContentView)?
+
+        func installInlineSegments(in webView: WKWebView) {
+            let store = host.nativeSurfaceStore
+            segmentsSubscription = store.state(for: "page-segments").$surface
+                .combineLatest(store.presentation.$value.map(\.webDialogOpen).removeDuplicates())
+                .sink { [weak self, weak webView] surface, dialogOpen in
+                    guard let self, let webView else { return }
+                    guard !dialogOpen, let surface, let anchor = surface.anchor,
+                          let items = surface.sections?.first?.actions,
+                          let selected = items.first(where: { $0.selected == true }) else {
+                        segmentsView?.removeFromSuperview()
+                        segmentsView = nil
+                        return
+                    }
+                    let scale: CGFloat = 1.125
+                    let configuration = UIHostingConfiguration {
+                        Picker(surface.title, selection: Binding(get: { selected.id }, set: { [weak host = self.host] id in
+                            host?.nativeAction(surface, id)
+                        })) {
+                            ForEach(items) { Text($0.title).tag($0.id) }
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(width: anchor.width / scale)
+                        .scaleEffect(scale)
+                    }.margins(.all, 0)
+                    let view: UIView & UIContentView
+                    if let existing = segmentsView {
+                        existing.configuration = configuration
+                        view = existing
+                    } else {
+                        view = configuration.makeContentView()
+                        segmentsView = view
+                        webView.scrollView.addSubview(view)
+                    }
+                    view.frame = CGRect(x: anchor.x, y: anchor.y, width: anchor.width, height: anchor.height)
+                }
+        }
+
         var scrollInsets = EdgeInsets()
         func applyScrollInsets(_ webView: WKWebView) {
             webView.callAsyncJavaScript("document.documentElement.style.setProperty('--ios-top', top + 'px'); document.documentElement.style.setProperty('--ios-bottom', bottom + 'px');", arguments: ["top": scrollInsets.top, "bottom": scrollInsets.bottom], in: nil, in: .page, completionHandler: nil)
@@ -90,10 +134,10 @@ struct WebView: PlatformWebRepresentable {
                         guard resource.path.hasPrefix(root.path + "/") else { throw URLError(.noPermissionsToReadFile) }
                         data = try await Task.detached(priority: .userInitiated) { try Data(contentsOf: resource) }.value
                     } else if url.scheme == "memocard-asset", url.host == "vault" {
-                        data = try await host.store.asset(relativePath: String(url.path.dropFirst()))
+                        data = try await host.store.webImage(relativePath: String(url.path.dropFirst()))
                     } else { throw URLError(.badURL) }
                     guard !Task.isCancelled else { return }
-                    let mime = ["html":"text/html", "js":"text/javascript", "css":"text/css", "json":"application/json", "woff2":"font/woff2", "svg":"image/svg+xml", "png":"image/png", "jpg":"image/jpeg", "jpeg":"image/jpeg", "webp":"image/webp", "gif":"image/gif", "heic":"image/heic", "heif":"image/heif"][url.pathExtension.lowercased()] ?? "application/octet-stream"
+                    let mime = ["html":"text/html", "js":"text/javascript", "css":"text/css", "json":"application/json", "woff2":"font/woff2", "svg":"image/svg+xml", "png":"image/png", "jpg":"image/jpeg", "jpeg":"image/jpeg", "webp":"image/webp", "gif":"image/gif", "heic":"image/heic", "heif":"image/heif", "dng":"image/jpeg"][url.pathExtension.lowercased()] ?? "application/octet-stream"
                     let response = URLResponse(url: url, mimeType: mime, expectedContentLength: data.count, textEncodingName: ["html", "js", "css"].contains(url.pathExtension) ? "utf-8" : nil)
                     urlSchemeTask.didReceive(response); urlSchemeTask.didReceive(data); urlSchemeTask.didFinish()
                 } catch { if !Task.isCancelled { urlSchemeTask.didFailWithError(error) } }

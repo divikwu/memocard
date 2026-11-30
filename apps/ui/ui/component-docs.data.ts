@@ -214,7 +214,7 @@ import { Popover, PopoverTrigger, PopoverContent,
   },
   select: {
     key: "select", name: "Select", description: "从预定义选项中选择表单值。Root 管理值与开关，Trigger 展示当前值，Content 中组合选项与分组。",
-    anatomy: ["Select：管理值、表单信息与选项数据。", "SelectTrigger / SelectValue：触发选择并展示当前标签，右侧展开图标统一使用 Hugeicons ChevronDownIcon。", "SelectContent / Group / Label / Item / Separator：定位选项与分组。弹层宽度为触发框宽度加两个 spacing-1（默认共 8px），保留 9rem 最小宽度；列表或分组四边使用 p-1（默认 4px），选项左右使用 px-2（默认 8px），选中标记参与行内布局；选项使用 list 默认的 rounded-item，默认 12px、None 时 0px；触发框使用 rounded-control 全圆角，None 模式也保持全圆角；弹层外框使用独立的 rounded-select-popover，默认 20px、None 时 0px。"],
+    anatomy: ["Select：管理值、表单信息与选项数据。", "SelectTrigger / SelectValue：触发选择并展示当前标签，右侧展开图标统一使用 Hugeicons ChevronDownIcon。", "SelectContent / Group / Label / Item / Separator：定位选项与分组。弹层宽度为触发框宽度加两个 spacing-1（默认共 8px），保留 9rem 最小宽度；列表或分组四边使用 p-1（默认 4px），选项左右使用 px-2（默认 8px），选中标记参与行内布局；选项使用 rounded-element，默认 8px、None 时 0px；触发框使用 rounded-control 全圆角，None 模式也保持全圆角；弹层外框使用rounded-popover，默认 12px、None 时 0px。"],
     practices: ["选项文本应清楚区分，表单字段提供可见名称。", "使用 items 提供值与标签映射，避免 Trigger 只显示内部值。", "对象值需要稳定比较逻辑；菜单操作不使用 Select 代替。"],
     props: [
       { name: "Select.value / defaultValue", type: "Value | Value[] | null", description: "Base UI Root 泛型属性：受控或初始值；数组用于 multiple 模式。" },

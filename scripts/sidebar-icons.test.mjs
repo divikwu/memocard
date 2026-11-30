@@ -5,19 +5,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { buildSidebarIcons } from "./generate-sidebar-icons.mjs";
+import { propertyIconGroups } from "../apps/ui/ui/business/property-icon-groups.ts";
+import { buildSidebarIcons, settingsSvgs } from "./generate-sidebar-icons.mjs";
 
 const assets = "apps/apple/Resources/Assets.xcassets";
 
-test("exports all ten Lucide sidebar icons with vector template metadata", async () => {
+test("exports navigation, tag and settings icons with vector template metadata", async () => {
   const directory = await mkdtemp(join(tmpdir(), "memocard-icons-test-"));
   try {
     await buildSidebarIcons({ outputRoot: directory });
     const names = await readdir(join(directory, assets));
-    assert.deepEqual(names.sort(), ["calendar", "chevron.right", "gearshape", "house", "link", "magnifyingglass", "note.text", "number", "photo", "xmark"].map(symbol => `Lucide-${symbol}.imageset`).sort());
+    assert.deepEqual(names.sort(), ["calendar", "right", "down", "home", "notebook", "hash", "search", ...Object.values(propertyIconGroups).flat().map(([name]) => `tag-${name}`)].map(symbol => `Sidebar-${symbol}.imageset`).concat([...Object.keys(settingsSvgs), "Vault-add", "Layout-cards", "Layout-list", "Collection-filter", "Property-sort"].map(name => `${name}.imageset`)).sort());
     for (const name of names) {
       const path = join(directory, assets, name);
-      assert.match(await readFile(join(path, "icon.svg"), "utf8"), /<svg[^>]*viewBox="0 0 24 24"[^>]*stroke="#000000"/);
+      assert.match(await readFile(join(path, "icon.svg"), "utf8"), /<svg[^>]*viewBox="0 0 24 24"/);
       assert.deepEqual(JSON.parse(await readFile(join(path, "Contents.json"), "utf8")), {
         images: [{ filename: "icon.svg", idiom: "universal" }],
         info: { author: "xcode", version: 1 },
@@ -32,8 +33,8 @@ test("check mode reports missing SVGs and metadata without creating directories"
   const directory = await mkdtemp(join(tmpdir(), "memocard-icons-test-"));
   try {
     await assert.rejects(buildSidebarIcons({ outputRoot: directory, check: true }), error => {
-      assert.match(error.message, /Lucide-house.imageset\/icon.svg/);
-      assert.match(error.message, /Lucide-house.imageset\/Contents.json/);
+      assert.match(error.message, /Sidebar-home.imageset\/icon.svg/);
+      assert.match(error.message, /Sidebar-home.imageset\/Contents.json/);
       assert.match(error.message, /Run pnpm icons:build/);
       return true;
     });
@@ -46,14 +47,14 @@ test("check mode preserves drifted SVGs and metadata; build repairs their conten
   try {
     const options = { outputRoot: directory };
     await buildSidebarIcons(options);
-    const paths = ["icon.svg", "Contents.json"].map(filename => join(directory, assets, "Lucide-house.imageset", filename));
+    const paths = ["icon.svg", "Contents.json"].map(filename => join(directory, assets, "Sidebar-home.imageset", filename));
     const expected = await Promise.all(paths.map(path => readFile(path, "utf8")));
     for (const path of paths) await writeFile(path, "manual change");
     const oldTime = new Date("2001-01-01T00:00:00Z");
     await Promise.all(paths.map(path => utimes(path, oldTime, oldTime)));
     const mtimes = await Promise.all(paths.map(async path => (await stat(path)).mtimeMs));
     await assert.rejects(buildSidebarIcons({ ...options, check: true }), error => {
-      for (const path of ["icon.svg", "Contents.json"]) assert.ok(error.message.includes(`Lucide-house.imageset/${path}`));
+      for (const path of ["icon.svg", "Contents.json"]) assert.ok(error.message.includes(`Sidebar-home.imageset/${path}`));
       return true;
     });
     assert.deepEqual(await Promise.all(paths.map(path => readFile(path, "utf8"))), ["manual change", "manual change"]);

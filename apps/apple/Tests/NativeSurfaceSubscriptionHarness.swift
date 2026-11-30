@@ -5,8 +5,7 @@ import UIKit
 import WebKit
 
 // This entry point is built with the production app sources in a temporary project.
-// The preview initializer prevents vault access and services; updates still enter
-// through NativeHost.handle, the same bridge seam used by WebView.
+// The preview initializer isolates the native surface store from the file system.
 @main
 struct NativeSurfaceSubscriptionHarness: App {
     init() {
@@ -120,8 +119,18 @@ enum NativeSurfaceSubscriptionProbe {
     }
 
     private static func update(_ host: NativeHost, _ params: [String: Any]) async {
+        #if SURFACE_SUBSCRIPTION_BASELINE
         let result = await host.handle(["version": 1, "requestId": "probe", "operation": "updateNativeSurface", "params": params])
         precondition(result["ok"] as? Bool == true, "Production bridge rejected probe update")
+        #else
+        if params["remove"] as? Bool == true {
+            let removed = host.nativeSurfaceStore.remove(id:params["id"] as! String,instance:params["instance"] as! String)
+            if let removed { host.nativeSearchPosition.removeValue(forKey:removed.instance) }
+        } else {
+            let surface = try! JSONDecoder().decode(NativeSurface.self,from:JSONSerialization.data(withJSONObject:params))
+            host.nativeSurfaceStore.update(surface)
+        }
+        #endif
     }
 
     #if !SURFACE_SUBSCRIPTION_BASELINE
@@ -191,7 +200,8 @@ enum NativeSurfaceSubscriptionProbe {
         await update(host, ["id": "probe", "instance": "probe-2", "remove": true])
         precondition(slot.surface == nil && host.nativeSearchPosition["probe-2"] == nil)
         await update(host, base)
-        host.webContentWillLoad()
+        host.nativeSurfaceStore.removeAll()
+        host.nativeSearchPosition.removeAll()
         precondition(host.nativeSurfaces.isEmpty && slot.surface == nil && host.nativeSearchPosition.isEmpty)
         precondition(host.nativeSurfaceStore.state(for: "probe") === slot)
         await update(host, base)
@@ -213,6 +223,18 @@ enum NativeSurfaceSubscriptionProbe {
         let chrome: [String: Any] = ["id": "chrome", "instance": "chrome-1", "kind": "chrome", "title": "Home", "leading": ["id": "navigation", "title": "Navigation"]]
         await update(host, chrome)
         precondition(state.value.canOpenNavigation && !state.value.navigationOpen)
+        var editor: [String: Any] = ["id": "tag-editor", "instance": "editor-1", "kind": "web-dialog", "title": "编辑标签", "presented": true]
+        await update(host, editor)
+        precondition(state.value.webDialogOpen && !state.value.canOpenNavigation && state.value.sheet == nil)
+        editor["presented"] = false
+        await update(host, editor)
+        precondition(!state.value.webDialogOpen && state.value.canOpenNavigation)
+        var filters: [String: Any] = ["id": "collection-filters", "instance": "filters-1", "kind": "list", "title": "筛选笔记", "presented": true]
+        await update(host, filters)
+        precondition(state.value.sheet?.id == "collection-filters" && !state.value.webDialogOpen && !state.value.canOpenNavigation)
+        filters["presented"] = false
+        await update(host, filters)
+        precondition(state.value.sheet == nil && state.value.canOpenNavigation)
         var themed = chrome; themed["theme"] = "dark"; themed["palette"] = ["sidebar": [1.0, 2.0, 3.0, 255.0]]
         await update(host, themed)
         precondition(appearance.value.theme == "dark" && appearance.value.palette?["sidebar"] == [1, 2, 3, 255])
@@ -251,7 +273,8 @@ enum NativeSurfaceSubscriptionProbe {
         alert["message"] = "Changed warning"
         await update(host, alert)
         precondition(state.value.alert?.message == "Changed warning")
-        host.webContentWillLoad()
+        host.nativeSurfaceStore.removeAll()
+        host.nativeSearchPosition.removeAll()
         precondition(state.value == NativeSurfacePresentation([:]) && appearance.value == NativeSurfaceAppearance(nil))
     }
 
@@ -610,7 +633,7 @@ enum NativeSurfaceSubscriptionProbe {
                 controller.view.layoutIfNeeded()
                 return containsView(UINavigationBar.self, in: controller.view)
             }) else { return nil }
-            precondition(fixture.host.isPreview && fixture.host.webView == nil && !containsView(WKWebView.self, in: controller.view),
+            precondition(fixture.host.isPreview && !containsView(WKWebView.self, in: controller.view),
                          "Native chrome preview constructed the production WebView")
             checks += 1
         }

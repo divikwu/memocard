@@ -223,7 +223,10 @@ final class ServiceHost {
             let selectedStore = store
             let generation = vaultGeneration
             let data: Any
-            if operation == "getStatus" {
+            if operation == "importAttachment", let original = request["_dng"] as? Data {
+                let imported = try await selectedStore.importDNG(original, params: JSONSerialization.data(withJSONObject: params), expectedBinding: generation)
+                data = try JSONSerialization.jsonObject(with: imported)
+            } else if operation == "getStatus" {
                 var value = try await status(of: selectedStore, binding: vaultURL == nil ? nil : generation, background: params["background"] as? Bool ?? false)
                 value["capabilities"] = (value["capabilities"] as? [String] ?? []).filter { webOperations.contains($0) }
                     + ["selectVault", "createVault", "listVaults", "activateVault", "pickImage", "openExternal"]
@@ -242,7 +245,7 @@ final class ServiceHost {
     private func webAsset(_ path: String) async throws -> Data {
         let selectedStore = store
         let generation = vaultGeneration
-        let data = try await selectedStore.asset(relativePath: path, expectedBinding: vaultURL == nil ? nil : generation)
+        let data = try await selectedStore.webImage(relativePath: path, expectedBinding: vaultURL == nil ? nil : generation)
         guard selectedStore === store, generation == vaultGeneration else {
             throw fault("UNAUTHORIZED", "笔记库已切换，请重新连接")
         }

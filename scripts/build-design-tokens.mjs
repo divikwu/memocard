@@ -34,7 +34,6 @@ function values(dictionary, group) {
 }
 
 StyleDictionary.registerFormat({ name: "memocard/swift", format: ({ dictionary }) => {
-  if (!Number.isFinite(values(dictionary, "radius").lg)) throw new Error("radius.lg is required for the native sidebar fallback.");
   return `// ${header}\nimport CoreGraphics\n\n` + [["radius", "DesignRadius"], ["sidebar", "SidebarTokens"]].map(([group, name]) => `enum ${name} {\n${Object.entries(values(dictionary, group)).map(([key, value]) => `    static let ${key === "2xl" ? "radius2xl" : key}: CGFloat = ${value}`).join("\n")}\n}\n`).join("\n");
 } });
 StyleDictionary.registerFormat({ name: "memocard/docs", format: ({ dictionary }) => {

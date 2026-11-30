@@ -371,7 +371,7 @@
         "mode",
         "state"
       ],
-      "description": "Semantic elevation roles for flat, low, med, high, controls, floating tools, documents, card hover and input focus; components consume roles rather than primitive scales.",
+      "description": "Semantic elevation roles for flat, low, med, high, controls, floating tools, documents, card hover, inline editing and input focus; components consume roles rather than primitive scales.",
       "consumers": [
         "apps/ui/ui/web/WebAppView.tsx",
         "apps/ui/ui/stories/theme.stories.tsx"
@@ -627,7 +627,7 @@
       "axes": [
         "mode"
       ],
-      "description": "Native capture and floating navigation shadow profiles in logical points; light opacity is 75% of the native dark baseline, with drawer progress applied by UIKit.",
+      "description": "Native floating panel and navigation drawer shadow profiles in logical points; light opacity is 75% of the native dark baseline, with drawer progress applied by UIKit.",
       "sources": [
         "apps/apple/Sources/NativeSurfaceState.swift"
       ],
@@ -716,8 +716,8 @@
       "type": "policy",
       "status": "component-owned",
       "axes": ["state"],
-      "description": "Official Hairline state illustrations at intensity 0.5; shared light/dark line contrast and host-matched plates, with built-in pointer and reduced-motion handling.",
-      "sources": ["apps/ui/ui/business/EmptyIllustration.css", "apps/ui/ui/business/EmptyIllustration.tsx"],
+      "description": "Desktop Hairline illustrations use intensity 0.5, theme-matched plates, and built-in pointer and reduced-motion handling. Mobile empty cards share the native line artwork, copy, and spacing.",
+      "sources": ["apps/ui/ui/business/EmptyIllustration.css", "apps/ui/ui/business/EmptyIllustration.tsx", "apps/ui/ui/business/MobileEmptyState.css", "apps/ui/ui/business/MobileEmptyCard.tsx"],
       "consumers": ["apps/ui/ui/business/NoteCollectionFilterDrawer.tsx", "apps/ui/ui/preview/Illustrations.tsx", "apps/ui/ui/web/WebAppView.tsx"]
     },
     {

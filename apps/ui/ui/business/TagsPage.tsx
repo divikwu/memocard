@@ -1,3 +1,6 @@
+import { MobileEmptyState } from "./MobileEmptyState";
+import { isIOSNative } from "../../src/ios-mode";
+import { IOSInlineSegments } from "../native/IOSInlineSegments";
 import { Fragment, Suspense, useCallback, useEffect, useEffectEvent, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import ArrowDown02Icon from "@hugeicons/core-free-icons/ArrowDown02Icon";
@@ -37,7 +40,7 @@ const TagEditor = recoverableLazy(() => import("./tag-navigation-editor").then(m
 const TabsIndicator = recoverableLazy(() => import("../components/tabs-indicator"), "选中指示器", () => null);
 
 const groupIcon = <HugeiconsIcon icon={FoldersIcon} className="size-4 shrink-0" strokeWidth={2} aria-hidden="true" />;
-const viewTabStyles = "group/view-tab flex-none gap-1.5 bg-control font-normal text-primary hover:bg-[color-mix(in_oklch,var(--color-background-control),var(--color-text-primary)_5%)] data-active:font-medium data-active:hover:bg-tab-active";
+const viewTabStyles = "group/view-tab flex-none gap-1.5 md:bg-control font-normal text-primary hover:bg-[color-mix(in_oklch,var(--color-background-control),var(--color-text-primary)_5%)] data-active:font-medium data-active:hover:bg-tab-active";
 const viewTabIconStyles = "text-secondary group-data-active/view-tab:text-primary group-hover/view-tab:text-inherit";
 
 type Tag = { name: string; count: number };
@@ -161,8 +164,16 @@ export function TagsPage({ tags: indexedTags, heading, vaultId, loading, connect
     try { await togglePinned(path); }
     finally { setPinning(false); }
   };
+  const mobileEmpty = (group: boolean) => <MobileEmptyState
+    kind={needle ? "loupe" : "drawer"}
+    title={needle ? (group ? "没有找到相关群组" : "没有找到相关标签") : (group ? "还没有标签群组" : "还没有标签")}
+    description={needle ? "试试其他关键词。" : group ? "创建群组，把相关标签放在一起。" : "笔记中的标签会显示在这里。"}>
+    {needle ? <Button variant="raised" onClick={() => { setQuery(""); search.current?.focus(); }}>清空搜索</Button>
+      : canEditGroups && <Button variant="raised" disabled={!!draft} onClick={event => setDraft({kind: group ? "group" : "label", anchor: event.currentTarget})}>{group ? "新建标签群组" : "新建标签"}</Button>}
+  </MobileEmptyState>;
   const status = loading && !tags.length ? <TagChipsLoading />
-    : !matches.length ? <Empty><EmptyHeader>{connected && <EmptyIllustration kind={needle ? "loupe" : "drawer"} />}<EmptyTitle>{!connected ? "连接笔记库后查看标签" : needle ? "没有找到相关标签" : "还没有标签"}</EmptyTitle><EmptyDescription>{!connected ? "从左上角选择笔记库。" : needle ? "换个关键词，或清空搜索。" : "在笔记中添加标签后，会显示在这里。"}</EmptyDescription></EmptyHeader>{needle && <EmptyContent><Button variant="outline" onClick={() => { setQuery(""); search.current?.focus(); }}>清空搜索</Button></EmptyContent>}</Empty> : null;
+    : !matches.length && mobile && connected ? mobileEmpty(false)
+    : !matches.length ? <Empty><EmptyHeader>{connected && <EmptyIllustration kind={needle ? "loupe" : "drawer"} />}<EmptyTitle>{!connected ? "连接笔记库后查看标签" : needle ? "没有找到相关标签" : "还没有标签"}</EmptyTitle><EmptyDescription>{!connected ? "从左上角选择笔记库。" : needle ? "换个关键词，或清空搜索。" : "在笔记中添加标签后，会显示在这里。"}</EmptyDescription></EmptyHeader>{needle && <EmptyContent><Button variant="raised" onClick={() => { setQuery(""); search.current?.focus(); }}>清空搜索</Button></EmptyContent>}</Empty> : null;
   const chip = (tag: Tag, label: string) => <>
           <TagDirectoryChip tag={tag} disabled={disabled || !connected} onSelect={() => onSelect(tag.name)}
             icon={<TagIcon value={preferences.icons[tag.name]} />} />
@@ -275,7 +286,7 @@ export function TagsPage({ tags: indexedTags, heading, vaultId, loading, connect
   const createMenu = <TagActionsMenu label="新建" triggerProps={{
       openOnHover: !docked,
       disabled: !canEditGroups || !!draft,
-      render: <Button variant="secondary" className="ui-tag-create-trigger aria-expanded:bg-[color-mix(in_oklch,var(--color-background-control),var(--color-text-primary)_5%)]"><AddIcon aria-hidden="true" />新建</Button>,
+      render: <Button variant="secondary" className="ui-tag-create-trigger"><AddIcon aria-hidden="true" />新建</Button>,
     }}>{(getAnchor, afterClose) => ([
       ["label", "新建标签", <TagIcon />],
       ["group", "新建群组", groupIcon],
@@ -287,6 +298,7 @@ export function TagsPage({ tags: indexedTags, heading, vaultId, loading, connect
         setDraft({kind, anchor});
       })}>{icon}{label}</DropdownMenuItem>
     ))}</TagActionsMenu>;
+  const changeView = async (value: string) => { if (!draft || await finishDraft.current?.()) setView(value); };
   const searchActions = hasCreateMenu ? <div className="ui-tag-directory-search-actions">{searchControl}{createMenu}</div> : searchControl;
   return <section ref={directory} className="ui-tag-directory" aria-label="标签目录">
     {(heading || (!minimalTheme && !docked)) && <div className={heading ? "ui-tag-directory-toolbar web-collection-heading" : "ui-tag-directory-toolbar"}>
@@ -294,14 +306,15 @@ export function TagsPage({ tags: indexedTags, heading, vaultId, loading, connect
       {!minimalTheme && !docked && searchActions}
     </div>}
     {error && <p role="alert" className="text-sm text-error">{error}</p>}
-    <Tabs value={view} onValueChange={async value => { if (!draft || await finishDraft.current?.()) setView(value); }} className="ui-tag-directory-tabs">
+    <Tabs value={view} onValueChange={changeView} className="ui-tag-directory-tabs">
       <div className="ui-tag-directory-tab-header">
-        <TabsList ref={tabs} variant={classicTheme ? "default" : "pill"} activateOnFocus aria-label="标签视图"
+        {isIOSNative ? <IOSInlineSegments title="标签视图" value={view}
+          options={[{ id: "all", title: "全部" }, { id: "groups", title: "标签群组" }]} onChange={changeView} /> : <TabsList ref={tabs} variant={classicTheme ? "default" : "pill"} activateOnFocus aria-label="标签视图"
           data-transparent-inactive={!classicTheme || undefined} className={classicTheme ? "w-full" : "gap-2"}>
           <TabsTrigger value="all" className={viewTabClassName}><span className={viewTabIconStyles}><TagIcon /></span>全部</TabsTrigger>
           <TabsTrigger value="groups" className={viewTabClassName}><span className={viewTabIconStyles}>{groupIcon}</span>标签群组</TabsTrigger>
           <Suspense fallback={null}><TabsIndicator /></Suspense>
-        </TabsList>
+        </TabsList>}
         {minimalTheme && !docked && searchActions}
         {!hasCreateMenu && <div className="ui-tag-directory-tools">
           {view === "groups" && <CreateButton className="border-transparent" disabled={!canEditGroups || !!draft} onClick={event => setDraft({kind: "group", anchor: event.currentTarget})}>新建群组</CreateButton>}
@@ -321,7 +334,7 @@ export function TagsPage({ tags: indexedTags, heading, vaultId, loading, connect
         }))}>
           {draft && !tagGroups.some(group => group.id === draft.group?.id) && draftRows(draft)}
           {visibleGroups.map(({group, entries}) => groupSection(group, entries))}
-        </TagDirectoryTable> : (loading || !connected) && status ? status : <Empty>
+        </TagDirectoryTable> : (loading || !connected) && status ? status : mobile ? mobileEmpty(true) : <Empty>
           <EmptyHeader><EmptyIllustration kind={tagGroups.length ? "loupe" : "drawer"} /><EmptyTitle>{tagGroups.length ? "没有找到相关群组" : "还没有标签群组"}</EmptyTitle></EmptyHeader>
         </Empty>}
       </TabsContent>

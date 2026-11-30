@@ -14,6 +14,11 @@ it("keeps sidebar, page and content surfaces mapped to their own semantic roles"
   expect(tokens.find(token => token.name === "--color-background-body")).toMatchObject({ light: "var(--color-neutral-100)", dark: "var(--color-neutral-950)" });
   expect(tokens.find(token => token.name === "--color-background-surface")).toMatchObject({ light: "var(--color-white)", dark: "var(--color-neutral-900)" });
   expect(tokens.find(token => token.name === "--color-background-muted")).toMatchObject({ light: "var(--color-neutral-100)", dark: "var(--color-neutral-800)" });
+  expect(tokens.find(token => token.name === "--color-fill-subtle")).toMatchObject({
+    projectExtension: true,
+    light: "color-mix(in srgb, var(--color-black) 4%, transparent)",
+    dark: "color-mix(in srgb, var(--color-white) 12%, transparent)",
+  });
 });
 
 const shadowScale = tokens.filter(token => token.name.startsWith("--shadow-scale-"));
@@ -94,6 +99,7 @@ it.each([
   ["document", "var(--shadow-outlined-3)", ["shadow-document"]],
   ["card-hover", "var(--shadow-scale-2)", ["shadow-card-hover"]],
   ["input-focus", "var(--shadow-med)", ["shadow-input-focus"]],
+  ["inline-edit", "var(--shadow-scale-2)", ["shadow-inline-edit"]],
 ])("maps %s to a component role in both themes", (name, value, interfaces) => {
   expect(tokens.find(token => token.name === `--shadow-${name}`)).toMatchObject({ light: value, dark: value, category: "elevation", interfaces });
 });

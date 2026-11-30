@@ -6,6 +6,7 @@ import { EmojiPicker } from "./tag-navigation-editor";
 const observers = new Set<() => void>();
 const resize = () => observers.forEach(callback => callback());
 beforeEach(() => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal("ResizeObserver", class {
     constructor(private readonly callback: () => void) {}
     observe() { observers.add(this.callback); }

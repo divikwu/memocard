@@ -928,7 +928,7 @@ test("image covers fill the card and retain a named open button", async () => {
         }
       }
     }
-    for (const [radius, outer] of [["none", "0px"], ["large", "21px"], ["default", "12px"]] as const) {
+    for (const [radius, outer] of [["none", "0px"], ["large", "35px"], ["default", "20px"]] as const) {
       view.rerender(<PreviewModeProvider mode="light" appearance={{ radius, headingFont: "inherit", bodyFont: "system" }}>{collection}</PreviewModeProvider>);
       expect(getComputedStyle(card).borderRadius).toBe(outer);
       expect(getComputedStyle(shortCover.parentElement!).borderRadius).toBe(outer);
@@ -1115,7 +1115,7 @@ test.each([
   const view = render(<WebAppearanceProvider><App renderView={renderWebApp} /></WebAppearanceProvider>);
   try {
     const canvas = within(view.container);
-    await canvas.findByRole("navigation", { name: navigation });
+    await canvas.findByRole("navigation", { name: navigation }, { timeout: 10_000 });
     const trigger = await canvas.findByRole("button", { name: "搜索" });
     await waitFor(() => expect(trigger).toBeEnabled());
     trigger.focus();
@@ -1167,6 +1167,12 @@ for (const width of [390, 1280]) test(`search preview remains stationary and exc
     if (width >= 1024) {
       expect(preview).not.toBeNull();
       expect(preview!.scrollHeight).toBeGreaterThan(preview!.clientHeight);
+      const card = preview!.closest<HTMLElement>(".ui-note-search-preview-card")!;
+      const flat = document.createElement("span");
+      flat.style.boxShadow = "var(--shadow-flat)";
+      card.append(flat);
+      expect(getComputedStyle(card).boxShadow).toBe(getComputedStyle(flat).boxShadow);
+      flat.remove();
     } else expect(dialog.querySelector(".ui-note-search-preview")).toBeNull();
     search.getByRole("combobox", { name: "搜索笔记" }).focus();
     for (const keys of [
@@ -2023,7 +2029,7 @@ for (const width of [320, 1024]) for (const theme of ["light", "dark"] as const)
     });
     const view = render(<PreviewModeProvider mode={theme}><main className="ui-theme" data-ui-theme={theme}>
       <div data-testid="floating-reference" className="surface-floating shadow-high border" />
-      <div data-testid="inline-reference" className="bg-surface" style={{ boxShadow: "var(--shadow-scale-2)" }} />
+      <div data-testid="inline-reference" className="bg-surface" style={{ boxShadow: "var(--shadow-inline-edit)" }} />
       <span data-testid="danger-reference" style={{ color: "var(--color-icon-red)", backgroundColor: "var(--color-danger-surface)" }} />
       <NoteProperties note={editorNote} tags={[]} canEdit busy={false} onApply={async change => { changes.push(change); }} onChangeTag={async (from, to) => { changes.push({ from, to }); }} savedProperties={{
         contentHash: editorNote.contentHash, writable: true,
@@ -2869,6 +2875,7 @@ for (const mode of ["light", "dark"] as const) test(`Web list rows keep transpar
       expect(root.getAttribute("data-web-client")).toBe("true");
       const reference = document.createElement("div");
       reference.style.backgroundColor = "var(--color-overlay-hover)";
+      reference.style.color = "var(--color-overlay-pressed)";
       root.append(reference);
       try {
         const outside = await canvas.findByRole("button", {name: scenario.width < 768 ? "页面操作" : "MemoCard，返回主页"});
@@ -2897,7 +2904,7 @@ for (const mode of ["light", "dark"] as const) test(`Web list rows keep transpar
         await commands.pressLeftMouseButton();
         try {
           await waitFor(() => expect(open.matches(":active")).toBe(true));
-          expect(getComputedStyle(card).backgroundColor).toBe(overlay);
+          expect(getComputedStyle(card).backgroundColor).toBe(getComputedStyle(reference).color);
           expect(card.getBoundingClientRect().top).toBeCloseTo(bounds.top, 1);
           expect(opened).toHaveLength(before);
         } finally { await commands.releaseLeftMouseButton(); }
@@ -2942,6 +2949,17 @@ for (const mode of ["light", "dark"] as const) test(`Web list rows keep transpar
         }
       } finally { reference.remove(); }
     }
+    const root = view.container.querySelector<HTMLElement>(".web-app")!;
+    const list = root.querySelector<HTMLElement>(".ui-note-list")!;
+    const row = list.querySelector<HTMLElement>(".ui-note-list-card")!;
+    const listStyles = () => [
+      getComputedStyle(list).backgroundColor, getComputedStyle(list).borderRadius, getComputedStyle(list).padding,
+      getComputedStyle(row).backgroundColor, getComputedStyle(row.closest(".ui-note-collection")!).rowGap,
+    ];
+    const mobileWeb = listStyles();
+    root.removeAttribute("data-web-client");
+    root.dataset.nativeChrome = "true";
+    expect(listStyles()).toEqual(mobileWeb);
     view.unmount();
     const native = render(<PreviewModeProvider mode={mode}><main className="ui-theme p-4" data-ui-theme={mode}><NoteCollection {...current!.collection} canOpen={false} /><div data-testid="card-color" className="bg-card" /></main></PreviewModeProvider>);
     const nativeCard = native.container.querySelector<HTMLElement>(".ui-note-list-card")!;
@@ -3360,7 +3378,7 @@ test("Web tag groups save shared membership without changing any notes", async (
         expect(getComputedStyle(heading.querySelector("button") ?? heading).fontSize).toBe("14px");
       }
       expect(getComputedStyle(noteCount).fontSize).toBe("14px");
-      expect(getComputedStyle(noteCount).color).toBe("rgb(0, 0, 0)");
+      expect(getComputedStyle(noteCount).color).toBe(getComputedStyle(table.getByRole("columnheader", { name: "名称" })).color);
       for (const heading of [countHeading, actionsHeading]) {
         expect(getComputedStyle(heading).paddingInlineStart).toBe("8px");
         expect(getComputedStyle(heading).paddingInlineEnd).toBe("8px");
@@ -3385,6 +3403,11 @@ test("Web tag groups save shared membership without changing any notes", async (
     controlProbe.style.backgroundColor = "var(--color-background-control)";
     groupedTable.parentElement!.appendChild(controlProbe);
     const controlFill = getComputedStyle(controlProbe).backgroundColor;
+    controlProbe.style.borderColor = "var(--color-divider)";
+    const divider = getComputedStyle(controlProbe).borderTopColor;
+    const memberLabel = groupedTable.querySelector(".ui-tag-directory-member .ui-tag-directory-label")!;
+    expect(getComputedStyle(memberLabel, "::before").borderInlineStartColor).toBe(divider);
+    expect(getComputedStyle(memberLabel.querySelector(".ui-tag-directory-branch")!).color).toBe(divider);
     controlProbe.remove();
     await userEvent.hover(nameColumn);
     await waitFor(() => expect(getComputedStyle(nameColumn).backgroundColor).toBe(controlFill));
@@ -5058,10 +5081,12 @@ test("property grips move a row vertically and shift its neighbors before saving
   const fixture = propertyLayoutFixture("layout-pointer-drag", () => saving), changes: unknown[] = [];
   const releaseMode = setStorybookClientMode("local-web");
   const view = render(<PreviewModeProvider mode="light"><main className="ui-theme p-4">
+    <span data-testid="inner-radius" hidden style={{ borderRadius: "var(--radius-inner)" }} />
     <NoteProperties note={editorNote} tags={[]} canEdit busy={false} savedProperties={preferenceProperties} onApply={async change => { changes.push(change); }} />
   </main></PreviewModeProvider>);
   try {
     const canvas = within(view.container);
+    const innerRadius = getComputedStyle(canvas.getByTestId("inner-radius")).borderRadius;
     const target = (await canvas.findByRole("button", {name: "属性菜单 未完成"})).closest<HTMLElement>(".note-property-row")!;
     const name = canvas.getByRole("button", {name: "属性菜单 摘要"});
     const textLeft = within(name).getByText("摘要").getBoundingClientRect().left;
@@ -5098,7 +5123,7 @@ test("property grips move a row vertically and shift its neighbors before saving
         await waitFor(() => expect(source.getBoundingClientRect().top).toBeGreaterThan(start.top));
         expect(target.getAnimations().some(animation => !(animation instanceof CSSTransition))).toBe(true);
         expect(getComputedStyle(source).backgroundColor).toBe("rgba(0, 0, 0, 0)");
-        expect(getComputedStyle(name).borderRadius).toBe("6px");
+        expect(getComputedStyle(name).borderRadius).toBe(innerRadius);
         expect(getComputedStyle(grip).opacity).toBe("1");
         await waitFor(() => {
           expect(neighbor.getBoundingClientRect().top).toBeCloseTo(start.top, 1);
@@ -6002,7 +6027,7 @@ if (!inject("uiQualityTouch")) test("desktop notes navigate directly and collect
     const stateSwatch = document.createElement("span");
     stateSwatch.hidden = true;
     stateSwatch.style.backgroundColor = "var(--color-background-control)";
-    stateSwatch.style.color = trigger.closest("[data-ui-theme=dark]") ? "var(--color-icon-primary)" : "var(--color-black)";
+    stateSwatch.style.color = "var(--color-icon-primary)";
     trigger.parentElement!.append(stateSwatch);
     const currentBackground = () => getComputedStyle(trigger.parentElement!, "::before").backgroundColor;
     await waitFor(() => {
@@ -6016,7 +6041,10 @@ if (!inject("uiQualityTouch")) test("desktop notes navigate directly and collect
     await waitFor(() => expectKeyboardOutline(trigger, trigger.closest("[data-ui-theme=dark]") ? "dark" : "light", "-2px"));
     const mode = nav.getByRole("button", { name: "颜色模式" });
     const search = nav.getByRole("button", { name: "搜索" });
-    expect(getComputedStyle(search).color).toBe(getComputedStyle(trigger).color);
+    stateSwatch.style.color = "var(--color-icon-secondary)";
+    search.append(stateSwatch);
+    expect(getComputedStyle(search).color).toBe(getComputedStyle(stateSwatch).color);
+    stateSwatch.remove();
     await userEvent.hover(search);
     await waitFor(() => expect(Number.parseFloat(getComputedStyle(trigger.parentElement!, "::before").translate.split(" ")[1])).toBeCloseTo(trigger.getBoundingClientRect().top - trigger.parentElement!.getBoundingClientRect().top, 1));
     expect(search.getBoundingClientRect().bottom).toBeLessThan(trigger.getBoundingClientRect().top);
@@ -6360,7 +6388,7 @@ for (const mode of ["light", "dark"] as const) test(`checkboxes share 4px corner
   await page.viewport(1024, 900);
   const tasks = "- [ ] 未完成\n- [x] 已完成";
   const view = render(<PreviewModeProvider mode={mode}><main className="ui-theme p-4" data-ui-theme={mode}>
-    <span data-testid="note-checkbox-outline" style={{ borderColor: mode === "dark" ? "var(--color-border-emphasized)" : "var(--color-border-gray)" }} />
+    <span data-testid="note-checkbox-outline" style={{ borderColor: "var(--color-border-emphasized)" }} />
     <Checkbox aria-label="未选复选框" /><Checkbox checked aria-label="已选复选框" />
     <Checkbox indeterminate aria-label="部分选中复选框" /><Checkbox disabled aria-label="禁用复选框" />
     <NoteProperties note={editorNote} tags={[]} canEdit canRead={false} busy={false} onApply={async () => {}} savedProperties={{

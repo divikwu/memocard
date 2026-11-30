@@ -48,6 +48,22 @@ it("defaults to alphabetical tags and keeps search when switching to independent
   expect(screen.getByRole("button", {name: "查看标签 3d 的笔记"})).toBeTruthy();
 });
 
+it("clears an empty mobile group search and starts a group from the empty card", async () => {
+  vi.stubGlobal("innerWidth", 390);
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("max-width"), addEventListener() {}, removeEventListener() {} }));
+  const user = userEvent.setup();
+  render(<TagsPage {...props()} tags={[]} />);
+  await user.click(screen.getByRole("tab", {name: "标签群组"}));
+  const panel = within(screen.getByRole("tabpanel", {name: "标签群组"}));
+  const search = screen.getByRole("textbox", {name: "搜索标签"});
+  await user.type(search, "手账");
+  expect(await panel.findByRole("heading", {name: "没有找到相关群组"})).toBeTruthy();
+  await user.click(panel.getByRole("button", {name: "清空搜索"}));
+  expect(document.activeElement).toBe(search);
+  await user.click(panel.getByRole("button", {name: "新建标签群组"}));
+  expect(panel.getByRole("textbox")).toBeTruthy();
+});
+
 it("groups Chinese and English together and sorts by full pinyin with parents before children", () => {
   const names = ["重量", "重庆", "cake", "车计划/测试", "测试10", "测试/笔", "测试2", "策划师", "测试", "车计划", "旅途/北京", "绿", "路", "Ωmega"];
   render(<TagsPage {...props()} tags={names.map(name => ({name, count: 1}))} />);

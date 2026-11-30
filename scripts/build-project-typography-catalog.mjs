@@ -23,7 +23,7 @@ export function collectNativeTypography(documents) {
       else if (/^\s*#endif\b/.test(line)) conditions.pop();
       if (conditions.some(condition => condition.debug && !condition.alternate)) excluded.add(index);
     });
-    for (const match of code.matchAll(/\.(font|fontWeight|lineSpacing)\s*\(/g)) {
+    for (const match of code.matchAll(/\.(font|fontWeight|lineSpacing|lineHeight)\s*\(/g)) {
       const line = code.slice(0, match.index).split('\n').length - 1;
       if (excluded.has(line)) continue;
       let end = match.index + match[0].length, depth = 1;

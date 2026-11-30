@@ -1,4 +1,6 @@
-// Export the same Lucide geometry as H5 for the native iOS sidebar.
+// Export Hugeicons vector templates used by the native iOS sidebar and settings.
+import { propertyIconGroups } from "../apps/ui/ui/business/property-icon-groups.ts";
+import { mobileSidebarIcons } from "../apps/ui/ui/business/mobile-sidebar-icons.ts";
 import { createRequire } from "node:module";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -8,20 +10,35 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(new URL("../apps/ui/package.json", import.meta.url));
 const { createElement } = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
-const lucide = require("lucide-react");
-const license = await readFile(join(dirname(require.resolve("lucide-react/package.json")), "LICENSE"), "utf8");
-export const sidebarIconComponents = {
-  house: "House", "note.text": "Notebook", calendar: "CalendarDays",
-  number: "Hash", photo: "Image", link: "Link", gearshape: "Settings2",
-  "chevron.right": "ChevronRight", magnifyingglass: "Search", xmark: "X",
+const { HugeiconsIcon } = require("@hugeicons/react");
+const license = await readFile(join(dirname(require.resolve("@hugeicons/core-free-icons/package.json")), "LICENSE.md"), "utf8");
+function renderGlyph(icon) {
+  return renderToStaticMarkup(createElement(HugeiconsIcon, { icon, size: 24, color: "#000000", strokeWidth: 2 })).replaceAll("currentColor", "#000000");
+}
+
+export const sidebarSvgs = Object.fromEntries(Object.entries(mobileSidebarIcons).map(([name, icon]) => [name, renderGlyph(icon)]));
+const tagSvgs = Object.fromEntries(Object.values(propertyIconGroups).flat().map(([name, , icon]) => [`tag-${name}`, renderGlyph(icon)]));
+
+const settingsIcons = [
+  "AlertCircle", "Colors", "DarkMode", "Heading", "HorizontalResize", "Layout01", "PaintBoard",
+  "ParagraphSpacing", "Refresh01", "SquareRoundCorner", "TextFont", "TextSmallcaps", "VerticalResize",
+];
+export const settingsSvgs = Object.fromEntries(settingsIcons.map(name =>
+  [`Settings-${name}`, renderGlyph(require(`@hugeicons/core-free-icons/${name}Icon`))]));
+
+const layoutSvgs = {
+  "Vault-add": renderGlyph(require("@hugeicons/core-free-icons/Add01Icon")),
+  "Property-sort": renderGlyph(require("@hugeicons/core-free-icons/Sorting05Icon")),
+  "Collection-filter": renderGlyph(require("@hugeicons/core-free-icons/FilterHorizontalIcon")),
+  "Layout-cards": renderGlyph(require("@hugeicons/core-free-icons/GridViewIcon")),
+  "Layout-list": renderGlyph(require("@hugeicons/core-free-icons/LeftToRightListBulletIcon")),
 };
 
 export async function buildSidebarIcons({ check = false, outputRoot = root } = {}) {
   const stale = [];
-  for (const [symbol, component] of Object.entries(sidebarIconComponents)) {
-    // Keep bridge symbol names; only the sidebar replaces their artwork.
-    const directory = `apps/apple/Resources/Assets.xcassets/Lucide-${symbol}.imageset`;
-    const svg = renderToStaticMarkup(createElement(lucide[component], { color: "#000000" }));
+  const sidebarAssets = Object.entries({ ...sidebarSvgs, ...tagSvgs }).map(([name, svg]) => [`Sidebar-${name}`, svg]);
+  for (const [symbol, svg] of [...sidebarAssets, ...Object.entries(settingsSvgs), ...Object.entries(layoutSvgs)]) {
+    const directory = `apps/apple/Resources/Assets.xcassets/${symbol}.imageset`;
     const outputs = {
       "icon.svg": `<!-- ${license.replace(/^---$/gm, "")} -->\n${svg}\n`,
       "Contents.json": JSON.stringify({
@@ -44,12 +61,12 @@ export async function buildSidebarIcons({ check = false, outputRoot = root } = {
       }
     }
   }
-  if (stale.length) throw new Error(`Sidebar icon outputs are missing or stale:\n${stale.join("\n")}\nRun pnpm icons:build.`);
+  if (stale.length) throw new Error(`Native icon outputs are missing or stale:\n${stale.join("\n")}\nRun pnpm icons:build.`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   if (args.length > 1 || args.some(arg => arg !== "--check")) throw new Error("Usage: node scripts/generate-sidebar-icons.mjs [--check]");
   await buildSidebarIcons({ check: args.includes("--check") });
-  console.log(args.includes("--check") ? "Sidebar icon outputs are current." : "Generated sidebar icon assets.");
+  console.log(args.includes("--check") ? "Native icon outputs are current." : "Generated native icon assets.");
 }

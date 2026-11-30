@@ -9,7 +9,7 @@
   background: var(--color-background-surface);
 }
 .web-rail-footer { align-self: end; }
-.web-rail-group > button { width: var(--web-rail-button-size); height: var(--web-rail-button-size); color: var(--color-text-secondary); border-radius: var(--radius-full); transition-property: color, translate; }
+.web-rail-group > button { width: var(--web-rail-button-size); height: var(--web-rail-button-size); color: var(--color-icon-secondary); border-radius: var(--radius-full); transition-property: color, translate; }
 .web-rail-primary > button:is(:hover, [aria-current=page]) { background-color: transparent; color: var(--color-icon-primary); }
 .web-rail-primary:has(> [aria-current=page])::before {
   content: "";
@@ -33,7 +33,6 @@
     outline-offset: calc(-1 * var(--border-width));
   }
 }
-.web-app[data-ui-theme=light] .web-rail-group > button { color: var(--color-black); }
 .web-rail-group > button svg { width: calc(var(--spacing-1) * 4.5); height: calc(var(--spacing-1) * 4.5); }
 .web-desktop-rail .web-top-logo { width: calc(var(--spacing-1) * 9); height: calc(var(--spacing-1) * 9); padding: 0; border-radius: var(--radius-full); }
 .web-desktop-rail .web-top-logo img { width: var(--size-element-sm); height: var(--size-element-sm); flex-shrink: 0; object-fit: contain; }

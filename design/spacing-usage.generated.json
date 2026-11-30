@@ -619,6 +619,14 @@
       ]
     },
     {
+      "utility": "max-md:p-0",
+      "step": "0",
+      "value": "0",
+      "consumers": [
+        "apps/ui/ui/business/NoteCollectionFilters.tsx"
+      ]
+    },
+    {
       "utility": "mb-2",
       "step": "2",
       "value": "2",

@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
 
 export default defineConfig({
@@ -10,10 +11,18 @@ export default defineConfig({
     "@": fileURLToPath(new URL("./src", import.meta.url)),
     "@ui": fileURLToPath(new URL("./ui", import.meta.url)),
   } },
+  worker: { format: "es" },
   server: { host: "127.0.0.1", port: 5180, strictPort: true },
   plugins: [react(), tailwindcss(), {
     name: "app-content-policy",
     apply: "build",
+    generateBundle() {
+      const notices = new URL("./licenses/", import.meta.resolve("@wasmedia/wlibraw"));
+      const files = ["../../LICENSE", "../../LICENSE-libraw", ...readdirSync(notices).sort()];
+      const source = files.map(name => name.split("/").at(-1) + "\n" +
+        readFileSync(new URL(name, notices), "utf8")).join("\n\n");
+      this.emitFile({ type: "asset", fileName: "licenses/wlibraw.txt", source });
+    },
     transformIndexHtml: () => [{
       tag: "meta",
       attrs: {

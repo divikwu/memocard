@@ -28,7 +28,7 @@ export function assetUrl(raw: string, notePath = "notes/note.md"): string | null
   }
   const path = parts.join("/");
   if (!parts.length || parts.some(part => part.startsWith("."))) return null;
-  if (!/\.(png|jpe?g|webp|gif|heic|heif)$/i.test(path)) return null;
+  if (!/\.(png|jpe?g|webp|gif|heic|heif|dng)$/i.test(path)) return null;
   return `${isLocalWeb ? "/api/assets/" : prefix}${parts.map(encodeURIComponent).join("/")}`;
 }
 

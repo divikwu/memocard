@@ -74,7 +74,7 @@ function ImagePropertyEditor({name, value, noteId, notePath, vaultBinding, edita
         {editable && <DropdownMenuItem className="note-property-delete" onClick={() => { void changeImage(async () => ''); }}><Trash2 />移除</DropdownMenuItem>}
       </DropdownMenuContent></DropdownMenu></div>
       {source && <PropertyImage key={source} source={source} name={name} preview />}
-      {editable && <div className="mt-2 border-t pt-2">{upload}</div>}
+      {editable && <div className="mt-2 border-t border-divider pt-2">{upload}</div>}
       {failure}
     </PopoverContent></Popover> : editable ? upload : <span className="note-property-value note-property-empty">空</span>}
     {!open && failure && <Popover open onOpenChange={next => { if (!next && !importing) { setRetryValue(null); setError(''); } }}><PopoverContent anchor={anchor.current} align="start" className="note-property-image-popup p-2" aria-label={`图片操作 ${name}`} finalFocus={() => anchor.current?.querySelector<HTMLButtonElement>('button')}>{failure}</PopoverContent></Popover>}

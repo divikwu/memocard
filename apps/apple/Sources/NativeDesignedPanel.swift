@@ -1,31 +1,41 @@
 #if os(iOS)
+import MemoCardCore
 import SwiftUI
 import ImageIO
 import UIKit
 
 /// Native presentation with the same content hierarchy as the shared mobile components.
 struct NativeDesignedPanel: View {
+    @Environment(\.iosAppearance) private var theme
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var host: NativeHost
     @ObservedObject private var surfaceState: NativeSurfaceState
     @ObservedObject private var appearance: NativeSurfaceAppearanceState
     let id: String
     let instance: String
+    let searchBottomInset: CGFloat
+    let closeSearch: (() -> Void)?
     @State private var snapshot: NativeSurface?
     @State private var values: [String: String] = [:]
-    @State private var tagsOpen = false
+    @State private var tagInput = CaptureTagInput()
     @State private var preview: NativeAction?
     @State private var searchPosition: String?
     @State private var searchFocused = false
-    @State private var tagSearchFocused = false
-    @State private var captureHeight: CGFloat = 224
+    @ScaledMetric(relativeTo: .caption) private var scopeTitleWidth: CGFloat = 30
+    @ScaledMetric(relativeTo: .body) private var recordFontSize = IOSTypography.fontSize
+    @State private var captureTextHeight = CaptureTextView.fourLineHeight(forFontSize: IOSTypography.fontSize) + 16
+    @State private var captureExtrasHeight: CGFloat = 0
+    @State private var captureToolbarHeight: CGFloat = 44
     @State private var captureExpanded = false
-    @FocusState private var focus: String?
     @GestureState private var dragOffset: CGFloat = 0
+    @State private var closingExpandedHeight: CGFloat?
+    @State private var releasedCaptureDrag: CGFloat?
     @GestureState private var captureDrag: CGFloat = 0
 
-    init(host: NativeHost, id: String, instance: String) {
+    init(host: NativeHost, id: String, instance: String, searchBottomInset: CGFloat = 0, closeSearch: (() -> Void)? = nil) {
         self.host = host; self.id = id; self.instance = instance
+        self.searchBottomInset = searchBottomInset
+        self.closeSearch = closeSearch
         surfaceState = host.nativeSurfaceStore.state(for: id)
         appearance = host.nativeSurfaceStore.appearance
         _snapshot = State(initialValue: host.nativeSurfaces[id])
@@ -37,19 +47,32 @@ struct NativeDesignedPanel: View {
     }
     private func section(_ id: String) -> NativeSection? { surface?.sections?.first { $0.id == id } }
     private func color(_ key: String) -> Color {
-        if let rgba = appearance.value.palette?[key], rgba.count == 4 {
+        if id == "search", key == "background", appearance.value.palette == nil { return host.appearance.background }
+        if appearance.value.palette == nil {
+            switch key {
+            case "foreground": return host.appearance.primaryText
+            case "muted-foreground": return host.appearance.secondaryText
+            case "icon-secondary": return host.appearance.secondaryIcon
+            case "primary": return Color(uiColor: host.appearance.accent.fill)
+            case "primary-foreground": return Color(uiColor: host.appearance.accent.onFill)
+            default: break
+            }
+        }
+        let colors = appearance.value.palette ?? (colorScheme == .dark ? SidebarPreviewPalette.dark : SidebarPreviewPalette.light)
+        if let rgba = colors[key], rgba.count == 4 {
             return Color(.sRGB, red: rgba[0] / 255, green: rgba[1] / 255, blue: rgba[2] / 255, opacity: rgba[3] / 255)
         }
         switch key {
         case "background": return Color(uiColor: .systemBackground)
         case "primary-foreground": return Color(uiColor: .systemBackground)
         case "muted-foreground", "tag-default-fg": return .secondary
-        case "border": return Color(uiColor: .separator).opacity(0.3)
+        case "border-subtle": return Color(uiColor: IOSSemanticColors.borderSubtle)
         case "muted", "accent", "tag-default-bg": return Color(uiColor: .secondarySystemBackground)
         default: return .primary
         }
     }
     private func send(_ action: String, _ value: String? = nil) {
+        if action == "close", let closeSearch { closeSearch(); return }
         guard let surface else { return }
         host.nativeAction(surface, action, value: value)
     }
@@ -60,28 +83,34 @@ struct NativeDesignedPanel: View {
             send(field.id, value)
         })
     }
-    private var query: String { section("query")?.fields?.first.map { binding($0).wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines) } ?? "" }
-    private var captureShadow: NativeElevation.Shadow { NativeElevation.capture(dark: colorScheme == .dark) }
-    private func content(extraTextHeight: CGFloat = 0) -> some View {
-        VStack(spacing: 16) {
-            if id == "search" {
-                searchContent
-            } else { captureContent(extraTextHeight: extraTextHeight) }
-        }
-        .foregroundStyle(color("foreground"))
-        .background(color("background"))
+    private func captureBinding(_ field: NativeField) -> Binding<String> {
+        guard let session = host.capture else { return binding(field) }
+        return Binding(get: { session.body }, set: { value in
+            let couldRecord = session.canRecord
+            session.body = value
+            if couldRecord != session.canRecord { host.render() }
+        })
     }
-
+    private var query: String { section("query")?.fields?.first.map { binding($0).wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines) } ?? "" }
+    private func floatingPanelShadow<Panel: View>(_ panel: Panel) -> some View {
+        let shadow = NativeElevation.floatingPanel(dark: colorScheme == .dark)
+        return panel.shadow(color: Color(uiColor: IOSSemanticColors.shadow).opacity(shadow.opacity),
+                            radius: shadow.radius, x: shadow.x, y: shadow.y)
+    }
     var body: some View {
         Group {
             if id == "search" {
-                content()
-                    .safeAreaPadding(.bottom, host.webView?.window?.safeAreaInsets.bottom ?? 0)
+                let shape = UnevenRoundedRectangle(topLeadingRadius: theme.corners.page, topTrailingRadius: theme.corners.page)
+                searchContent
+                    .foregroundStyle(color("foreground"))
+                    .safeAreaPadding(.bottom, searchBottomInset)
                     .background(color("background"))
-                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: 24, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 24))
+                    .clipShape(shape)
                     .background {
-                        UnevenRoundedRectangle(topLeadingRadius: 24, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 24)
-                            .fill(color("background")).ignoresSafeArea(.keyboard, edges: .bottom)
+                        floatingPanelShadow(
+                            shape
+                                .fill(color("background"))
+                        ).ignoresSafeArea(.keyboard, edges: .bottom)
                     }
                     .overlay(alignment: .top) {
                         Button { if searchFocused { searchFocused = false } else { send("close") } } label: {
@@ -89,7 +118,7 @@ struct NativeDesignedPanel: View {
                                 .frame(maxWidth: .infinity).frame(height: 20).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain).accessibilityLabel(searchFocused ? "收起键盘" : "关闭搜索")
-                        .simultaneousGesture(DragGesture().updating($dragOffset) { value, state, _ in state = max(0, value.translation.height) }
+                        .simultaneousGesture(DragGesture(coordinateSpace: .global).updating($dragOffset) { value, state, _ in state = max(0, value.translation.height) }
                             .onEnded { value in if value.translation.height > 80 || value.predictedEndTranslation.height > 160 { send("close") } })
                     }
                     .offset(y: dragOffset)
@@ -97,14 +126,19 @@ struct NativeDesignedPanel: View {
                     .accessibilityAction(.escape) { send("close") }
             } else {
                 GeometryReader { geometry in
-                    let compactHeight = min(captureHeight, geometry.size.height)
-                    let restingHeight = captureExpanded ? geometry.size.height : compactHeight
-                    let displayedHeight = min(geometry.size.height, max(compactHeight, restingHeight - captureDrag))
-                    content(extraTextHeight: displayedHeight - compactHeight)
-                        .frame(height: displayedHeight)
-                        .clipShape(RoundedRectangle(cornerRadius: 24))
-                        .overlay(RoundedRectangle(cornerRadius: 24).stroke(color("border"), lineWidth: 1))
-                        .shadow(color: .black.opacity(captureShadow.opacity), radius: captureShadow.radius, x: captureShadow.x, y: captureShadow.y)
+                    let drag = releasedCaptureDrag ?? captureDrag
+                    let compactHeight = min(20 + captureTextHeight + captureExtrasHeight + captureToolbarHeight + 8, geometry.size.height)
+                    let restingHeight = captureExpanded ? min(closingExpandedHeight ?? geometry.size.height, geometry.size.height) : compactHeight
+                    let displayedHeight = min(geometry.size.height, max(compactHeight, restingHeight - drag))
+                    let shape = RoundedRectangle(cornerRadius: theme.corners.page)
+                    floatingPanelShadow(
+                        captureContent(extraTextHeight: displayedHeight - compactHeight)
+                            .foregroundStyle(color("foreground"))
+                            .background(theme.card)
+                            .frame(height: displayedHeight)
+                            .clipShape(shape)
+                            .overlay(shape.stroke(color("border-subtle"), lineWidth: 1))
+                    )
                         .overlay(alignment: .top) {
                             Button { withAnimation(.easeOut(duration: 0.22)) { captureExpanded.toggle() } } label: {
                                 Capsule().fill(.secondary.opacity(0.3)).frame(width: 36, height: 5)
@@ -121,24 +155,39 @@ struct NativeDesignedPanel: View {
                                     else if direction == .decrement { captureExpanded = false }
                                 }
                             }
-                            .simultaneousGesture(DragGesture().updating($captureDrag) { value, state, _ in
+                            .highPriorityGesture(DragGesture(coordinateSpace: .global).updating($captureDrag) { value, state, _ in
                                 if surface?.busy != true { state = value.translation.height }
                             }.onEnded { value in
                                 guard surface?.busy != true else { return }
-                                withAnimation(.easeOut(duration: 0.22)) {
-                                    if captureExpanded {
-                                        if value.translation.height > geometry.size.height - compactHeight + 80 { send("close") }
-                                        else if value.translation.height > 60 || value.predictedEndTranslation.height > 120 { captureExpanded = false }
-                                    } else if value.translation.height < -60 || value.predictedEndTranslation.height < -120 {
-                                        captureExpanded = true
-                                    } else if value.translation.height > 80 || value.predictedEndTranslation.height > 160 { send("close") }
+                                let distance = value.translation.height
+                                let projected = value.predictedEndTranslation.height
+                                let shouldClose = captureExpanded ? distance > restingHeight - compactHeight + 80
+                                    : distance > 80 || projected > 160
+                                if shouldClose {
+                                    releasedCaptureDrag = distance
+                                    send("close")
+                                } else if captureExpanded && (distance > 60 || projected > 120) {
+                                    captureExpanded = false
+                                } else if !captureExpanded && (distance < -60 || projected < -120) {
+                                    captureExpanded = true
                                 }
                             })
                         }
-                        .offset(y: max(0, captureDrag - (restingHeight - compactHeight)))
-                        .animation(.easeOut(duration: 0.22), value: captureDrag == 0)
+                        .offset(y: max(0, drag - (restingHeight - compactHeight)))
+                        .animation(.easeOut(duration: 0.22), value: drag == 0)
                         .animation(.easeOut(duration: 0.22), value: captureExpanded)
+                        .onChange(of: surface?.busy == true) { _, busy in
+                            closingExpandedHeight = busy && captureExpanded ? geometry.size.height : nil
+                        }
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .overlayPreferenceValue(CaptureCaretAnchor.self) { anchor in
+                            if let anchor, let query = tagInput.query, drag == 0, surface?.busy != true, preview == nil {
+                                CaptureTagSuggestions(input: tagInput, tags: captureSuggestions, query: query,
+                                    caret: geometry[anchor], size: geometry.size,
+                                    cardTop: geometry.size.height - displayedHeight,
+                                    toolbarHeight: captureToolbarHeight + 8)
+                            }
+                        }
                 }
                 .accessibilityAction(.escape) { if surface?.busy != true { send("close") } }
             }
@@ -160,10 +209,11 @@ struct NativeDesignedPanel: View {
                 .presentationBackground(.ultraThinMaterial)
             }
         }
-        .onAppear { if id == "search" { searchFocused = true } else { focus = "text" } }
+        .onAppear { if id == "search" { searchFocused = true } }
         .onReceive(surfaceState.$surface) { surface in
             guard let current = surface, current.instance == instance, current.presented == true else { return }
             snapshot = current
+            if current.busy != true { releasedCaptureDrag = nil }
             for field in current.sections?.flatMap({ $0.fields ?? [] }) ?? [] where values[field.id] == field.value { values.removeValue(forKey: field.id) }
         }
         .onChange(of: surface?.resetKey) { values = [:] }
@@ -175,42 +225,39 @@ struct NativeDesignedPanel: View {
             .first { $0.selected == true }?.id
     }
 
+    private var searchScope: IOSSearchScope? {
+        section("query")?.fields?.first(where: { $0.id == "scope" }).flatMap { IOSSearchScope(rawValue: $0.value) }
+    }
+
     private var searchContent: some View {
-        VStack(spacing: 16) {
-            if let field = section("query")?.fields?.first {
-                HStack(spacing: 12) {
-                    NativeSearchInput(text: binding(field), prompt: field.title, accessibilityName: "搜索笔记", enabled: field.disabled != true,
-                        focused: $searchFocused,
-                        submit: { if let selectedSearchResult { send(selectedSearchResult) } },
-                        move: { send($0 < 0 ? "up" : "down") })
-                        .frame(height: 44)
-                    NativeCloseButton(label: "退出搜索", size: 44) { send("close") }
-                }
-                .padding(.horizontal, 16).padding(.top, 24)
-            }
+        let bottomSearch = UIDevice.current.userInterfaceIdiom == .phone
+        return VStack(spacing: 16) {
+            if !bottomSearch { searchControls.padding(.top, 24) }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         Color.clear.frame(height: 0).id("top")
                         if let message = surface?.message {
-                            VStack(spacing: 12) {
-                                if surface?.loading == true { ProgressView() }
-                                Text(message).font(.system(size: 14)).foregroundStyle(color("muted-foreground"))
-                                if !query.isEmpty && surface?.loading != true { Text("试试其他关键词，搜索标题、正文或标签。").font(.system(size: 12)).foregroundStyle(color("muted-foreground")) }
-                            }.frame(maxWidth: .infinity).padding(.vertical, 40)
+                            if surface?.loading == true {
+                                ProgressView(message).frame(maxWidth: .infinity).padding(.vertical, 40)
+                            } else {
+                                IOSLibraryEmptyState(appearance: host.appearance, art: query.isEmpty ? "EmptyDrawer" : "EmptyLoupe", title: message,
+                                    detail: query.isEmpty && searchScope == .tags ? "笔记中的标签会显示在这里。" : query.isEmpty ? "可按标题、正文或标签搜索。" : "试试其他关键词。",
+                                    showsBackground: false)
+                            }
                         }
                         ForEach(Array((surface?.sections ?? []).filter { $0.id != "query" && $0.id != "more" }.enumerated()), id: \.element.id) { index, group in
-                            if let title = group.title { Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(color("muted-foreground")).frame(height: 16).padding(.horizontal, 12).padding(.top, index == 0 ? 12 : 20).padding(.bottom, 8) }
+                            if let title = group.title { Text(title).fontWeight(.medium).foregroundStyle(color("muted-foreground")).padding(.horizontal, 12).padding(.top, index == 0 ? 12 : 20).padding(.bottom, 8) }
                             ForEach(group.actions ?? []) { item in
                                 Button { send(item.id) } label: {
                                     HStack(spacing: 8) {
-                                        Image(systemName: item.id.hasPrefix("tag:") ? "tag" : "doc")
-                                            .font(.system(size: 14)).frame(width: 16).foregroundStyle(color("muted-foreground")).accessibilityHidden(true)
-                                        highlighted(item.title).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                                        NativeSidebarIcon(symbol: item.id.hasPrefix("tag:") ? "hash" : "tag-file", size: 16)
+                                            .foregroundStyle(color("icon-secondary"))
+                                        highlighted(item.title).fontWeight(.medium).lineLimit(1)
                                     }
                                         .frame(height: 20)
                                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 10)
-                                        .background(item.selected == true ? color("accent") : .clear, in: RoundedRectangle(cornerRadius: 8))
+                                        .background(item.selected == true ? color("accent") : .clear, in: RoundedRectangle(cornerRadius: theme.corners.element))
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain).disabled(item.disabled == true).id(item.id)
@@ -219,22 +266,74 @@ struct NativeDesignedPanel: View {
                             }
                         }
                         if let error = surface?.error, !error.isEmpty {
-                            Text(error).font(.system(size: 14)).foregroundStyle(.red).padding(12)
+                            Text(error).foregroundStyle(host.appearance.errorText).padding(12)
                         }
                         ForEach((section("more")?.actions ?? []).filter { $0.id == "more" || $0.id == "retry" }) { item in
                             Button(item.title) { send(item.id) }.disabled(item.disabled == true)
-                                .font(.system(size: 14)).frame(maxWidth: .infinity).padding(12)
+                                .frame(maxWidth: .infinity).padding(12)
                         }
-                        if let message = section("more")?.message { Text(message).font(.system(size: 12)).foregroundStyle(color("muted-foreground")).padding(12) }
+                        if let message = section("more")?.message { Text(message).foregroundStyle(color("muted-foreground")).padding(12) }
                     }
                     .scrollTargetLayout().padding(.vertical, 8)
                 }
                 .scrollPosition(id: $searchPosition, anchor: .top)
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: query) { searchPosition = nil; proxy.scrollTo("top", anchor: .top) }
+                .onChange(of: searchScope) { searchPosition = nil; proxy.scrollTo("top", anchor: .top) }
                 .onChange(of: selectedSearchResult) { previous, selected in
                     if previous != nil, let selected { proxy.scrollTo(selected, anchor: .center) }
                 }
+            }
+            .padding(.horizontal, surface?.message == nil ? 16 : IOSLibraryView.pageMargin)
+            .padding(.top, bottomSearch ? 20 : 0)
+            if bottomSearch { searchControls.padding(.bottom, 8) }
+        }
+    }
+
+    @ViewBuilder private var searchControls: some View {
+        if let field = section("query")?.fields?.first {
+            HStack(spacing: 12) {
+                let text = binding(field)
+                let showClear = searchFocused && !text.wrappedValue.isEmpty
+                let showScopeTitle = searchScope != nil && searchScope != .all && !text.wrappedValue.isEmpty
+                let scopeWidth: CGFloat = 44 + (showScopeTitle ? scopeTitleWidth : 0)
+                NativeSearchInput(text: text, prompt: field.title, accessibilityName: searchScope?.prompt ?? "搜索笔记", enabled: field.disabled != true,
+                    accessoryWidth: searchScope == nil ? 0 : scopeWidth + (showClear ? 44 : 0),
+                    focused: $searchFocused,
+                    submit: { if let selectedSearchResult { send(selectedSearchResult) } },
+                    move: { send($0 < 0 ? "up" : "down") })
+                    .frame(height: 44)
+                    .overlay(alignment: .trailing) {
+                        if let searchScope {
+                            HStack(spacing: 0) {
+                                if showClear {
+                                    Button { text.wrappedValue = "" } label: {
+                                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                                    }
+                                    .accessibilityLabel("清除搜索")
+                                }
+                                Menu {
+                                    Picker("搜索范围", selection: Binding(get: { searchScope }, set: { send("scope", $0.rawValue) })) {
+                                        ForEach(IOSSearchScope.allCases, id: \.self) { scope in Text(scope.rawValue).tag(scope) }
+                                    }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        if showScopeTitle { Text(searchScope.rawValue).fontWeight(.medium) }
+                                        Image("Collection-filter").renderingMode(.template).resizable().scaledToFit()
+                                            .frame(width: 18, height: 18)
+                                    }
+                                    .foregroundStyle(searchScope == .all ? theme.secondaryIcon : theme.primaryIcon)
+                                    .frame(width: scopeWidth, height: 44).contentShape(Rectangle())
+                                }
+                                .menuOrder(.fixed)
+                                .accessibilityLabel("搜索范围")
+                                .accessibilityValue(searchScope.rawValue)
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(theme.secondaryIcon)
+                        }
+                    }
+                NativeCloseButton(label: "退出搜索", size: 44) { send("close") }
             }
             .padding(.horizontal, 16)
         }
@@ -247,128 +346,160 @@ struct NativeDesignedPanel: View {
     }
 
     private func captureContent(extraTextHeight: CGFloat) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
-                VStack(alignment: .leading, spacing: 0) {
-                    if let field = section("text")?.fields?.first {
-                        TextEditor(text: binding(field)).font(.system(size: 16)).lineSpacing(6)
-                            .scrollContentBackground(.hidden).padding(.horizontal, 11).padding(.vertical, 8).frame(height: 160 + extraTextHeight)
-                            .overlay(alignment: .topLeading) {
-                                if binding(field).wrappedValue.isEmpty { Text(field.title).font(.system(size: 16)).foregroundStyle(color("muted-foreground")).padding(16).allowsHitTesting(false) }
-                            }
-                            .focused($focus, equals: "text").disabled(field.disabled == true).accessibilityLabel("快速输入内容")
-                            .padding(.top, 12)
-                    }
-                    if let images = section("images")?.actions?.filter({ $0.imagePath != nil }), !images.isEmpty {
-                        NativeTagFlow(spacing: 8) {
-                            ForEach(images) { item in
-                                if let path = item.imagePath {
-                                    Button { focus = nil; preview = item } label: {
-                                        NativeAssetImage(host: host, path: path, maxPixels: 240).scaledToFill().frame(width: 80, height: 80)
-                                            .clipped().clipShape(RoundedRectangle(cornerRadius: 8))
-                                    }
-                                    .buttonStyle(.plain).accessibilityLabel(item.title.replacingOccurrences(of: "移除", with: "预览"))
-                                    .overlay(alignment: .topTrailing) {
-                                        Button { send(item.id) } label: {
-                                            Image(systemName: "xmark").font(.system(size: 12)).frame(width: 24, height: 24)
-                                                .background(color("muted"), in: RoundedRectangle(cornerRadius: 6))
-                                        }
-                                        .buttonStyle(.plain).accessibilityLabel(item.title).disabled(item.disabled == true).padding(3)
-                                    }
-                                }
-                            }
-                        }.padding(.horizontal, 16).padding(.bottom, 12)
-                    }
-                    if let tags = section("selected-tags")?.actions, !tags.isEmpty {
-                        NativeTagFlow(spacing: 6) {
-                            ForEach(tags) { item in
-                                Button { send(item.id) } label: {
-                                    HStack(spacing: 4) { Text(item.title); Image(systemName: "xmark").font(.system(size: 10)) }
-                                        .font(.system(size: 14)).padding(.horizontal, 6).frame(minHeight: 20)
-                                        .foregroundStyle(color("tag-\(item.color ?? "default")-fg"))
-                                        .background(color("tag-\(item.color ?? "default")-bg"), in: Capsule())
-                                }.buttonStyle(.plain).disabled(item.disabled == true).accessibilityLabel("移除标签 \(item.title)")
-                            }
-                        }.padding(.horizontal, 16).padding(.bottom, 12)
-                    }
-                    HStack(spacing: 4) {
-                        Button { focus = nil; tagsOpen = true } label: { Image(systemName: "number").font(.system(size: 20)).frame(width: 44, height: 44).contentShape(Rectangle()) }
-                            .accessibilityLabel("选择标签").disabled(section("tags")?.fields?.first?.disabled == true)
-                            .popover(isPresented: $tagsOpen, arrowEdge: .bottom) { tagPicker.presentationCompactAdaptation(.popover) }
-                        if let add = section("images")?.actions?.first(where: { $0.id == "image" }) {
-                            Button { focus = nil; send(add.id) } label: { Image(systemName: "photo.badge.plus").font(.system(size: 20)).frame(width: 44, height: 44).contentShape(Rectangle()) }
-                                .accessibilityLabel(add.title).disabled(add.disabled == true)
-                        }
-                        if let actions = section("more")?.actions, !actions.isEmpty {
-                            Menu {
-                                ForEach(actions) { item in
-                                    Button { focus = nil; send(item.id) } label: {
-                                        Label(item.title, systemImage: item.id == "continue" ? "arrow.up.right" : item.id == "drafts" ? "folder" : "arrow.clockwise")
-                                    }.disabled(item.disabled == true)
-                                }
-                            } label: { Image(systemName: "ellipsis").font(.system(size: 20)).frame(width: 44, height: 44) }
-                            .accessibilityLabel("更多记录操作").disabled(surface?.busy == true)
-                        }
-                        Spacer(minLength: 4)
-                        if let record = surface?.primary {
-                            Button { send(record.id) } label: {
-                                HStack(spacing: 4) {
-                                    if surface?.busy == true { ProgressView().tint(color("primary-foreground")) } else { Image(systemName: "arrow.up") }
-                                    Text(record.title)
-                                }
-                                .font(.system(size: 14, weight: .medium)).padding(.horizontal, 12).frame(height: 32)
-                                .foregroundStyle(color("primary-foreground")).background(color("primary"), in: Capsule())
-                                .opacity(record.disabled == true ? 0.4 : 1)
-                            }.disabled(record.disabled == true).accessibilityLabel(record.title)
-                                .keyboardShortcut(.return, modifiers: .command)
-                        }
-                    }
-                    .buttonStyle(.plain).foregroundStyle(color("muted-foreground")).padding(.horizontal, 8)
-                }
-                if let error = surface?.error, !error.isEmpty { Text(error).font(.system(size: 13)).foregroundStyle(.red).padding(.horizontal, 8) }
-            }
-            .padding(.bottom, 8)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                let compactHeight = height - extraTextHeight
-                if compactHeight > 0 && abs(captureHeight - compactHeight) > 0.5 { captureHeight = compactHeight }
-            }
-        }
-        .scrollDismissesKeyboard(.interactively)
-    }
-
-    private var tagPicker: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let field = section("tags")?.fields?.first {
-                NativeSearchInput(text: binding(field), prompt: field.title, accessibilityName: field.title, enabled: field.disabled != true,
-                    focused: $tagSearchFocused, submit: {}, move: { _ in })
-                    .frame(height: 44).padding([.top, .horizontal], 6)
-            }
+        VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(section("tags")?.actions ?? []) { item in
-                        Button { send(item.id) } label: {
-                            HStack {
-                                if item.id != "new-tag" { Image(systemName: "number") }
-                                Text(item.title).frame(maxWidth: .infinity, alignment: .leading)
-                                if item.selected == true { Image(systemName: "checkmark") }
-                            }.font(.system(size: 14)).padding(8).contentShape(Rectangle())
-                        }.buttonStyle(.plain).disabled(item.disabled == true).accessibilityAddTraits(item.selected == true ? .isSelected : [])
+                    if let field = section("text")?.fields?.first {
+                        CaptureBodyInput(text: captureBinding(field), compactHeight: $captureTextHeight,
+                                         prompt: field.title, extraHeight: extraTextHeight,
+                                         placeholderColor: color("muted-foreground"), input: tagInput,
+                                         tagColors: host.tagColors, enabled: field.disabled != true)
+                            .anchorPreference(key: CaptureCaretAnchor.self, value: .rect(tagInput.caret)) { $0 }
                     }
-                    if let message = section("tags")?.message { Text(message).font(.system(size: 12)).foregroundStyle(color("muted-foreground")).padding(8) }
+                    VStack(alignment: .leading, spacing: 0) {
+                        if let images = section("images")?.actions?.filter({ $0.imagePath != nil }), !images.isEmpty {
+                            NativeTagFlow(spacing: 8) {
+                                ForEach(images) { item in
+                                    if let path = item.imagePath {
+                                        Button { tagInput.endEditing(); preview = item } label: {
+                                            NativeAssetImage(host: host, path: path, maxPixels: 240).scaledToFill().frame(width: 80, height: 80)
+                                                .clipped().clipShape(RoundedRectangle(cornerRadius: theme.corners.element))
+                                        }
+                                        .buttonStyle(.plain).accessibilityLabel(item.title.replacingOccurrences(of: "移除", with: "预览"))
+                                        .overlay(alignment: .topTrailing) {
+                                            Button { send(item.id) } label: {
+                                                Image(systemName: "xmark").font(.system(size: 12)).frame(width: 24, height: 24)
+                                                    .background(color("muted"), in: RoundedRectangle(cornerRadius: theme.corners.inner))
+                                            }
+                                            .buttonStyle(.plain).accessibilityLabel(item.title).disabled(item.disabled == true).padding(3)
+                                        }
+                                    }
+                                }
+                            }.padding(.horizontal, 16).padding(.bottom, 12)
+                        }
+                        if let error = surface?.error, !error.isEmpty {
+                            Text(error).foregroundStyle(theme.errorText).padding(.horizontal, 16)
+                        }
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { captureExtrasHeight = $0 }
                 }
-            }.frame(maxHeight: 240)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
+            .padding(.top, 20)
+            HStack(spacing: 4) {
+                Button(action: tagInput.insertHash) {
+                    Image(systemName: "number").font(.system(size: 20))
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("插入标签").accessibilityIdentifier("capture-tag-picker").disabled(surface?.busy == true)
+                if let session = host.capture { IOSPhotoButton(session: session, host: host).disabled(host.busy) }
+                else if let add = section("images")?.actions?.first(where: { $0.id == "image" }) {
+                    Button { tagInput.endEditing(); send(add.id) } label: { Image(systemName: "photo.badge.plus").font(.system(size: 20)).frame(width: 44, height: 44).contentShape(Rectangle()) }
+                        .accessibilityLabel(add.title).disabled(add.disabled == true)
+                }
+                if let actions = section("more")?.actions, !actions.isEmpty {
+                    Menu {
+                        ForEach(actions) { item in
+                            Button { tagInput.endEditing(); send(item.id) } label: {
+                                Label(item.title, systemImage: item.id == "continue" ? "arrow.up.right" : item.id == "drafts" ? "folder" : "arrow.clockwise")
+                            }.disabled(item.disabled == true)
+                        }
+                    } label: { Image(systemName: "ellipsis").font(.system(size: 20)).frame(width: 44, height: 44) }
+                    .accessibilityLabel("更多记录操作").disabled(surface?.busy == true)
+                }
+                Spacer(minLength: 4)
+                if let record = surface?.primary {
+                    let font = UIFont.systemFont(ofSize: recordFontSize, weight: .medium)
+                    let title = NSAttributedString(string: record.title, attributes: [.font: font])
+                    Button { send(record.id) } label: {
+                        HStack(spacing: 4) {
+                            if surface?.busy == true { ProgressView() }
+                            IOSGlyphCenteredLine(inkCenter: IOSTypography.glyphInkCenter(title)) {
+                                Text(record.title).font(.system(size: recordFontSize, weight: .medium))
+                            }
+                        }
+                        .fontWeight(.medium).padding(.horizontal, 12).padding(.vertical, 5)
+                        .frame(minWidth: 60, minHeight: 36)
+                        .foregroundStyle(record.disabled == true ? theme.secondaryText : color("primary-foreground"))
+                        .background(record.disabled == true ? theme.control : color("primary"), in: Capsule())
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                    }.disabled(record.disabled == true).accessibilityLabel(record.title)
+                        .keyboardShortcut(.return, modifiers: .command)
+                }
+            }
+            .buttonStyle(.plain).foregroundStyle(color("muted-foreground"))
+            .padding(.leading, 8).padding(.trailing, 12)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { captureToolbarHeight = $0 }
+            .padding(.bottom, 8)
         }
-        .foregroundStyle(color("foreground")).padding(6).frame(width: 220)
-        .onAppear { tagSearchFocused = true }
-        .onDisappear { tagSearchFocused = false }
+    }
+
+    private var captureSuggestions: [IOSTag] {
+        if host.capture != nil { return host.tags }
+        return (section("tags")?.actions ?? []).filter { $0.id.hasPrefix("tag:") }.map { IOSTag(name: $0.title, count: 0) }
+    }
+}
+
+private struct CaptureBodyInput: View {
+    @Binding var text: String
+    @Binding var compactHeight: CGFloat
+    let prompt: String
+    let extraHeight: CGFloat
+    let placeholderColor: Color
+    let input: CaptureTagInput
+    let tagColors: [String: String]
+    let enabled: Bool
+    @Environment(\.iosAppearance) private var theme
+    @ScaledMetric(relativeTo: .body) private var fontSize = IOSTypography.fontSize
+
+    var body: some View {
+        let fourLineHeight = CaptureTextView.fourLineHeight(forFontSize: fontSize)
+        sizingText
+            .frame(maxWidth: .infinity, minHeight: fourLineHeight, alignment: .topLeading)
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            // Measure before adding the space controlled by the drag.
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { compactHeight = $0 }
+            .padding(.bottom, extraHeight)
+            .hidden().accessibilityHidden(true)
+            .overlay {
+                CaptureTextInput(text: $text, input: input, fontSize: fontSize, textColor: theme.foreground.text,
+                                 tagColors: tagColors, enabled: enabled)
+                    .overlay(alignment: .topLeading) {
+                        if text.isEmpty {
+                            Text(prompt).foregroundStyle(placeholderColor).padding(.horizontal, 16).padding(.top, 8)
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
+            }
+            .modifier(IOSProductText())
+    }
+
+    @ViewBuilder private var sizingText: some View {
+        let lineHeight = IOSTypography.height(forFontSize: fontSize)
+        let gap = IOSTypography.tagLineSpacing(forFontSize: fontSize)
+        // Include the last empty line when Return is the final character.
+        let measurement = Text(verbatim: text + "\u{200B}")
+            .lineLimit(5).fixedSize(horizontal: false, vertical: true)
+        if #available(iOS 26.0, *) {
+            // TextKit adds spacing between lines only.
+            measurement.lineHeight(.exact(points: lineHeight + gap)).padding(.bottom, -gap)
+        } else {
+            let natural = ceil(UIFont.systemFont(ofSize: fontSize).lineHeight)
+            measurement.lineSpacing(max(0, lineHeight + gap - natural)).padding(.bottom, max(0, lineHeight - natural))
+        }
     }
 }
 
 private struct NativeSearchInput: UIViewRepresentable {
+    @Environment(\.iosAppearance) private var theme
     @Binding var text: String
     let prompt: String
     let accessibilityName: String
     let enabled: Bool
+    @ScaledMetric(relativeTo: .body) private var textSize = IOSTypography.fontSize
+    var accessoryWidth: CGFloat = 0
     @Binding var focused: Bool
     let submit: () -> Void
     let move: (Int) -> Void
@@ -381,15 +512,21 @@ private struct NativeSearchInput: UIViewRepresentable {
         field.autocapitalizationType = .none
         field.autocorrectionType = .no
         field.returnKeyType = .search
-        field.clearButtonMode = .whileEditing
+        field.clearButtonMode = accessoryWidth > 0 ? .never : .whileEditing
+        if accessoryWidth > 0 { field.rightView = UIView(); field.rightViewMode = .always }
         field.accessibilityLabel = accessibilityName
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return field
     }
     func updateUIView(_ field: SearchField, context: Context) {
         context.coordinator.parent = self
+        field.font = .systemFont(ofSize: textSize)
         if field.markedTextRange == nil, field.text != text { field.text = text }
-        field.placeholder = prompt
+        field.textColor = enabled ? theme.foreground.text : theme.foreground.disabledText
+        field.leftView?.tintColor = enabled ? theme.foreground.secondaryIcon : theme.foreground.disabledIcon
+        field.attributedPlaceholder = NSAttributedString(string: prompt, attributes: [.foregroundColor: theme.foreground.secondary])
+        field.accessibilityLabel = accessibilityName
+        if accessoryWidth > 0 { field.rightView?.frame.size = CGSize(width: accessoryWidth, height: 44) }
         field.isEnabled = enabled
         field.move = move
         field.wantsFocus = focused && enabled
@@ -434,13 +571,14 @@ private struct NativeSearchInput: UIViewRepresentable {
 }
 
 /// Wraps selected tag pills and attachments at their intrinsic widths, as in the shared UI.
-private struct NativeTagFlow: Layout {
+struct NativeTagFlow: Layout {
     var spacing: CGFloat
+    var verticalSpacing: CGFloat? = nil
     private func positions(_ width: CGFloat, _ subviews: Subviews) -> ([CGPoint], CGSize) {
         var points: [CGPoint] = [], x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0
         for view in subviews {
             let size = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
-            if x > 0 && x + size.width > width { x = 0; y += rowHeight + spacing; rowHeight = 0 }
+            if x > 0 && x + size.width > width { x = 0; y += rowHeight + (verticalSpacing ?? spacing); rowHeight = 0 }
             points.append(CGPoint(x: x, y: y)); x += size.width + spacing; rowHeight = max(rowHeight, size.height)
         }
         return (points, CGSize(width: width, height: y + rowHeight))
@@ -452,7 +590,8 @@ private struct NativeTagFlow: Layout {
     }
 }
 
-private struct NativeAssetImage: View {
+struct NativeAssetImage: View {
+    @Environment(\.iosAppearance) private var theme
     let host: NativeHost
     let path: String
     let maxPixels: Int
@@ -460,16 +599,16 @@ private struct NativeAssetImage: View {
     var body: some View {
         Group {
             if let thumbnail { Image(uiImage: thumbnail).resizable() }
-            else { Image(systemName: "photo").resizable().scaledToFit().foregroundStyle(.secondary) }
+            else { Image(systemName: "photo").resizable().scaledToFit().foregroundStyle(theme.secondaryIcon) }
         }
-        .task(id: path) {
+        .task(id: [path, host.vault?.binding.uuidString ?? ""]) {
             thumbnail = nil
             #if DEBUG
             var bytes = host.previewAssets[path]
-            if bytes == nil && !host.isPreview { bytes = try? await host.store.asset(relativePath: path) }
+            if bytes == nil, let vault = host.vault { bytes = try? await vault.core.asset(relativePath: path, expectedBinding: vault.binding) }
             guard let data = bytes else { return }
             #else
-            guard let data = try? await host.store.asset(relativePath: path) else { return }
+            guard let vault = host.vault, let data = try? await vault.core.asset(relativePath: path, expectedBinding: vault.binding) else { return }
             #endif
             let pixels = maxPixels
             let cgImage = await Task.detached(priority: .userInitiated) {

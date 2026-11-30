@@ -17,7 +17,7 @@ export function noteQuickFilters(note: Pick<Note, "body" | "tags">): NoteQuickFi
     const target = references.get((reference || label).trim().toLowerCase());
     return target ? `${image}[${label}](${target})` : source;
   });
-  const images = /!\[[^\]\n]*\]\([^)\n]+\)|!\[\[[^\]\n]+\.(?:png|jpe?g|webp|gif|heic|heif)(?:\|[^\]\n]*)?\]\]|<img\b[^>]*>/gi;
+  const images = /!\[[^\]\n]*\]\([^)\n]+\)|!\[\[[^\]\n]+\.(?:png|jpe?g|webp|gif|heic|heif|dng)(?:\|[^\]\n]*)?\]\]|<img\b[^>]*>/gi;
   const hasImage = images.test(text);
   const links = text.replace(images, '');
   // Consume internal links as whole tokens so URL-shaped labels do not count as webpage targets.

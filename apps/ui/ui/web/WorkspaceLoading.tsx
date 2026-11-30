@@ -23,7 +23,7 @@ export function SettingsLoading({ connected }: { connected?: boolean }) {
     <div className="web-settings-panel" data-slot="settings-skeleton">
       <span role="status" className="sr-only">正在读取设置…</span>
       <section aria-hidden="true"><h2 className="web-setting-vault-heading">笔记库</h2>
-        <Card className="gap-0 py-0 shadow-none"><CardContent className="web-setting-card-content">
+        <Card className="gap-0 py-0 shadow-flat"><CardContent className="web-setting-card-content">
           <div className="web-setting-row web-setting-vault-picker">
             <Skeleton className="h-4 w-32" />
             <div className="web-setting-vault-actions"><Skeleton className="h-element-md w-16" /><Skeleton className="h-element-md w-16" /></div>
@@ -32,7 +32,7 @@ export function SettingsLoading({ connected }: { connected?: boolean }) {
         </CardContent></Card>
       </section>
       {connected !== undefined && <section aria-hidden="true"><div className="web-setting-section-heading"><h2>外观</h2><Skeleton className="h-element-md w-20" /></div>
-        <Card className="gap-0 py-0 shadow-none"><CardContent className="web-setting-card-content web-appearance-fields">
+        <Card className="gap-0 py-0 shadow-flat"><CardContent className="web-setting-card-content web-appearance-fields">
           {[0, 1, 2].map(row => <div key={row}><Skeleton className="h-4 w-16" /><Skeleton className="h-element-md w-full sm:w-48" /></div>)}
         </CardContent></Card>
       </section>}

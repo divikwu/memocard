@@ -38,7 +38,7 @@ export function AppSidebar(props: AppSidebarProps) {
   };
   const action = (run: () => void) => () => { run(); if (isMobile) setOpenMobile(false); };
   const vaults = registeredVaults.length ? registeredVaults : props.connected && vaultId ? [{ vaultId, name: vaultName, active: true }] : [];
-  const vaultTrigger = <Button type="button" variant="ghost" size="icon" className="ui-sidebar-brand-menu size-7 text-secondary max-md:size-element-lg" aria-label={`笔记库：${vaultName}`} data-ui-tooltip={`笔记库：${vaultName}`}>
+  const vaultTrigger = <Button type="button" variant="ghost" size="icon" className="ui-sidebar-brand-menu size-7 text-icon-secondary max-md:size-element-lg" aria-label={`笔记库：${vaultName}`} data-ui-tooltip={`笔记库：${vaultName}`}>
     <SidebarIcon name="down" />
   </Button>;
   const vaultItems = <>

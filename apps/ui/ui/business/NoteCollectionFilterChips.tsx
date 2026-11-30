@@ -18,9 +18,9 @@ export function FilterChip({ label, icon, count, ariaLabel = label, description,
   label: string; icon: ReactNode; count?: number; ariaLabel?: string; description?: string;
   selected: boolean; disabled?: boolean; onSelect: () => void;
 }) {
-  return <Button variant="outline" className="group/filter-chip min-w-0 max-w-full bg-popover font-normal aria-pressed:bg-muted dark:aria-pressed:bg-tab-active"
+  return <Button variant="secondary" className="group/filter-chip min-w-0 max-w-full border-border font-normal aria-pressed:bg-control-selected"
     aria-label={ariaLabel} aria-description={description} aria-pressed={selected} disabled={disabled} onClick={onSelect}>
-    <span className="flex shrink-0 items-center text-secondary group-aria-pressed/filter-chip:text-primary">{icon}</span>
+    <span className="flex shrink-0 items-center text-icon-secondary group-aria-pressed/filter-chip:text-icon-primary">{icon}</span>
     <span className="truncate group-aria-pressed/filter-chip:font-medium" title={label}>{label}</span>
     {count !== undefined && <span className="shrink-0 text-secondary tabular-nums" aria-hidden="true">{count}</span>}
   </Button>;
@@ -28,11 +28,11 @@ export function FilterChip({ label, icon, count, ariaLabel = label, description,
 
 export function NoteTypeTabs({ disabled, scrollerRef, children }: Pick<NoteCollectionFiltersProps, "disabled"> & { scrollerRef: Ref<HTMLDivElement>; children: ReactNode }) {
   const options = [{ id: "all", label: "全部类型", icon: "layers" as const }, ...workspaceFilters];
-  return <TabsList ref={scrollerRef} variant="pill" activateOnFocus aria-label="类型" data-transparent-inactive
-    className="ui-note-recent-tags gap-2 justify-start">
+  return <TabsList ref={scrollerRef} variant="pill" activateOnFocus aria-label="类型"
+    className="ui-note-recent-tags gap-2 justify-start [--color-tab-active:var(--color-control-selected)]">
     {options.map(option => <TabsTrigger key={option.id} value={option.id} disabled={disabled} aria-label={option.label}
-      className="group/type-tab flex-none gap-1.5 bg-control font-normal text-primary hover:bg-[color-mix(in_oklch,var(--color-background-control),var(--color-text-primary)_5%)] data-active:font-medium data-active:hover:bg-tab-active">
-      <span className="text-secondary group-data-active/type-tab:text-primary"><SidebarIcon name={option.icon} /></span>
+      className="group/type-tab flex-none gap-1.5 bg-control font-normal text-primary button-feedback data-active:font-medium">
+      <span className="text-icon-secondary group-data-active/type-tab:text-icon-primary"><SidebarIcon name={option.icon} /></span>
       {option.label}
     </TabsTrigger>)}
     {children}

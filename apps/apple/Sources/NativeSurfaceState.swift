@@ -2,7 +2,7 @@
 import Combine
 import CoreGraphics
 
-// Platform adaptations of the shared capture / floating-navigation roles.
+// Platform adaptations of the shared floating-panel / floating-navigation roles.
 // Light opacity follows the softer 75% treatment; native geometry stays in points.
 enum NativeElevation {
     struct Shadow: Equatable {
@@ -12,7 +12,7 @@ enum NativeElevation {
         let y: CGFloat
     }
 
-    static func capture(dark: Bool) -> Shadow {
+    static func floatingPanel(dark: Bool) -> Shadow {
         Shadow(opacity: dark ? 0.12 : 0.09, radius: 24, x: 0, y: 8)
     }
 
@@ -52,6 +52,7 @@ struct NativeSurfacePresentation: Equatable {
         init(_ surface: NativeSurface) { id = surface.id; instance = surface.instance }
     }
 
+    let webDialogOpen: Bool
     let navigationOpen: Bool
     let canOpenNavigation: Bool
     let sheet: Identity?
@@ -62,12 +63,13 @@ struct NativeSurfacePresentation: Equatable {
     let captureSummary: String?
 
     init(_ surfaces: [String: NativeSurface]) {
+        webDialogOpen = surfaces.values.contains { $0.kind == "web-dialog" && $0.presented == true }
         navigationOpen = surfaces["navigation"]?.presented == true
         canOpenNavigation = surfaces["chrome"]?.leading?.id == "navigation"
-            && !surfaces.values.contains { $0.presented == true && $0.id != "navigation" }
+            && !surfaces.values.contains { $0.presented == true && $0.id != "navigation" && $0.kind != "settings" }
         sheet = surfaces.values.filter {
-            $0.presented == true && $0.id != "navigation" && $0.kind != "alert"
-                && $0.kind != "chrome" && $0.kind != "search" && $0.kind != "capture"
+            $0.presented == true && $0.id != "navigation" && $0.kind != "alert" && $0.kind != "web-dialog"
+                && $0.kind != "settings" && $0.kind != "chrome" && $0.kind != "search" && $0.kind != "capture"
         }.sorted { $0.id < $1.id }.first.map(Identity.init)
         search = surfaces["search"].flatMap { $0.presented == true ? Identity($0) : nil }
         capture = surfaces["capture"].flatMap { $0.presented == true ? Identity($0) : nil }

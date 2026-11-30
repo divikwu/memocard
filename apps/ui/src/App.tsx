@@ -43,7 +43,7 @@ export type AppViewState = {
   listTimeout: false | "initial" | "refresh" | null; canCreate: boolean;
   sidebarOpen: boolean; onSidebarOpenChange: (open: boolean) => void;
   menuOpen: boolean; onMenuOpenChange: (open: boolean) => void;
-  scrollContainer: React.RefObject<HTMLDivElement | null>;
+  scrollContainer: React.RefObject<HTMLElement | null>;
   sidebar: AppSidebarProps & { onRenameTag: (from: string, to: string) => Promise<void> };
   collection: NoteCollectionProps;
   editor: EditorProps | null;
@@ -93,7 +93,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
   const searchReturnFocus = useRef<HTMLElement | null>(null);
   const searchPageScroll = useRef(0);
   const searchNoteReturn = useRef<string | null>(null);
-  const scrollContainer = useRef<HTMLDivElement>(null);
+  const scrollContainer = useRef<HTMLElement>(null);
   const returnScroll = useRef(0);
   const refreshAnchor = useRef<{id: string; top: number} | null>(null);
   const editorHandle = useRef<EditorHandle | null>(null);
@@ -293,7 +293,8 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
       if (current !== generation.current) return;
       if (background && !editingRef.current && scrollContainer.current && scrollContainer.current.scrollTop > 0) {
         const container = scrollContainer.current;
-        const row = Array.from(container.querySelectorAll<HTMLElement>("[data-note-id]")).find(item => item.getBoundingClientRect().bottom > container.getBoundingClientRect().top);
+        const top = container === document.scrollingElement ? 0 : container.getBoundingClientRect().top;
+        const row = Array.from(container.querySelectorAll<HTMLElement>("[data-note-id]")).find(item => item.getBoundingClientRect().bottom > top);
         if (row?.dataset.noteId) refreshAnchor.current = {id: row.dataset.noteId, top: row.getBoundingClientRect().top};
       }
       loadedVaultId.current = nextStatus.vaultId ?? null;
@@ -810,6 +811,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
     const tags = indexed ?? cached ?? recentNoteTags(notes);
     return filterScope && !tags.length ? undefined : tags;
   }, [view, quickFilter, filterScope, hasCurrentVaultList, vaultId, indexedRecentTags, activeTags, cachedRecentTags, notes]);
+  const backFromDetail = () => openingNote ? void navigate(returnView.current, activeTags, quickFilters) : void editorHandle.current?.finish();
   const collectionProps: NoteCollectionProps = {
     activeTag: view === "notes" ? tag : null,
     recentTags,
@@ -861,7 +863,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
     sidebar: sidebarProps, collection: collectionProps, editor: editorProps, capture: captureProps, search: searchProps,
     pinned: isNotePinned, pinDisabled: !editing?.baseHash || !notePins || notePins.vaultId !== status?.vaultId || pinWorking || switchingVault || !status?.connected || (isLocalWeb && !webConnected),
     canDeleteNote: canWrite && !pinWorking && !working, searchMounted: Boolean(searchOpen || (isMobile && searchNoteReturn.current && searchNoteReturn.current === status?.vaultId)), onTogglePin: () => void togglePinned(),
-    onNavigate: navigate, onBack: () => openingNote ? void navigate(returnView.current, activeTags, quickFilters) : void editorHandle.current?.finish(),
+    onNavigate: navigate, onBack: backFromDetail,
     onNew: newNote, onSearch: searchNotes, onRefresh: refreshCurrentView, onRefreshBackground: () => void refresh(true),
     onToggleMCP: toggleMCP, onOpenLocalWeb: openLocalWeb,
     onRetryDetail: () => { routeNoteRequest.current = null; if (pendingNoteId) void openNote(pendingNoteId); },
@@ -873,15 +875,15 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
     },
     deletion: deletionProps, onRequestDelete,
     nativeChrome: isIOSNative ? {
-      title, view, detail: detailView, tag, quickFilter, tags, filterCounts,
+      title, view, detail: detailView, tag, quickFilter, tags,
       hasVaultIssue: Boolean(error || needsPermission || (status?.connected && !status.indexing && !status.coverage.complete)),
       needsPermission, status, vaultBinding: environment?.vaultBinding, vaultStatus: vaultStatusText, vaults: registeredVaults,
       canCreate, canSearch: searchAvailable, loading, capabilities, editing,
       pinDisabled: !editing?.baseHash || !notePins || pinWorking || switchingVault, pinned: isNotePinned, pinWorking,
       showRecord: showMobileRecord, busy: working, error: error ? errorMessage(error) : "",
       recoveryOpen, recoveryBusy: reminderWorking, recoveryError: recoveryError ? errorMessage(recoveryError) : "",
-      drafts, deleteDraftOpen: draftToDelete !== null,
-      onReauthorize: reauthorizeVault, onNavigate: navigate, editor: editorHandle, openingNote, onSearch: searchNotes,
+      drafts, deleteDraftTarget: draftToDelete?.draft ?? null,
+      onReauthorize: reauthorizeVault, onNavigate: navigate, onBack: backFromDetail, onSearch: searchNotes,
       onNew: newNote, onRefresh: refreshCurrentView, onPin: () => void togglePinned(), onDelete: setNoteToDelete,
       onChoose: () => selectVault(false), onActivate: activateVault, onRenameTag: renameNavigationTag,
       onRecoveryChange: changeRecoveryOpen, onRefreshDrafts: refreshDrafts, onResume: resumeDraft,

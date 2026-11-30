@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -29,6 +30,84 @@ before(async () => {
   baseURL = `http://127.0.0.1:${server.httpServer.address().port}`;
 });
 after(async () => { if (server) await new Promise(resolve => server.httpServer.close(resolve)); });
+
+test('quick capture keeps successful images in order when one file in a mixed DNG selection fails', { timeout: 45_000 }, async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await page.addInitScript(() => { window.showDirectoryPicker = () => navigator.storage.getDirectory(); });
+    await page.goto(baseURL + '/#/home');
+    await page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      const seed = await (await root.getFileHandle('Seed.md', { create: true })).createWritable();
+      await seed.write('Seed'); await seed.close();
+    });
+    await page.getByRole('button', { name: '打开已有笔记库', exact: true }).click();
+    await page.getByRole('button', { name: '打开快速记录', exact: true }).click();
+    const [picker] = await Promise.all([
+      page.waitForEvent('filechooser'), page.getByRole('button', { name: '添加图片', exact: true }).click(),
+    ]);
+    const original = Buffer.alloc(21 * 1024 * 1024);
+    const fixture = await readFile(new URL('../tests/fixtures/images/gradient.dng', import.meta.url));
+    fixture.copy(original);
+    assert.equal(picker.isMultiple(), true);
+    await picker.setFiles([
+      { name: 'icon.png', mimeType: 'image/png', buffer: await readFile(uiRoot + 'dist/favicon.png') },
+      { name: 'broken.DNG', mimeType: 'application/octet-stream', buffer: Buffer.from('invalid') },
+      { name: 'photo.DNG', mimeType: 'application/octet-stream', buffer: original },
+    ]);
+    await page.getByText(/broken\.DNG/).waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('.ui-capture-images img')[1]?.naturalWidth === 64);
+    await page.getByRole('button', { name: '记录', exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('.ui-capture-images img'));
+    const saved = await page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      const assets = await root.getDirectoryHandle('assets');
+      const names = await Array.fromAsync(assets.keys());
+      const dng = names.find(name => name.endsWith('.dng'));
+      const file = await (await assets.getFileHandle(dng)).getFile();
+      const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+      const notes = (await Array.fromAsync(root.keys())).filter(name => name.endsWith('.md') && name !== 'Seed.md');
+      const markdown = await (await (await root.getFileHandle(notes[0])).getFile()).text();
+      return { names, markdown, digest: Array.from(new Uint8Array(digest)) };
+    });
+    assert.equal(saved.names.length, 2);
+    assert.match(saved.markdown, /!\[[^\]]*\]\(assets\/[^)]+\.png\)[\s\S]*!\[[^\]]*\]\(assets\/[^)]+\.dng\)/);
+    assert.deepEqual(Buffer.from(saved.digest), createHash('sha256').update(original).digest());
+  } finally { await browser.close(); }
+});
+
+test('DNG with no embedded preview renders from the original file', { timeout: 30_000 }, async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.addInitScript(() => { window.showDirectoryPicker = () => navigator.storage.getDirectory(); });
+    await page.goto(baseURL + '/#/notes');
+    // Synthetic 128 × 96 Bayer gradient. Decoding at half size should produce a 64 × 48 preview.
+    const original = await readFile(new URL('../tests/fixtures/images/gradient.dng', import.meta.url));
+    await page.evaluate(async bytes => {
+      const root = await navigator.storage.getDirectory();
+      const assets = await root.getDirectoryHandle('assets', { create: true });
+      const image = await (await assets.getFileHandle('gradient.DNG', { create: true })).createWritable();
+      await image.write(new Uint8Array(bytes)); await image.close();
+      const note = await (await root.getFileHandle('Gradient.md', { create: true })).createWritable();
+      await note.write('![](assets/gradient.DNG)'); await note.close();
+    }, Array.from(original));
+    await page.getByRole('button', { name: '打开已有笔记库', exact: true }).click();
+    const note = page.getByRole('button', { name: '打开 Gradient', exact: true });
+    await page.waitForFunction(() => [...document.images].some(img => img.naturalWidth === 64 && img.naturalHeight === 48));
+    await note.click();
+    await page.getByRole('button', { name: '查看大图', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('[role="dialog"] img')?.naturalWidth === 64);
+    const saved = await page.evaluate(async () => {
+      const assets = await (await navigator.storage.getDirectory()).getDirectoryHandle('assets');
+      const file = await (await assets.getFileHandle('gradient.DNG')).getFile();
+      return { names: await Array.fromAsync(assets.keys()), bytes: Array.from(new Uint8Array(await file.arrayBuffer())) };
+    });
+    assert.deepEqual(saved.names, ['gradient.DNG']);
+    assert.deepEqual(Buffer.from(saved.bytes), original);
+  } finally { await browser.close(); }
+});
 
 for (const [interfaceTheme, layout] of [['classic', 'rail'], ['minimal', 'topbar']]) {
   test(`cold start reserves the selected ${layout} layout while its navigation loads`, { timeout: 20_000 }, async () => {
@@ -549,7 +628,8 @@ for (const [engine, width] of [[chromium, 1440], [webkit, 390]]) {
         await page.getByRole('button', { name: '打开 Migration filesystem proof', exact: true }).waitFor();
         await page.getByText('Persisted through the default UI. migrationproof', { exact: true }).waitFor();
       } else {
-        await page.getByRole('heading', { name: '通过本机服务连接笔记库' }).waitFor();
+        await page.getByRole('heading', { name: '选择笔记库', exact: true }).waitFor();
+        await page.getByText('请在 MemoCard App 中打开笔记库。', { exact: true }).waitFor();
         await page.getByRole('button', { name: '页面操作', exact: true }).click();
         await page.getByRole('menuitem', { name: '设置', exact: true }).click();
         await page.getByRole('heading', { name: '外观', exact: true }).waitFor();

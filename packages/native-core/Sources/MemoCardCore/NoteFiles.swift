@@ -62,8 +62,7 @@ func namedNotePath(_ path: String, title: String, paths: [String]) -> String {
     return next
 }
 
-func noteLinkCandidates(_ target: String, sourcePath: String, paths: [String], wiki: Bool) -> [String] {
-    guard let decoded = wiki ? target : target.removingPercentEncoding, !decoded.isEmpty, !decoded.contains("\\"), !decoded.contains(":"), !decoded.unicodeScalars.contains(where: { $0.value < 32 }) else { return [] }
+func exactNoteLinkPaths(_ decoded: String, sourcePath: String, wiki: Bool) -> [String] {
     func normalized(_ value: String) -> String? {
         var parts: [String] = []
         for part in value.split(separator: "/", omittingEmptySubsequences: false) {
@@ -75,13 +74,16 @@ func noteLinkCandidates(_ target: String, sourcePath: String, paths: [String], w
     }
     let directory = sourcePath.split(separator: "/").dropLast().joined(separator: "/")
     let relative = directory.isEmpty ? decoded : directory + "/" + decoded
-    for candidate in wiki ? [decoded, relative] : [relative, decoded] {
-        if let path = normalized(candidate) {
-            let exact = paths.filter { $0 == path }
-            if !exact.isEmpty { return exact }
-            let markdown = paths.filter { $0 == path + ".md" }
-            if !markdown.isEmpty { return markdown }
-        }
+    return (wiki ? [decoded, relative] : [relative, decoded]).compactMap(normalized)
+}
+
+func noteLinkCandidates(_ target: String, sourcePath: String, paths: [String], wiki: Bool) -> [String] {
+    guard let decoded = wiki ? target : target.removingPercentEncoding, !decoded.isEmpty, !decoded.contains("\\"), !decoded.contains(":"), !decoded.unicodeScalars.contains(where: { $0.value < 32 }) else { return [] }
+    for path in exactNoteLinkPaths(decoded, sourcePath: sourcePath, wiki: wiki) {
+        let exact = paths.filter { $0 == path }
+        if !exact.isEmpty { return exact }
+        let markdown = paths.filter { $0 == path + ".md" }
+        if !markdown.isEmpty { return markdown }
     }
     if wiki && !decoded.hasPrefix("/") && !decoded.split(separator: "/").contains(where: { $0.hasPrefix(".") }) {
         let exact = paths.filter { $0.hasSuffix("/" + decoded) }

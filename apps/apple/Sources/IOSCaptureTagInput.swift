@@ -1,0 +1,474 @@
+import MemoCardCore
+import SwiftUI
+import UIKit
+
+/// Both the toolbar and the completion list edit the same first responder.
+@MainActor @Observable
+final class CaptureTagInput {
+    fileprivate weak var editor: CaptureTextView?
+    fileprivate(set) var query: String?
+    fileprivate(set) var caret: CGRect = .zero
+
+    func insertHash() {
+        guard let editor, editor.isEditable else { return }
+        editor.becomeFirstResponder()
+        if editor.markedTextRange != nil { editor.unmarkText() }
+        if editor.activeTag?.range.length == 1 { editor.updateCompletion(); return }
+        editor.insertTag()
+    }
+
+    func choose(_ name: String) {
+        guard let editor, editor.isFirstResponder, editor.markedTextRange == nil, editor.activeTag != nil else { return }
+        editor.insertTag(name)
+    }
+
+    func dismissSuggestions() { query = nil }
+
+    func endEditing() { editor?.resignFirstResponder() }
+}
+
+struct CaptureTextInput: UIViewRepresentable {
+    @Binding var text: String
+    let input: CaptureTagInput
+    let fontSize: CGFloat
+    let textColor: UIColor
+    let tagColors: [String: String]
+    let enabled: Bool
+
+    func makeUIView(context: Context) -> CaptureTextView {
+        let view = CaptureTextView(input: input)
+        view.backgroundColor = .clear
+        view.textContainerInset = UIEdgeInsets(top: 8, left: 16, bottom: 8, right: 16)
+        view.textContainer.lineFragmentPadding = 0
+        view.accessibilityLabel = "快速输入内容"
+        view.delegate = view
+        input.editor = view
+        return view
+    }
+
+    func updateUIView(_ view: CaptureTextView, context: Context) {
+        view.onEdit = { text = $0 }
+        view.isEditable = enabled
+        guard view.markedTextRange == nil else { return }
+        let changed = view.text != text
+        if changed { view.text = text }
+        view.updateStyle(size: fontSize, color: textColor, tags: tagColors, force: changed)
+    }
+}
+
+#if DEBUG
+#Preview("快速记录 · 行内标签", traits: .sizeThatFitsLayout) {
+    @Previewable @State var text = "#topic1\n#topic0 "
+    @Previewable @State var input = CaptureTagInput()
+    CaptureTextInput(text: $text, input: input, fontSize: IOSTypography.fontSize,
+                     textColor: .label, tagColors: [:], enabled: true)
+        .frame(width: 378, height: CaptureTextView.fourLineHeight(forFontSize: IOSTypography.fontSize) + 16)
+        .background(Color(uiColor: .systemBackground))
+}
+#endif
+
+final class InlineTagLayoutManager: NSLayoutManager {
+    static let tagFill = NSAttributedString.Key("MemoCard.captureTagFill")
+    let horizontalPadding = IOSTypography.tagHorizontalPadding
+
+    func decorate(_ textStorage: NSMutableAttributedString, spans: [EditableInlineTag],
+                  colors: [String: String], dimMarker: Bool = false) {
+        let source = textStorage.string as NSString
+        let padding = horizontalPadding
+        var previousTagEnd: Int?
+        for span in spans {
+            if let name = span.name {
+                let key = colors[name]
+                let start = span.range.location
+                if start > 0, !(CharacterSet.newlines as NSCharacterSet).characterIsMember(source.character(at: start - 1)) {
+                    let separator = NSRange(location: start - 1, length: 1)
+                    var kern = padding
+                    // Match the pill gap for the ordinary space used between adjacent tags.
+                    if previousTagEnd == separator.location, source.character(at: separator.location) == 0x20,
+                       let font = textStorage.attribute(.font, at: separator.location, effectiveRange: nil) as? UIFont {
+                        let spaceWidth = NSAttributedString(string: " ", attributes: [.font: font]).size().width
+                        kern += IOSTypography.tagHorizontalSpacing - spaceWidth
+                    }
+                    textStorage.addAttribute(.kern, value: kern, range: separator)
+                }
+                let last = source.rangeOfComposedCharacterSequence(at: NSMaxRange(span.range) - 1)
+                textStorage.addAttribute(.kern, value: padding, range: last)
+                if let font = textStorage.attribute(.font, at: start, effectiveRange: nil) as? UIFont {
+                    let height = IOSTypography.height(forFontSize: font.pointSize)
+                    let label = NSAttributedString(string: source.substring(with: span.range), attributes: [.font: font])
+                    let center = IOSTypography.glyphInkCenter(label)
+                    // TextKit places a fixed-height line's baseline one descent above its bottom.
+                    textStorage.addAttribute(.baselineOffset, value: height / 2 + font.descender - center, range: span.range)
+                }
+                textStorage.addAttribute(.foregroundColor, value: UIColor(IOSAppearance.tagColor(key)), range: span.range)
+                textStorage.addAttribute(InlineTagLayoutManager.tagFill, value: UIColor(IOSAppearance.tagFill(key)), range: span.range)
+                previousTagEnd = NSMaxRange(span.range)
+            } else if dimMarker && span.range.length == 1 {
+                textStorage.addAttribute(.foregroundColor, value: UIColor.secondaryLabel, range: span.range)
+            }
+        }
+    }
+
+    override func drawBackground(forGlyphRange visibleGlyphs: NSRange, at origin: CGPoint) {
+        if let storage = textStorage, let container = textContainers.first {
+            enumerateLineFragments(forGlyphRange: visibleGlyphs) { _, _, _, lineGlyphs, _ in
+                let lineText = self.characterRange(forGlyphRange: lineGlyphs, actualGlyphRange: nil)
+                storage.enumerateAttribute(Self.tagFill, in: lineText) { value, range, _ in
+                    guard let fill = value as? UIColor,
+                          let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? UIFont else { return }
+                    let height = IOSTypography.height(forFontSize: font.pointSize)
+                    let glyphs = self.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+                    let content = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: range))
+                    // The trailing kern reserves space in TextKit and is outside the label's content width.
+                    content.removeAttribute(.kern, range: NSRange(location: 0, length: content.length))
+                    var bounds = CGRect.null
+                    self.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                                                 in: container) { rect, _ in bounds = bounds.union(rect) }
+                    guard !bounds.isNull else { return }
+                    let padding = self.horizontalPadding
+                    // TextKit includes interline spacing below the text in its enclosing rect.
+                    let pill = CGRect(x: origin.x + bounds.minX - padding, y: origin.y + bounds.minY,
+                                      width: content.size().width + 2 * padding, height: height)
+                    fill.setFill()
+                    UIBezierPath(roundedRect: pill, cornerRadius: height / 2).fill()
+                }
+            }
+        }
+        super.drawBackground(forGlyphRange: visibleGlyphs, at: origin)
+    }
+}
+
+private final class InlineTagTextContainer: NSTextContainer {
+    override func lineFragmentRect(forProposedRect proposedRect: CGRect, at characterIndex: Int,
+                                   writingDirection: NSWritingDirection, remaining remainingRect: UnsafeMutablePointer<CGRect>?) -> CGRect {
+        var rect = super.lineFragmentRect(forProposedRect: proposedRect, at: characterIndex,
+                                          writingDirection: writingDirection, remaining: remainingRect)
+        guard let layout = layoutManager as? InlineTagLayoutManager,
+              let storage = layout.textStorage, characterIndex < storage.length else { return rect }
+        let paragraph = (storage.string as NSString).paragraphRange(for: NSRange(location: characterIndex, length: 0))
+        let remaining = NSRange(location: characterIndex, length: NSMaxRange(paragraph) - characterIndex)
+        var run = NSRange()
+        let startsWithTag = storage.attribute(InlineTagLayoutManager.tagFill, at: characterIndex,
+                                              longestEffectiveRange: &run, in: remaining) != nil
+        guard startsWithTag || NSMaxRange(run) < NSMaxRange(remaining) else { return rect }
+        // Wrapped fragments need space even when neither tag boundary falls on this line.
+        let padding = layout.horizontalPadding
+        let leading = startsWithTag ? padding : 0
+        rect.origin.x += writingDirection == .rightToLeft ? padding : leading
+        rect.size.width = max(0, rect.width - leading - padding)
+        return rect
+    }
+}
+
+class InlineTagTextView: UITextView {
+    private let storage = NSTextStorage()
+    let inlineTagLayoutManager: InlineTagLayoutManager
+
+    init() {
+        let layout = InlineTagLayoutManager()
+        inlineTagLayoutManager = layout
+        let container = InlineTagTextContainer(size: .zero)
+        container.widthTracksTextView = true
+        storage.addLayoutManager(layout)
+        layout.addTextContainer(container)
+        super.init(frame: .zero, textContainer: container)
+    }
+
+    required init?(coder: NSCoder) { nil }
+}
+
+final class CaptureTextView: InlineTagTextView, UITextViewDelegate {
+    static func fourLineHeight(forFontSize size: CGFloat) -> CGFloat {
+        4 * IOSTypography.height(forFontSize: size) + 3 * IOSTypography.tagLineSpacing(forFontSize: size)
+    }
+
+    fileprivate weak var input: CaptureTagInput?
+    var onEdit: ((String) -> Void)?
+    private var initiallyFocused = false
+    private var spans: [EditableInlineTag] = []
+    private var styledText: String?
+    private var bodyColor: UIColor = .label
+    private var bodySize: CGFloat = 0
+    private var colors: [String: String] = [:]
+    private var formatting = false
+
+    init(input: CaptureTagInput) {
+        super.init()
+        self.input = input
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil, !initiallyFocused {
+            initiallyFocused = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self, window != nil, isEditable else { return }
+                becomeFirstResponder()
+            }
+        }
+    }
+
+    fileprivate var activeTag: EditableInlineTag? {
+        guard selectedRange.length == 0 else { return nil }
+        let cursor = selectedRange.location
+        return spans.first { cursor > $0.range.location && cursor <= NSMaxRange($0.range) }
+    }
+
+    fileprivate func updateCompletion() {
+        guard !formatting else { return }
+        guard isFirstResponder, markedTextRange == nil, let tag = activeTag, styledText == text,
+              let position = selectedTextRange?.end else { input?.query = nil; return }
+        let start = tag.range.location + 1
+        input?.caret = caretRect(for: position).offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+        input?.query = (text as NSString).substring(with: NSRange(location: start, length: selectedRange.location - start))
+    }
+
+    func updateStyle(size: CGFloat, color: UIColor, tags: [String: String], force: Bool = false) {
+        guard markedTextRange == nil, !formatting else { return }
+        let changed = styledText != text
+        guard force || changed || bodySize != size || bodyColor != color || colors != tags else { return }
+        formatting = true
+        defer { formatting = false }
+        bodySize = size
+        bodyColor = color
+        colors = tags
+        if changed {
+            spans = editableInlineTags(in: text)
+            styledText = text
+        }
+        let font = UIFont.systemFont(ofSize: size)
+        let paragraph = IOSTypography.paragraph(for: font)
+        let style: [NSAttributedString.Key: Any] = [
+            .font: font, .foregroundColor: color, .paragraphStyle: paragraph,
+            .baselineOffset: (paragraph.minimumLineHeight - font.lineHeight) / 2,
+        ]
+        textStorage.beginEditing()
+        let fullRange = NSRange(location: 0, length: textStorage.length)
+        textStorage.removeAttribute(InlineTagLayoutManager.tagFill, range: fullRange)
+        textStorage.removeAttribute(.kern, range: fullRange)
+        textStorage.addAttributes(style, range: fullRange)
+        inlineTagLayoutManager.decorate(textStorage, spans: spans, colors: tags, dimMarker: true)
+        textStorage.endEditing()
+        typingAttributes = style
+    }
+
+    fileprivate func replaceCharacters(_ range: NSRange, with value: String, caret: Int) {
+        guard let start = position(from: beginningOfDocument, offset: range.location),
+              let end = position(from: start, offset: range.length),
+              let target = textRange(from: start, to: end) else { return }
+        replace(target, withText: value)
+        selectedRange = NSRange(location: caret, length: 0)
+        textViewDidChange(self)
+    }
+
+    fileprivate func insertTag(_ name: String? = nil) {
+        let source = text as NSString
+        let tag = name == nil ? nil : activeTag
+        let range = tag?.range ?? selectedRange
+        let prefix = source.substring(to: range.location).last
+        let suffix = source.substring(from: NSMaxRange(range)).first
+        let needsLeadingSpace = tag == nil && prefix.map { !$0.isWhitespace && $0 != "(" } == true
+        let marker = needsLeadingSpace ? " #" : "#"
+        if let name {
+            let token = marker + name
+            let needsSpace = suffix.map { !$0.isWhitespace && (!$0.isPunctuation || "_-/".contains($0)) } ?? true
+            let value = token + (needsSpace ? " " : "")
+            replaceCharacters(range, with: value, caret: range.location + value.utf16.count + (suffix == " " ? 1 : 0))
+            input?.dismissSuggestions()
+        } else {
+            let separator = suffix.map { $0.isLetter || $0.isNumber || "_-/".contains($0) } == true ? " " : ""
+            replaceCharacters(range, with: marker + separator, caret: range.location + marker.utf16.count)
+        }
+    }
+
+    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText value: String) -> Bool {
+        guard markedTextRange == nil, range == selectedRange else { return true }
+        let source = text as NSString
+        let next = source.substring(from: NSMaxRange(range)).first
+        if value == " ", next == " ", activeTag != nil {
+            selectedRange = NSRange(location: NSMaxRange(range) + 1, length: 0)
+            updateCompletion()
+            return false
+        }
+        guard value == "#" else { return true }
+        let prefix = source.substring(to: range.location).last
+        let afterHan = prefix?.unicodeScalars.contains(where: { $0.properties.isIdeographic }) == true
+        let beforeWord = next.map { $0.isLetter || $0.isNumber || "_-/".contains($0) } == true
+        guard afterHan || (beforeWord && (prefix == nil || prefix?.isWhitespace == true || prefix == "(")) else { return true }
+        // Preserve the surrounding words and only introduce spacing in a Markdown tag context.
+        let marker = afterHan ? " #" : "#"
+        let proposed = source.replacingCharacters(in: range, with: marker + " ")
+        let hashOffset = range.location + marker.utf16.count - 1
+        guard editableInlineTags(in: proposed).contains(where: { $0.range.location == hashOffset }) else { return true }
+        insertTag()
+        return false
+    }
+
+    func textViewDidChange(_ textView: UITextView) {
+        guard !formatting else { return }
+        if markedTextRange == nil {
+            updateStyle(size: bodySize, color: bodyColor, tags: colors)
+            onEdit?(text)
+        }
+        updateCompletion()
+    }
+    func textViewDidChangeSelection(_ textView: UITextView) { updateCompletion() }
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if input?.query != nil { updateCompletion() }
+    }
+    func textViewDidEndEditing(_ textView: UITextView) { input?.query = nil }
+}
+
+struct CaptureCaretAnchor: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
+private func suggestionTitle(_ name: String, matching query: String, font: UIFont) -> NSAttributedString {
+    let title = NSMutableAttributedString(string: name, attributes: [.font: font])
+    if !query.isEmpty, let match = name.range(of: query, options: .caseInsensitive) {
+        title.addAttribute(.font, value: UIFont.systemFont(ofSize: font.pointSize, weight: .semibold),
+                           range: NSRange(match, in: name))
+    }
+    return title
+}
+
+struct CaptureTagSuggestions: View {
+    @Environment(\.iosAppearance) private var theme
+    @ScaledMetric(relativeTo: .body) private var fontSize = IOSTypography.fontSize
+    let input: CaptureTagInput
+    let tags: [IOSTag]
+    let query: String
+    let caret: CGRect
+    let size: CGSize
+    let cardTop: CGFloat
+    let toolbarHeight: CGFloat
+
+    var body: some View {
+        let names = tags.compactMap { tag -> (IOSTag, Int)? in
+            if query.isEmpty { return (tag, 0) }
+            return tag.searchRank(query, includeLatinAliases: true).map { (tag, $0) }
+        }.sorted { lhs, rhs in
+            if lhs.1 != rhs.1 { return lhs.1 < rhs.1 }
+            if lhs.0.count != rhs.0.count { return lhs.0.count > rhs.0.count }
+            return lhs.0.name < rhs.0.name
+        }.map { $0.0.name }
+        if !names.isEmpty {
+            let font = UIFont.systemFont(ofSize: fontSize)
+            let maximumWidth = min(size.width, 320)
+            let rowHeight = max(36, IOSTypography.height(forFontSize: fontSize) + 12)
+            let singleMatch = names.count == 1
+            let minimumWidth = singleMatch ? rowHeight + 8 : 44
+            let width = names.reduce(min(maximumWidth, minimumWidth)) { width, name in
+                guard width < maximumWidth else { return width }
+                return min(maximumWidth, max(width, ceil(suggestionTitle(name, matching: query, font: font).size().width) + 32))
+            }
+            let idealHeight = CGFloat(min(8, names.count)) * rowHeight + 8
+            let above = max(0, caret.minY - 4)
+            let below = max(0, size.height - toolbarHeight - caret.maxY - 4)
+            let useAbove = above >= idealHeight || above >= below
+            let height = min(idealHeight, useAbove ? above : below)
+            let x = min(max(0, caret.minX), size.width - width)
+            let y = useAbove ? above - height : caret.maxY + 4
+            let shape = RoundedRectangle(cornerRadius: singleMatch ? height / 2 : theme.corners.card,
+                                         style: singleMatch ? .circular : .continuous)
+            if height >= rowHeight + 8 {
+                ZStack(alignment: .topLeading) {
+                    Color.clear.frame(height: max(0, cardTop)).contentShape(Rectangle())
+                        .onTapGesture { input.dismissSuggestions() }.accessibilityHidden(true)
+                    CaptureTagTable(names: names, query: query, rowHeight: rowHeight, font: font, textColor: theme.foreground.text,
+                                    selectionColor: theme.controlSelected, choose: input.choose)
+                        .frame(width: width, height: height)
+                        .clipShape(shape)
+                        .background {
+                            if #available(iOS 26.0, *) {
+                                shape.fill(.clear).glassEffect(.regular, in: shape)
+                            } else {
+                                shape.fill(.regularMaterial)
+                            }
+                        }
+                        .offset(x: x, y: y)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
+    }
+}
+
+private struct CaptureTagTable: UIViewRepresentable {
+    let names: [String]
+    let query: String
+    let rowHeight: CGFloat
+    let font: UIFont
+    let textColor: UIColor
+    let selectionColor: Color
+    let choose: (String) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeUIView(context: Context) -> UITableView {
+        let table = UITableView(frame: .zero, style: .plain)
+        table.backgroundColor = .clear
+        table.rowHeight = rowHeight
+        table.separatorStyle = .none
+        table.keyboardDismissMode = .none
+        table.contentInsetAdjustmentBehavior = .never
+        table.contentInset = UIEdgeInsets(top: 4, left: 0, bottom: 4, right: 0)
+        table.register(UITableViewCell.self, forCellReuseIdentifier: "tag")
+        table.dataSource = context.coordinator
+        table.delegate = context.coordinator
+        table.accessibilityIdentifier = "capture-tag-suggestions"
+        return table
+    }
+    func updateUIView(_ table: UITableView, context: Context) {
+        let previous = context.coordinator.parent
+        context.coordinator.parent = self
+        if table.rowHeight != rowHeight { table.rowHeight = rowHeight }
+        if previous.names != names || previous.query != query || previous.font != font || previous.textColor != textColor
+            || previous.selectionColor != selectionColor || previous.rowHeight != rowHeight {
+            table.reloadData()
+            table.setContentOffset(CGPoint(x: 0, y: -table.contentInset.top), animated: false)
+        }
+    }
+
+    final class Coordinator: NSObject, UITableViewDataSource, UITableViewDelegate {
+        var parent: CaptureTagTable
+        init(_ parent: CaptureTagTable) { self.parent = parent }
+
+        func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { parent.names.count }
+        func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+            let cell = tableView.dequeueReusableCell(withIdentifier: "tag", for: indexPath)
+            let name = parent.names[indexPath.row]
+            var content = cell.defaultContentConfiguration()
+            content.attributedText = suggestionTitle(name, matching: parent.query, font: parent.font)
+            content.textProperties.font = parent.font
+            content.textProperties.adjustsFontForContentSizeCategory = false
+            content.textProperties.color = parent.textColor
+            content.textProperties.numberOfLines = 1
+            content.textProperties.lineBreakMode = .byTruncatingTail
+            content.axesPreservingSuperviewLayoutMargins = []
+            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
+            cell.contentConfiguration = content
+            let color = UIColor(parent.selectionColor)
+            let hintColor = UIColor(parent.selectionColor.opacity(0.5))
+            let radius = parent.rowHeight / 2
+            cell.configurationUpdateHandler = { cell, state in
+                var background = UIBackgroundConfiguration.clear()
+                background.backgroundColor = state.isHighlighted ? color : (indexPath.row == 0 ? hintColor : .clear)
+                background.cornerRadius = radius
+                background.backgroundInsets = NSDirectionalEdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4)
+                cell.backgroundConfiguration = background
+            }
+            cell.accessibilityTraits = .button
+            cell.accessibilityLabel = name
+            cell.isAccessibilityElement = true
+            return cell
+        }
+        func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+            parent.choose(parent.names[indexPath.row])
+        }
+    }
+}

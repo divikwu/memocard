@@ -46,7 +46,7 @@ test("broken token aliases fail the build", async () => {
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("production constants retain the native logo, row height and missing-payload radius fallback", async () => {
+test("production constants retain the native logo, row height and portable radius baseline", async () => {
   const sourcePath = fileURLToPath(new URL("../design/tokens/sidebar.tokens.json", import.meta.url));
   const tokens = JSON.parse(await readFile(sourcePath, "utf8"));
   assert.equal(tokens.sidebar.nativeLogoSize?.$value.value, 28);
@@ -62,12 +62,14 @@ test("production constants retain the native logo, row height and missing-payloa
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("the native sidebar fallback must exist before emitting Swift", async () => {
+test("native constants can build without the retired sidebar radius fallback", async () => {
   const directory = await mkdtemp(join(tmpdir(), "memocard-native-token-test-"));
   try {
     const sourcePath = join(directory, "tokens.json");
     await writeFile(sourcePath, JSON.stringify({ sidebar: { $type: "dimension", iconSize: { $value: { value: 16, unit: "px" } } } }));
-    await assert.rejects(buildTokens({ sourcePath, outputRoot: directory }), /native sidebar fallback/);
+    await buildTokens({ sourcePath, outputRoot: directory });
+    const swift = await readFile(join(directory, "apps/apple/Sources/DesignTokens.generated.swift"), "utf8");
+    assert.match(swift, /static let iconSize: CGFloat = 16/);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 

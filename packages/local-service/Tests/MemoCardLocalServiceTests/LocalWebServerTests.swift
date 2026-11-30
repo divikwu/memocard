@@ -84,6 +84,40 @@ final class LocalWebServerTests: XCTestCase {
         XCTAssertEqual(second.response.statusCode, 401)
     }
 
+    func testBinaryAttachmentRequiresSessionAndPreservesBytesAcrossChunks() async throws {
+        let resources = try resources(with: "<html></html>")
+        defer { try? FileManager.default.removeItem(at: resources) }
+        var bytes = Data(repeating: 0x91, count: 300_000)
+        bytes.append(0xff)
+        let original = bytes
+        let server = LocalWebServer(resourceRoot: resources, handler: { message in
+            XCTAssertEqual(message["operation"] as? String, "importAttachment")
+            XCTAssertEqual(message["_dng"] as? Data, original)
+            XCTAssertEqual((message["params"] as? [String: String])?["noteId"], "draft")
+            return ["ok": true]
+        }, assetHandler: { _ in Data() })
+        let origin = try await server.start()
+        defer { server.stop() }
+        var request = URLRequest(url: origin.appendingPathComponent("api/dng"))
+        request.httpMethod = "POST"
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue(String(origin.absoluteString.dropLast()), forHTTPHeaderField: "Origin")
+        request.setValue("same-origin", forHTTPHeaderField: "Sec-Fetch-Site")
+        request.setValue("%7B%22noteId%22%3A%22draft%22%7D", forHTTPHeaderField: "X-MemoCard-Import")
+        let client = URLSession(configuration: .ephemeral)
+        request.httpBody = Data([0])
+        let (_, denied) = try await client.data(for: request)
+        XCTAssertEqual((denied as? HTTPURLResponse)?.statusCode, 401)
+        let token = try launchToken(from: await server.makeLaunchURL())
+        let session = try await post(origin.appendingPathComponent("api/session"), origin: origin, body: ["token": token])
+        let header = try XCTUnwrap(session.response.value(forHTTPHeaderField: "Set-Cookie"))
+        request.setValue(header.components(separatedBy: ";").first, forHTTPHeaderField: "Cookie")
+        request.httpBody = original
+        let (result, response) = try await client.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual((try JSONSerialization.jsonObject(with: result) as? [String: Any])?["ok"] as? Bool, true)
+    }
+
     func testRestartRejectsThePreviousServerSession() async throws {
         let resources = try resources(with: "<html><head></head></html>")
         defer { try? FileManager.default.removeItem(at: resources) }

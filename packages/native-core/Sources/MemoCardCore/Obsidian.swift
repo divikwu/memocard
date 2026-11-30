@@ -25,11 +25,37 @@ func propertyTags(_ node: Node?) -> [String] {
 
 private let inlineTagExpression = try! NSRegularExpression(pattern: #"(?:^|[\s(])#([\p{L}\p{N}_-]+(?:/[\p{L}\p{N}_-]+)*)(?![\p{L}\p{N}_/-])"#)
 
-func inlineTags(_ body: String) -> [String] {
-    let text = body.replacingOccurrences(of: #"(?m)^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[^\n]*(?:\n|$)|(?![\s\S]))"#, with: "", options: .regularExpression)
-        .replacingOccurrences(of: #"(?m)^(?: {4}|\t).*$"#, with: "", options: .regularExpression)
-        .replacingOccurrences(of: #"(`+)[\s\S]*?\1"#, with: "", options: .regularExpression)
-        .replacingOccurrences(of: #"!?\[[^\]\n]*\]\([^\n)]*\)|\[\[[^\]\n]*\]\]|<[^>]*>|\$\$[\s\S]*?\$\$|\$[^\n$]+\$"#, with: "", options: .regularExpression)
+private let ignoredTagMarkdown = [
+    #"(?m)^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[^\n]*(?:\n|$)|(?![\s\S]))"#,
+    #"(?m)^(?: {4}|\t).*$"#,
+    #"(`+)[\s\S]*?\1"#,
+    #"!?\[[^\]\n]*\]\([^\n)]*\)|\[\[[^\]\n]*\]\]|<[^>]*>|\$\$[\s\S]*?\$\$|\$[^\n$]+\$"#,
+]
+
+/// Source positions for editing, including an unfinished "#" or trailing path separator.
+public struct EditableInlineTag {
+    public let range: NSRange
+    public let name: String?
+}
+
+private let editableTagExpression = try! NSRegularExpression(
+    pattern: #"(?:^|[\s(])(#[\p{L}\p{N}_/-]*)"#)
+private let excludedTagExpressions = ignoredTagMarkdown.map { try! NSRegularExpression(pattern: $0) }
+
+public func editableInlineTags(in body: String) -> [EditableInlineTag] {
+    guard body.contains("#") else { return [] }
+    let source = body as NSString
+    let whole = NSRange(location: 0, length: source.length)
+    let excluded = excludedTagExpressions.flatMap { $0.matches(in: body, range: whole).map(\.range) }
+    return editableTagExpression.matches(in: body, range: whole).compactMap { match in
+        let range = match.range(at: 1)
+        guard !excluded.contains(where: { NSIntersectionRange($0, range).length > 0 }) else { return nil }
+        return EditableInlineTag(range: range, name: normalizedPropertyTag(source.substring(with: range)))
+    }
+}
+
+public func inlineTags(_ body: String) -> [String] {
+    let text = ignoredTagMarkdown.reduce(body) { $0.replacingOccurrences(of: $1, with: "", options: .regularExpression) }
     var seen = Set<String>()
     return inlineTagExpression.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
         guard let range = Range(match.range(at: 1), in: text) else { return nil }
@@ -74,4 +100,33 @@ func encodedObsidianNote(_ parsed: ParsedNote?, body: String, displayTitle: Stri
     let content = bodyWithNoteTitle(body, title: displayTitle, newline: newline)
     if !content.isEmpty, header.hasSuffix("---") { header += newline }
     return Data((header + content).utf8)
+}
+
+/// Rewrite only tag tokens that the Markdown index recognizes. Keep the original
+/// UTF-16 offsets as code, links and math are removed from the searchable copy.
+public func replacingInlineTag(in body: String, from: String, to: String?, keepLabel: Bool = true) -> String {
+    var searchable = body as NSString
+    var offsets = Array(0..<searchable.length)
+    for pattern in ignoredTagMarkdown {
+        let regex = try! NSRegularExpression(pattern: pattern)
+        let matches = regex.matches(in: searchable as String, range: NSRange(location: 0, length: searchable.length))
+        guard !matches.isEmpty else { continue }
+        var kept: [Int] = []
+        var cursor = 0
+        for match in matches {
+            kept.append(contentsOf: offsets[cursor..<match.range.location])
+            cursor = NSMaxRange(match.range)
+        }
+        kept.append(contentsOf: offsets[cursor...])
+        offsets = kept
+        searchable = regex.stringByReplacingMatches(in: searchable as String, range: NSRange(location: 0, length: searchable.length), withTemplate: "") as NSString
+    }
+    let result = NSMutableString(string: body)
+    for match in inlineTagExpression.matches(in: searchable as String, range: NSRange(location: 0, length: searchable.length)).reversed() {
+        let token = match.range(at: 1), first = offsets[token.location - 1], last = offsets[NSMaxRange(token) - 1]
+        guard last - first == token.length, tagKey(searchable.substring(with: token)) == tagKey(from) else { continue }
+        let replacement = to.map { "#" + $0 } ?? (keepLabel ? searchable.substring(with: token) : "")
+        result.replaceCharacters(in: NSRange(location: first, length: last - first + 1), with: replacement)
+    }
+    return result as String
 }

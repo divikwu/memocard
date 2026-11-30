@@ -1,3 +1,5 @@
+import { isIOSNative } from "../../src/ios-mode";
+import { IOSInlineSegments } from "../native/IOSInlineSegments";
 import { recoverableLazy } from "../components/recoverable-lazy";
 import { Suspense, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -130,7 +132,7 @@ function CollectionSkeleton({ cards }: { cards: boolean }) {
   }, [cards]);
   return <div className="ui-note-skeleton-viewport">
     <div ref={ref} className={cn("ui-note-items", cards ? "ui-note-cards" : "ui-note-list")} data-slot="collection-skeleton" aria-hidden="true">
-      {Array.from({ length: cards ? count : Math.max(1, count) }, (_, item) => <Card key={item} className={cn("ui-note-card", !cards && "ui-note-list-card shadow-none ring-0")}>
+      {Array.from({ length: cards ? count : Math.max(1, count) }, (_, item) => <Card key={item} className={cn("ui-note-card", !cards && "ui-note-list-card shadow-flat ring-0")}>
         {cards ? <CardContent className="ui-note-card-text">
           <Skeleton className={item % 2 ? "h-5 w-3/4" : "h-5 w-2/3"} />
           <Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-4/5" /><Skeleton className="h-4 w-2/3" />
@@ -185,7 +187,7 @@ export function NoteCollection({ home, heading, notes, activeTag, recentTags, lo
           const date = home ? note.updatedAt : note.createdAt;
           const tags = cards ? [] : note.tags.filter(name => name !== activeTag);
           return <li key={note.id} data-note-id={note.id}>
-            <Card className={cn("ui-note-card", cards && canOpen && "ui-card-hover-shadow ui-card-hover-scale", !cards && "ui-note-list-card shadow-none ring-0")} data-note-openable={canOpen}>
+            <Card className={cn("ui-note-card", cards && canOpen && "ui-card-hover-shadow ui-card-hover-scale", !cards && "ui-note-list-card shadow-flat ring-0")} data-note-openable={canOpen}>
               <CardContent className={cn("ui-note-content", !cards && "ui-note-list-content")}>
                 {cards ? <NoteCardContent note={note} title={title} canOpen={canOpen} onOpen={onOpen} onError={onError} /> : <h2 className="ui-note-list-heading">
                   <button type="button" className="ui-note-open ui-note-row-open" aria-label={`打开 ${title}`} disabled={!canOpen} onClick={() => onOpen(note.id)}>
@@ -210,7 +212,8 @@ export function NoteCollection({ home, heading, notes, activeTag, recentTags, lo
   </TooltipHints>;
 
   if (home) return <Tabs value={home.tab} onValueChange={value => { if (value === "recent" || value === "pinned") home.onTabChange(value); }} className="ui-note-collection" data-slot="note-collection" data-layout={layout}>
-    <div className="ui-note-toolbar"><div className="ui-note-home-tabs"><TabsList variant="line" activateOnFocus aria-label="主页内容"><TabsTrigger value="recent"><HugeiconsIcon icon={Clock03Icon} aria-hidden="true" strokeWidth={2} />最近更新</TabsTrigger><TabsTrigger value="pinned"><HugeiconsIcon icon={PinIcon} aria-hidden="true" strokeWidth={2} />已固定<span className="text-xs text-secondary tabular-nums">{home.pinnedCount}</span></TabsTrigger><Suspense fallback={null}><TabsIndicator /></Suspense></TabsList></div><div className="ui-note-actions">{loading && notes.length > 0 && <Spinner aria-hidden="true" className="text-icon-secondary" />}{layoutButtons}</div></div>
+    <div className="ui-note-toolbar"><div className="ui-note-home-tabs">{isIOSNative ? <IOSInlineSegments title="主页内容" value={home.tab}
+      options={[{ id: "recent", title: "最近更新" }, { id: "pinned", title: `已固定 ${home.pinnedCount}` }]} onChange={home.onTabChange} /> : <TabsList variant="line" activateOnFocus aria-label="主页内容"><TabsTrigger value="recent"><HugeiconsIcon icon={Clock03Icon} aria-hidden="true" strokeWidth={2} />最近更新</TabsTrigger><TabsTrigger value="pinned"><HugeiconsIcon icon={PinIcon} aria-hidden="true" strokeWidth={2} />已固定<span className="text-xs text-secondary tabular-nums">{home.pinnedCount}</span></TabsTrigger><Suspense fallback={null}><TabsIndicator /></Suspense></TabsList>}</div><div className="ui-note-actions">{loading && notes.length > 0 && <Spinner aria-hidden="true" className="text-icon-secondary" />}{layoutButtons}</div></div>
     <TabsContent value={home.tab}>{content}</TabsContent>
   </Tabs>;
 

@@ -141,7 +141,7 @@ Storybook/Preview 的独立示例可各有作用域。既有 documentElement 外
 - 当前主题存在，窄屏改用它声明的 drawer：正常响应式解析，保留视觉主题和用户选择。
 - 某布局不支持当前视口：选择该视口的共享布局，记录 layoutFallback，不重写 requestedThemeId。
 - 主题未知或目标资源失败：保留当前可用组合；冷启动采用经典/共享抽屉，记录 themeFallback，保留 requestedThemeId。
-- 原生宿主继续走原生外框路径，不因 Web 主题 ID 加载 Web 布局；已有颜色模式等按原协议工作。
+- iOS 工作区使用经典、轻简主题。设置页用 SwiftUI Form 展示笔记库、外观和内容风格三个分组，选择项写回共享偏好。原生导航和表单跟随所选颜色模式。
 
 一个 AppearanceRuntime 负责加载与提交：
 

@@ -1,7 +1,7 @@
 /* Search previews retain compact Typeset rules. */
 .ui-note-markdown.typeset-memocard:not([data-compact], .ui-note-search-preview-content *) {
   --note-block-gap: var(--note-flow, 16px);
-  --note-inline-radius: 4px;
+  --note-inline-radius: var(--radius-compact);
   --typeset-flow: var(--note-block-gap);
   font-weight: var(--font-weight-medium);
   font-size: var(--note-size, var(--font-size-base));

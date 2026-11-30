@@ -15,7 +15,7 @@ it("samples the fixed native key set as RGBA and skips undefined CSS tokens",()=
   expect(readIOSPalette()).toEqual({background:[10,20,30,128],"tag-blue-fg":[10,20,30,128]});
   expect(getPropertyValue).toHaveBeenCalledWith("--color-background-body");
   expect(getPropertyValue).toHaveBeenCalledWith("--color-accent");
-  expect(getPropertyValue).toHaveBeenCalledWith("--color-background-sidebar");
+  expect(getPropertyValue).toHaveBeenCalledWith("--color-background-surface");
   expect(getPropertyValue).toHaveBeenCalledWith("--tag-blue-fg");
   expect(clearRect).toHaveBeenCalledTimes(2);
   expect(fillRect).toHaveBeenCalledTimes(2);

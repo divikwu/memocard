@@ -116,7 +116,7 @@ test('production coverage follows the current UI, preserves mtimes and refuses d
     assert.ok(catalog.css.find(token => token.name === '--color-accent').declarations.some(declaration => declaration.source.endsWith('/web-palette.css')));
     assert.ok(catalog.css.find(token => token.name === '--radius-element').declarations.some(declaration => declaration.source.endsWith('/preview-appearance.css')));
     assert.ok(catalog.css.find(token => token.name === '--color-brand').status === 'reserved');
-    for (const [path, token] of [['TagColorStyles.core.tsx', '--tag-default-fg'], ['NoteMarkdown.tsx', '--color-border-gray'], ['WebView.swift', '--ios-top'], ['select.tsx', '--anchor-width'], ['QuickCapture.tsx', '--shadow-flat'], ['QuickCapture.css', '--shadow-scale-2']]) {
+    for (const [path, token] of [['TagColorStyles.core.tsx', '--tag-default-fg'], ['NoteMarkdown.tsx', '--color-border-emphasized'], ['WebView.swift', '--ios-top'], ['select.tsx', '--anchor-width'], ['QuickCapture.tsx', '--shadow-flat'], ['QuickCapture.css', '--shadow-inline-edit']]) {
       assert.ok(content.split('\n').some(line => line.startsWith('| [') && line.includes(path) && line.includes(`\`${token}\``)), `${path} consumes ${token}`);
     }
     assert.ok(!content.includes('/src/components/ui/') && !content.includes('/apps/ui/stories/'));
@@ -170,7 +170,7 @@ test('current semantic utilities compile while retired aliases and primitive sca
   const source = (await Promise.all([require.resolve('tailwindcss/theme.css'), fileURLToPath(new URL('../apps/ui/ui/theme.css', import.meta.url))].map(path => readFile(path, 'utf8')))).join('\n');
   const compiler = await compile(`${source}\n@tailwind utilities;`);
   const names = ['bg-body','text-primary','text-control-secondary','font-sans','font-heading','font-mono','font-bold','text-sm','text-3xl','text-4xl','rounded-element','rounded-container','p-4','gap-2','transition-colors','duration-fast','ease-standard'];
-  names.push('shadow-flat','shadow-low','shadow-med','shadow-high','shadow-control','shadow-floating','shadow-document','shadow-card-hover','shadow-input-focus');
+  names.push('shadow-flat','shadow-low','shadow-med','shadow-high','shadow-control','shadow-floating','shadow-document','shadow-card-hover','shadow-input-focus','shadow-inline-edit');
   const retired = ['2xs','xs','sm','md','lg','xl','2xl'].map(size => `shadow-${size}`);
   const primitives = [0, 1, 2, 3, 4].map(level => `shadow-scale-${level}`);
   const reserved = ['hover', 'selected', 'success', 'warning', 'error'].map(state => `shadow-inset-${state}`);
