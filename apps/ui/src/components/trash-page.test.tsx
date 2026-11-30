@@ -19,6 +19,7 @@ beforeEach(()=>{
     if(op==='restoreNote'){removed=true;return {...note,title:'旧笔记 (2)'};}
     throw new Error(op);
   });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('ResizeObserver',class{observe(){} unobserve(){} disconnect(){}});
 });
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});

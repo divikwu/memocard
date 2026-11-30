@@ -1,6 +1,7 @@
+import { MobileEmptyState } from "../business/MobileEmptyState";
 import { Fragment, Suspense, useEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import type { AppViewState } from "../../src/App";
-import { noteFilterEmptyTitles, noteFilterLabels } from "../../src/note-filter-labels";
+import { noteFilterLabels } from "../../src/note-filter-labels";
 import { noteDetailPropertyPreviewRows, notePropertyPreviewKey } from "../../src/note-property-preview";
 import { errorMessage } from "../../src/error-messages";
 import { tagKey } from "../../src/inline-tags";
@@ -25,7 +26,7 @@ import { PageNotice } from "../business/PageNotice";
 import { TrashRowsLoading } from "../business/TrashLoading";
 import { TagsLoading } from "../business/TagsLoading";
 import { TagIcon } from "../business/property-icon-catalog";
-import { AddIcon, CheckIcon, DeleteIcon, DocumentIcon, FolderIcon, SearchIcon, SettingsIcon } from "../icons";
+import { AddIcon, CheckIcon, DeleteIcon, FolderIcon, SearchIcon, SettingsIcon } from "../icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import ArrowLeft02Icon from "@hugeicons/core-free-icons/ArrowLeft02Icon";
 import MoreHorizontalIcon from "@hugeicons/core-free-icons/MoreHorizontalIcon";
@@ -61,6 +62,8 @@ function lazyWorkspaceFeature<Props extends object>(title: string, load: () => P
 }
 
 const WebSettings = lazyWorkspaceFeature("设置页", async () => (await import("./WebSettings")).WebSettings);
+const IOSSettings = lazyWorkspaceFeature("iOS 设置页", async () => (await import("../native/IOSSettings")).IOSSettings);
+const CollectionEmpty = lazyWorkspaceFeature("笔记列表提示", async () => (await import("./CollectionEmpty")).CollectionEmpty);
 const QuickCapture = lazyWorkspaceFeature("快速记录", async () => (await import("../business/QuickCapture")).QuickCapture);
 const EditorLoadErrorToast = recoverableLazy(() => import("./EditorLoadErrorToast"), "编辑器加载提示",
   ({ retry }) => <PageNotice title="笔记编辑器加载失败" actions={<>
@@ -127,15 +130,6 @@ function CoverageNotice({ state: s }: { state: AppViewState }) {
   </Notice>;
 }
 
-function CollectionEmpty({ state: s }: { state: AppViewState }) {
-  const pinned = s.collection.home?.tab === "pinned";
-  const filtered = Boolean(s.sidebar.tag || s.collection.filters?.activeTags.length || (s.collection.filters?.quickFilters.length ?? 0) > 1);
-  const filter = s.sidebar.quickFilter;
-  const title = s.status?.indexing ? "笔记正在陆续载入" : pinned ? "把常用笔记固定在这里" : filtered ? "没有找到相关笔记" : filter ? noteFilterEmptyTitles[filter] : "记下第一条笔记";
-  const description = s.status?.indexing ? "已读取的笔记可以打开，也可以新建笔记继续记录。" : pinned ? "在笔记详情右上角点击大头钉，即可固定到主页。" : filtered ? "可以调整筛选条件，或查看所有笔记。" : filter === "images" ? "在笔记中插入图片后，会自动出现在这里。" : filter === "links" ? "在笔记中添加网址后，会自动出现在这里。" : filter === "untagged" ? "当前笔记都已有标签，新的无标签笔记会出现在这里。" : "一句想法、一段发现，不必想好标题。";
-  return <Empty className="ui-note-empty border"><EmptyHeader>{s.status?.indexing ? <EmptyMedia variant="icon"><DocumentIcon aria-hidden="true" /></EmptyMedia> : <EmptyIllustration kind={pinned ? "rail" : "drawer"} />}<EmptyTitle>{title}</EmptyTitle><EmptyDescription>{description}</EmptyDescription></EmptyHeader><EmptyContent>{pinned ? <Button variant="outline" onClick={() => void s.onNavigate("notes")}>浏览笔记</Button> : filter || filtered ? <Button variant="outline" onClick={() => void s.onNavigate("notes")}>查看所有笔记</Button> : <CreateButton disabled={!s.canCreate} onClick={() => void s.onNew()}>新建笔记</CreateButton>}</EmptyContent></Empty>;
-}
-
 function DraftReminder({ state: s }: { state: AppViewState }) {
   const layoutId = useWorkspaceAppearance()?.applied.layoutId;
   if (!s.drafts.reminderCount) return null;
@@ -166,6 +160,7 @@ function WorkspaceContent({ state: s, heading }: { state: AppViewState; heading?
   >
     {editor && <><h1 className="sr-only">{s.title}</h1><Editor {...editor} waitForPropertyLayout /></>}
   </NoteDetail>;
+  if (s.view === "settings" && s.nativeChrome) return <Suspense fallback={null}><IOSSettings state={s} /></Suspense>;
   if (s.view === "settings") return <Suspense fallback={<SettingsLoading connected={s.status?.connected ?? (s.loading ? undefined : false)} />}><WebSettings state={s} /></Suspense>;
   if (s.view === "trash") {
     const unavailable = !s.trash && (s.status !== null || !s.loading);
@@ -185,9 +180,19 @@ function WorkspaceContent({ state: s, heading }: { state: AppViewState; heading?
     {s.localWebReconnectRequired ? <ReopenLocalWeb /> : <Button onClick={s.needsPermission ? s.sidebar.onReauthorize : () => s.sidebar.onSelectVault(false)} disabled={s.working}>{s.needsPermission ? "重新授权" : "重新选择文件夹"}</Button>}
   </WorkspaceEmpty></>;
   if (s.listTimeout === "initial") return <>{pageHeading}<WorkspaceEmpty role="alert" connection title="笔记加载超时" description="暂时无法读取笔记列表，请重试。"><Button onClick={s.onRefresh} disabled={s.refreshingPages || s.switchingVault}>重试</Button></WorkspaceEmpty></>;
-  if (!s.loading && !s.status?.connected && !(s.view === "tags" ? s.sidebar.tags : s.collection.notes).length) return <>{pageHeading}<WorkspaceEmpty guide title={s.unsupportedBrowser ? "通过本机服务连接笔记库" : "打开你的笔记文件夹"} description={s.unsupportedBrowser ? "此浏览器无法直接读写文件夹。请从 MemoCard 菜单栏打开，或使用 memocard serve。" : "打开已有的 Markdown / Obsidian 文件夹，或创建一个新笔记库。内容保存在你授权的文件夹中。"}>
-    {!s.unsupportedBrowser && <div className="web-workspace-actions">{s.sidebar.canCreateVault && <CreateButton disabled={s.working} onClick={() => s.sidebar.onSelectVault(true)}>创建笔记库</CreateButton>}<Button variant="outline" disabled={!s.sidebar.canChooseVault || s.working} onClick={() => s.sidebar.onSelectVault(false)}><FolderIcon aria-hidden="true" />打开已有笔记库</Button></div>}
-  </WorkspaceEmpty></>;
+  if (!s.loading && !s.status?.connected && !(s.view === "tags" ? s.sidebar.tags : s.collection.notes).length) {
+    const open = <Button variant="raised" disabled={!s.sidebar.canChooseVault || s.working} onClick={() => s.sidebar.onSelectVault(false)}><FolderIcon aria-hidden="true" />打开已有笔记库</Button>;
+    const actions = !s.unsupportedBrowser && <>{s.sidebar.canCreateVault && <CreateButton disabled={s.working} onClick={() => s.sidebar.onSelectVault(true)}>{s.isMobile ? "新建笔记库" : "创建笔记库"}</CreateButton>}{open}</>;
+    if (s.isMobile) {
+      if (s.view === "tags" && !s.unsupportedBrowser) return <>{pageHeading}<MobileEmptyState kind="plug" title="连接笔记库后查看标签" description="打开笔记库即可查看标签和群组。">{open}</MobileEmptyState></>;
+      return <>{pageHeading}<MobileEmptyState kind="plug" title="选择笔记库"
+        description={s.unsupportedBrowser ? "请在 MemoCard App 中打开笔记库。" : "新建时请选择空文件夹。"}
+        footer={actions ? "仅访问所选文件夹" : undefined}>{actions}</MobileEmptyState></>;
+    }
+    return <>{pageHeading}<WorkspaceEmpty guide title={s.unsupportedBrowser ? "通过本机服务连接笔记库" : "打开你的笔记文件夹"} description={s.unsupportedBrowser ? "此浏览器无法直接读写文件夹。请从 MemoCard 菜单栏打开，或使用 memocard serve。" : s.nativeChrome ? "在「文件」中选择已有的笔记文件夹。使用 iCloud Drive 时，请先确认笔记库已同步到此设备。" : "打开已有的 Markdown / Obsidian 文件夹，或创建一个新笔记库。内容保存在你授权的文件夹中。"}>
+      {actions && <div className="web-workspace-actions">{actions}</div>}
+    </WorkspaceEmpty></>;
+  }
   if (s.view === "tags") {
     const docked = s.isMobile && layoutId === "drawer" && (themeId === "classic" || themeId === "minimal");
     const placeholder = <TagsLoading heading={heading} docked={docked} minimal={themeId === "minimal" && layoutId !== "sidebar"} />;
@@ -201,7 +206,7 @@ function WorkspaceContent({ state: s, heading }: { state: AppViewState; heading?
       : s.loading && <HomeCaptureLoading />)}
     {!headingInToolbar && pageHeading}
     <NoteCollection key={s.view === "home" ? "home" : "notes"} {...s.collection} heading={headingInToolbar ? pageHeading : undefined}
-      showCreateInToolbar={!compactNavigation}>{s.error ? null : <CollectionEmpty state={s} />}</NoteCollection>
+      showCreateInToolbar={!compactNavigation}>{s.error ? null : <Suspense fallback={null}><CollectionEmpty state={s} /></Suspense>}</NoteCollection>
   </>;
 }
 
@@ -232,6 +237,7 @@ export function WebAppView({ state: s }: { state: AppViewState }) {
   const [draftsMounted, setDraftsMounted] = useState(false);
   const showDrafts = s.drafts.open || Boolean(s.drafts.deleteTarget);
   useEffect(() => { if (showDrafts) setDraftsMounted(true); }, [showDrafts]);
+  const documentScroll = Boolean(s.nativeChrome && !s.detailView && (s.view === "home" || s.view === "tags"));
   const savedNoteId = s.editor?.initial.baseHash ? s.editor.initial.id : undefined;
   const loadingNoteId = s.openingNoteId === "new" ? undefined : s.openingNoteId;
   const noteAppearance = useNoteAppearance(s.status?.vaultId, savedNoteId ?? loadingNoteId);
@@ -257,8 +263,8 @@ export function WebAppView({ state: s }: { state: AppViewState }) {
   const searchControl = <Button variant={mobileActions ? "ghost" : "outline"} size="icon-lg" disabled={!s.search.available} onClick={s.onSearch} aria-label="搜索全部笔记" aria-haspopup="dialog" aria-expanded={s.search.open}><SearchIcon aria-hidden="true" /></Button>;
   return <MobileActionGroupProvider enabled={mobileActions}><WorkspaceFrame state={s} leading={<>
     <TagColorStyles />
-    {s.nativeChrome && <Suspense fallback={null}><IOSAppChrome {...s.nativeChrome} /></Suspense>}
-    <a className="web-skip-link" href="#web-main-content" onClick={event => { event.preventDefault(); s.scrollContainer.current?.focus(); }}>跳到笔记内容</a>
+    {s.nativeChrome && <Suspense fallback={null}><IOSAppChrome {...s.nativeChrome} noteAppearance={showNoteAppearance ? noteAppearance : undefined} /></Suspense>}
+    <a className="web-skip-link" href="#web-main-content" onClick={event => { event.preventDefault(); document.getElementById("web-main-content")?.focus(); }}>跳到笔记内容</a>
   </>} overlays={<>
     {s.searchMounted && <Suspense fallback={null}><NoteSearchDialog key={s.status?.vaultId} {...s.search} /></Suspense>}
     {s.deletion && <Suspense fallback={null}><NoteDeleteDialog {...s.deletion} /></Suspense>}
@@ -292,7 +298,7 @@ export function WebAppView({ state: s }: { state: AppViewState }) {
             </DropdownMenuContent></DropdownMenu>}
           </HeaderActions>
         </header>}
-        <div ref={s.scrollContainer} id="web-main-content" tabIndex={-1} className={`web-app-scroll${s.detailView ? " note-page-scroll" : ""}`} data-detail={s.detailView || undefined} data-settings={s.view === "settings" || undefined}><div className="web-page-content" data-detail={s.detailView || undefined} data-settings={s.view === "settings" || undefined} data-view={s.view} data-note-body-font={s.detailView ? noteAppearance.value.bodyFont : undefined} data-small-text={noteAppearance.value.smallText || undefined} style={noteAppearance.available ? noteAppearance.style : undefined}>
+        <div ref={node => { s.scrollContainer.current = node && documentScroll ? document.documentElement : node; }} data-document-scroll={documentScroll || undefined} id="web-main-content" tabIndex={-1} className={`web-app-scroll${s.detailView ? " note-page-scroll" : ""}`} data-detail={s.detailView || undefined} data-settings={s.view === "settings" || undefined}><div className="web-page-content" data-detail={s.detailView || undefined} data-settings={s.view === "settings" || undefined} data-view={s.view} data-note-body-font={s.detailView ? noteAppearance.value.bodyFont : undefined} data-small-text={noteAppearance.value.smallText || undefined} style={noteAppearance.available ? noteAppearance.style : undefined}>
           {s.switchingVault && <Notice title="正在打开笔记库"><Spinner aria-hidden="true" className="mr-2 inline" />首次读取可能需要一些时间。</Notice>}
           {Boolean(s.error) && !s.detailReadFailed && !(s.localWebReconnectRequired && (s.connectionState || s.view === "settings")) && <Notice title={s.localWebReconnectRequired ? "连接已断开" : "操作未完成"} error action={s.localWebReconnectRequired ? <ReopenLocalWeb inline /> : s.retryableError && <Button variant="outline" size="sm" disabled={!s.canRefresh || s.switchingVault} onClick={s.openingNote ? s.onRetryDetail : s.onRefresh}>重试</Button>}>{errorMessage(s.error)}</Notice>}
           {pendingAppearance && <Suspense fallback={null}><TagAppearanceNotice appearance={pendingAppearance}

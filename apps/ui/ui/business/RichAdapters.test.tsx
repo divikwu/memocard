@@ -34,7 +34,7 @@ async function chooseColor(name: string) {
   await userEvent.setup().keyboard("{ArrowRight}");
   const menu = await screen.findByRole("menu", { name: "标注颜色" });
   expect(menu.classList.contains("ui-rich-ui")).toBe(true);
-  fireEvent.click(within(menu).getByRole("menuitemradio", { name }));
+  fireEvent.click(await within(menu).findByRole("menuitemradio", { name }));
   await waitFor(() => expect(screen.queryByRole("menu", { name: "标注颜色" })).toBeNull());
 }
 

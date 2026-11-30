@@ -82,8 +82,9 @@ test('production catalog is reachable and stable; drift checks preserve the file
     assert.ok(catalog.entries.find(row => row.property === 'font-size' && row.value === '2rem').locations.some(location => location.variable === '--font-size-note-title' && location.source === 'apps/ui/ui/theme.css'));
     assert.ok(catalog.entries.find(row => row.property === 'font-family' && row.value === 'var(--font-family-body)').locations.some(location => location.source.endsWith('/NoteMedia.tsx')));
     assert.ok(!catalog.entries.some(row => row.locations.some(location => location.source.endsWith('/LiveMarkdownEditor.tsx'))));
-    assert.ok(catalog.native.find(row => row.property === 'lineSpacing' && row.value === '6').locations.some(location => location.source.endsWith('/NativeDesignedPanel.swift')));
-    assert.ok(catalog.native.some(row => row.value === '.system(size: bodyFontSize)'));
+    assert.ok(!catalog.native.some(row => ['lineHeight', 'lineSpacing'].includes(row.property)
+      && row.locations.some(location => location.source.endsWith('/IOSAppearance.swift'))));
+    assert.ok(catalog.native.some(row => row.value === '.system(size: size)'));
     assert.ok(!catalog.native.some(row => row.value === '.title2.bold()'), 'DEBUG-only preview rules stay outside the production list');
     await utimes(outputPath, new Date('2001-01-01'), new Date('2001-01-01'));
     const mtime = (await stat(outputPath)).mtimeMs;

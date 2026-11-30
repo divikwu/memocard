@@ -3,10 +3,14 @@ import { extendTailwindMerge } from "tailwind-merge";
 
 const twMerge = extendTailwindMerge({
   extend: {
-    theme: { spacing: ["element-sm", "element-md", "element-lg"], ease: ["standard"] },
+    theme: {
+      spacing: ["element-sm", "element-md", "element-lg"],
+      ease: ["standard"],
+      radius: ["compact", "inner", "element", "control", "textarea", "select-popover", "container", "item", "popover", "card", "page", "chat"],
+    },
     classGroups: {
       duration: [{ duration: ["fast-min", "fast", "fast-max", "medium-min", "medium", "slow"] }],
-      shadow: [{ shadow: ["flat", "low", "med", "high", "control", "floating", "document", "card-hover", "input-focus"] }],
+      shadow: [{ shadow: ["flat", "low", "med", "high", "control", "floating", "document", "card-hover", "input-focus", "inline-edit"] }],
     },
   },
 });

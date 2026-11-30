@@ -87,28 +87,30 @@ export function WebSettings({ state: s }: { state: AppViewState }) {
   const typography = useTypography();
   const field = (name: string) => `${id}-${name}`;
   const showVaultDrawer = !s.nativeChrome && !isNative && !s.unsupportedBrowser;
+  const sharedAppearance = !isNative || Boolean(s.nativeChrome);
   const [vaultPanelOpen, setVaultPanelOpen] = useState<boolean | null>(null);
   const vaultTrigger = useRef<HTMLButtonElement>(null);
   const vaultAction = s.status?.connected ? "切换" : "打开";
   const vaultActionLabel = s.status?.connected ? "切换笔记库" : "打开已有笔记库";
   const vaultActionsDisabled = s.working || !!s.editor;
+  const useVaultRow = showVaultDrawer || Boolean(s.nativeChrome && !s.sidebar.canCreateVault && !s.unsupportedBrowser);
   const chooseVaultDisabled = !s.sidebar.canChooseVault || vaultActionsDisabled;
   if (s.loading && !s.status) return <SettingsLoading />;
   return <div className="web-settings"><header className="web-collection-heading"><h1 className="web-settings-title text-balance">设置</h1></header><div className="web-settings-panel">
     <section aria-labelledby={field("vault-heading")}><h2 id={field("vault-heading")} className="web-setting-vault-heading">笔记库</h2>
-      <Card className="gap-0 py-0 shadow-none"><CardContent className="web-setting-card-content">
+      <Card className="gap-0 py-0 shadow-flat"><CardContent className="web-setting-card-content">
         {s.localWebReconnectRequired ? <div className="web-setting-row">
           <p className="web-setting-description font-medium" role="status">需要重新连接本机服务</p>
           <div className="web-setting-vault-actions"><ReopenLocalWeb inline /></div>
         </div> : <>
-        <div className={showVaultDrawer ? "web-setting-row web-setting-list-row" : "web-setting-row"}>
+        <div className={useVaultRow ? "web-setting-row web-setting-list-row" : "web-setting-row"}>
           <div className="web-setting-description web-setting-list-label"><p className="truncate font-medium" data-ui-tooltip={s.status?.vaultName || undefined} data-ui-tooltip-overflow>{s.status?.vaultName || "尚未连接笔记库"}</p></div>
-          {!s.unsupportedBrowser && (showVaultDrawer ? <button type="button" ref={vaultTrigger} aria-haspopup="dialog" aria-expanded={Boolean(vaultPanelOpen)}
-            disabled={vaultActionsDisabled} onClick={() => setVaultPanelOpen(true)} aria-label={`笔记库操作（${vaultAction}）`} className="web-setting-list-trigger focus-visible:focus-ring disabled:opacity-50">
+          {!s.unsupportedBrowser && (useVaultRow ? <button type="button" ref={vaultTrigger} aria-haspopup="dialog" aria-expanded={showVaultDrawer ? Boolean(vaultPanelOpen) : undefined}
+            disabled={showVaultDrawer ? vaultActionsDisabled : chooseVaultDisabled} onClick={() => showVaultDrawer ? setVaultPanelOpen(true) : s.sidebar.onSelectVault(false)} aria-label={showVaultDrawer ? `笔记库操作（${vaultAction}）` : vaultActionLabel} className="web-setting-list-trigger focus-visible:focus-ring disabled:opacity-50">
             <span className="web-setting-list-value">{vaultAction}</span><ChevronDownIcon aria-hidden="true" />
           </button> : <div className="web-setting-vault-actions">
-            <Button variant="outline" aria-label={vaultActionLabel} disabled={chooseVaultDisabled} onClick={() => s.sidebar.onSelectVault(false)}>{vaultAction}</Button>
-            {s.sidebar.canCreateVault && <Button type="button" variant="outline" className="bg-surface text-primary dark:bg-surface" aria-label="新建笔记库" data-ui-tooltip="选择空文件夹创建笔记库" disabled={vaultActionsDisabled} onClick={() => s.sidebar.onSelectVault(true)}>新建</Button>}
+            <Button variant="raised" aria-label={vaultActionLabel} disabled={chooseVaultDisabled} onClick={() => s.sidebar.onSelectVault(false)}>{vaultAction}</Button>
+            {s.sidebar.canCreateVault && <Button type="button" variant="raised" aria-label="新建笔记库" data-ui-tooltip="选择空文件夹创建笔记库" disabled={vaultActionsDisabled} onClick={() => s.sidebar.onSelectVault(true)}>新建</Button>}
           </div>)}
         </div>
         {s.status?.connected && <WebSettingsDisclosure label="本机文件状态"><div className="web-file-status-content"><dl><div><dt>已索引笔记</dt><dd>{s.status.coverage.indexed}</dd></div><div><dt>待读取文件</dt><dd>{s.status.coverage.pending}</dd></div><div><dt>需要处理的文件</dt><dd>{s.status.coverage.issues}</dd></div><div><dt>最近索引时间</dt><dd>{s.status.coverage.indexedAt ? <time dateTime={s.status.coverage.indexedAt}>{formatIndexDate(s.status.coverage.indexedAt)}</time> : "—"}</dd></div></dl></div></WebSettingsDisclosure>}
@@ -118,11 +120,11 @@ export function WebSettings({ state: s }: { state: AppViewState }) {
     {appearance && <section aria-labelledby={field("appearance-heading")}><div className="web-setting-section-heading"><h2 id={field("appearance-heading")}>外观</h2><Button variant="ghost" className="text-secondary" onClick={() => {
       appearance.resetAppearance();
       if (typography.value.size !== defaultTypography.size) typography.save({ ...typography.value, size: defaultTypography.size });
-    }}>恢复默认</Button></div><Card className="gap-0 py-0 shadow-none"><CardContent className="web-setting-card-content web-appearance-fields">
-      {!isNative && !s.nativeChrome && <WebSettingSelect id={field("interface-theme")} label="界面主题" value={appearance.value.interfaceTheme} onValueChange={interfaceTheme => workspaceAppearance ? workspaceAppearance.select(interfaceTheme) : appearance.onChange({ ...appearance.value, interfaceTheme })} options={themeOptions} />}
-      {isNative || s.nativeChrome
-        ? <WebSettingSelect id={field("theme")} label="主题" value={appearance.value.theme} onValueChange={theme => appearance.onChange({ ...appearance.value, theme })} options={modeOptions} />
-        : <SettingsChoices label="颜色模式" options={modeOptions} selected={appearance.value.theme} onChange={theme => appearance.onChange({ ...appearance.value, theme })} />}
+    }}>恢复默认</Button></div><Card className="gap-0 py-0 shadow-flat"><CardContent className="web-setting-card-content web-appearance-fields">
+      {sharedAppearance && <WebSettingSelect id={field("interface-theme")} label="界面主题" value={appearance.value.interfaceTheme} onValueChange={interfaceTheme => workspaceAppearance ? workspaceAppearance.select(interfaceTheme) : appearance.onChange({ ...appearance.value, interfaceTheme })} options={themeOptions} />}
+      {sharedAppearance
+        ? <SettingsChoices label="颜色模式" options={modeOptions} selected={appearance.value.theme} onChange={theme => appearance.onChange({ ...appearance.value, theme })} />
+        : <WebSettingSelect id={field("theme")} label="主题" value={appearance.value.theme} onValueChange={theme => appearance.onChange({ ...appearance.value, theme })} options={modeOptions} />}
       <SettingsChoices label="标题字体" options={fontOptions} selected={fontPreset(appearance.value.headingFont === "inherit" ? appearance.value.bodyFont : appearance.value.headingFont)}
         onChange={headingFont => appearance.onChange({ ...appearance.value, headingFont })} />
       <SettingsChoices label="正文字体" options={fontOptions} selected={fontPreset(appearance.value.bodyFont)} selectedRef={bodyFont}
@@ -142,7 +144,7 @@ export function WebSettings({ state: s }: { state: AppViewState }) {
     </CardContent></Card></section>}
     {showVaultDrawer && vaultPanelOpen !== null && <Suspense fallback={null}><WebMoreDrawer navigation={workspaceNavigation(s)} open={vaultPanelOpen} swipeDirection={s.isMobile ? "left" : "right"} onOpenChange={setVaultPanelOpen} finalFocus={vaultTrigger} /></Suspense>}
     <WebTypographySettings />
-    {s.capabilities.has("openWeb") && <section aria-labelledby={field("web-heading")}><h2 id={field("web-heading")}>本机 Web</h2><Card className="gap-0 py-0 shadow-none"><CardContent className="web-setting-card-content"><div className="web-setting-block"><div className="web-setting-description"><p className="font-medium">浏览器访问</p><p>通过 MemoCard 菜单栏服务，在浏览器中打开统一的多笔记库界面。</p></div><Button disabled={s.working} onClick={() => void s.onOpenLocalWeb()}>在浏览器中打开</Button></div></CardContent></Card></section>}
-    {s.environment?.platform === "mac" && s.capabilities.has("setMCPEnabled") && <section aria-labelledby={field("mcp-heading")}><h2 id={field("mcp-heading")}>MCP 本机读写</h2><Card className="gap-0 py-0 shadow-none"><CardContent className="web-setting-card-content"><div className="web-setting-block"><div className="flex items-start justify-between gap-4"><div className="web-setting-description"><Label htmlFor={field("mcp")}>允许本机工具读写</Label><p>{s.environment.mcpEnabled && !s.environment.mcpWritesEnabled ? "当前仅读取。" : "写入时检查内容版本。"}</p></div><Switch id={field("mcp")} checked={s.environment.mcpWritesEnabled === true} onCheckedChange={() => void s.onToggleMCP()} disabled={!s.status?.connected || s.working} /></div>{s.environment.mcpEnabled && !s.environment.mcpWritesEnabled && <Button variant="outline" disabled={s.working} onClick={() => void s.onToggleMCP(false)}>关闭旧版读取</Button>}<p className="text-sm text-secondary">保持主客户端运行。可新建、修改、移入回收站和恢复笔记，不开放永久删除。</p>{s.working && <p role="status" className="web-settings-working"><Spinner aria-hidden="true" />正在更新连接…</p>}</div></CardContent></Card></section>}
+    {s.capabilities.has("openWeb") && <section aria-labelledby={field("web-heading")}><h2 id={field("web-heading")}>本机 Web</h2><Card className="gap-0 py-0 shadow-flat"><CardContent className="web-setting-card-content"><div className="web-setting-block"><div className="web-setting-description"><p className="font-medium">浏览器访问</p><p>通过 MemoCard 菜单栏服务，在浏览器中打开统一的多笔记库界面。</p></div><Button disabled={s.working} onClick={() => void s.onOpenLocalWeb()}>在浏览器中打开</Button></div></CardContent></Card></section>}
+    {s.environment?.platform === "mac" && s.capabilities.has("setMCPEnabled") && <section aria-labelledby={field("mcp-heading")}><h2 id={field("mcp-heading")}>MCP 本机读写</h2><Card className="gap-0 py-0 shadow-flat"><CardContent className="web-setting-card-content"><div className="web-setting-block"><div className="flex items-start justify-between gap-4"><div className="web-setting-description"><Label htmlFor={field("mcp")}>允许本机工具读写</Label><p>{s.environment.mcpEnabled && !s.environment.mcpWritesEnabled ? "当前仅读取。" : "写入时检查内容版本。"}</p></div><Switch id={field("mcp")} checked={s.environment.mcpWritesEnabled === true} onCheckedChange={() => void s.onToggleMCP()} disabled={!s.status?.connected || s.working} /></div>{s.environment.mcpEnabled && !s.environment.mcpWritesEnabled && <Button variant="outline" disabled={s.working} onClick={() => void s.onToggleMCP(false)}>关闭旧版读取</Button>}<p className="text-sm text-secondary">保持主客户端运行。可新建、修改、移入回收站和恢复笔记，不开放永久删除。</p>{s.working && <p role="status" className="web-settings-working"><Spinner aria-hidden="true" />正在更新连接…</p>}</div></CardContent></Card></section>}
   </div></div>;
 }

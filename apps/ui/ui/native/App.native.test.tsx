@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 const bridge = vi.hoisted(() => { window.__memocardNativeChrome = true; return { request: vi.fn() }; });
 vi.mock("../../src/bridge", () => ({
@@ -9,6 +9,7 @@ vi.mock("../../src/bridge", () => ({
 import { App } from "../../src/App";
 import type { NativeSurface } from "../../src/ios-native";
 import { createWorkspaceFixture } from "../web/workspace-fixture";
+import { TypographyProvider } from "../../src/features/typography/TypographyProvider";
 import { WebAppearanceProvider } from "../web/WebAppearance";
 import { preloadWebEditor } from "../web/WebAppView";
 
@@ -43,11 +44,28 @@ async function mount() {
     const result = await fixture.request(operation, params);
     return operation === "getEnvironment" ? { ...(result as object), platform: "ios", storage: "native" } : result;
   });
-  await act(async () => { render(<WebAppearanceProvider><App /></WebAppearanceProvider>); });
+  await act(async () => { render(<TypographyProvider><WebAppearanceProvider><App /></WebAppearanceProvider></TypographyProvider>); });
   await screen.findByRole("button", { name: "打开 今天的手冲记录" });
   await waitFor(() => expect(surface("chrome")?.bottom?.map(action => action.id)).toEqual(["search", "capture"]));
   return fixture;
 }
+
+it("binds native page segments to the home collection and tag directory", async () => {
+  await mount();
+  const selected = () => surface("page-segments")?.sections?.[0].actions?.find(item => item.selected)?.id;
+  send("chrome", "home");
+  await waitFor(() => expect(selected()).toBe("recent"));
+  send("page-segments", "pinned");
+  await waitFor(() => expect(selected()).toBe("pinned"));
+  send("chrome", "tags");
+  await waitFor(() => expect(selected()).toBe("all"));
+  send("page-segments", "groups");
+  await screen.findByText("还没有标签群组");
+  expect(selected()).toBe("groups");
+  send("page-segments", "all");
+  await waitFor(() => expect(screen.queryByText("还没有标签群组")).toBeNull());
+  expect(selected()).toBe("all");
+});
 
 it("mounts the native chrome from the default App and routes native navigation, search and back actions", async () => {
   localStorage.setItem("memocard-web-appearance-v1", JSON.stringify({ interfaceTheme: "minimal" }));
@@ -107,6 +125,31 @@ it("routes a native search retry through the shared search controller without cl
 });
 
 
+it("applies and persists both interface themes independently of the native color mode", async () => {
+  await mount();
+  send("chrome", "settings");
+  await waitFor(() => expect(surface("settings")?.kind).toBe("settings"));
+  expect(screen.queryByRole("combobox", { name: "界面主题" })).toBeNull();
+  const fields = () => surface("settings")!.sections!.flatMap(section => section.fields ?? []);
+  expect(fields().find(field => field.id === "interfaceTheme")?.options?.map(choice => choice.title)).toEqual(["经典", "轻简"]);
+  const root = document.querySelector<HTMLElement>(".web-app")!;
+  send("settings", "theme", "dark");
+  for (const id of ["classic", "minimal"]) {
+    send("settings", "interfaceTheme", id);
+    await waitFor(() => expect(root.dataset.interfaceTheme).toBe(id));
+    expect(root.dataset.uiTheme).toBe("dark");
+    expect(surface("chrome")?.theme).toBe("dark");
+    expect(JSON.parse(localStorage.getItem("memocard-web-appearance-v1")!)).toMatchObject({ interfaceTheme: id, theme: "dark" });
+  }
+  send("settings", "smallText", "true");
+  send("settings", "leading", "1.9");
+  await waitFor(() => expect(JSON.parse(localStorage.getItem("memocard.typography.v1")!)).toMatchObject({ size: "14", leading: "1.9" }));
+  send("settings", "resetTypography");
+  expect(fields().find(field => field.id === "smallText")?.value).toBe("false");
+  send("settings", "interfaceTheme", "unknown");
+  expect(fields().find(field => field.id === "interfaceTheme")?.value).toBe("minimal");
+});
+
 it("follows system appearance in both the Web document and native chrome", async () => {
   localStorage.setItem("memocard-web-appearance-v1", JSON.stringify({ theme: "system", radius: "large" }));
   await mount();
@@ -133,4 +176,40 @@ it("keeps the native home layout menu and visible collection on the same default
   send("chrome", "list");
   await waitFor(() => expect(screen.getByRole("list", { name: "笔记列表" }).getAttribute("data-layout")).toBe("list"));
   expect(surface("chrome")?.titleMenu?.find(action => action.id === "list")?.selected).toBe(true);
+});
+
+
+it("applies type and tag filters from the native sheet with pinyin search and clear", async () => {
+  await mount();
+  const id = "collection-filters";
+  fireEvent.click(screen.getByRole("button", { name: "筛选笔记" }));
+  await waitFor(() => expect(surface(id)?.kind).toBe("list"));
+  expect(screen.queryByRole("dialog", { name: "筛选笔记" })).toBeNull();
+  send(id, "query", "sj");
+  await waitFor(() => expect(surface(id)?.sections?.find(section => section.id === "group:S")?.actions?.some(action => action.title === "设计")).toBe(true));
+  send(id, "tag:设计");
+  send(id, "images");
+  await waitFor(() => expect(screen.getByRole("button", { name: "筛选笔记，已选 2 项" })).toBeTruthy());
+  send(id, "clear");
+  await waitFor(() => expect(surface(id)?.primary?.disabled).toBe(true));
+  send(id, "links");
+  send(id, "close");
+  await waitFor(() => expect(bridge.request.mock.calls.some(([op, args]) => op === "updateNativeSurface" && args?.id === id && args.remove)).toBe(true));
+  expect(screen.getByRole("button", { name: "筛选笔记，已选 1 项" })).toBeTruthy();
+});
+
+it("changes the visible saved note's typography from its native page menu", async () => {
+  await mount();
+  fireEvent.click(screen.getByRole("button", {name:"打开 今天的手冲记录"}));
+  await screen.findByRole("textbox", {name:"笔记内容"});
+  expect(surface("chrome")?.menu?.some(item => item.id === "appearance")).toBe(true);
+  send("chrome","appearance");
+  send("note-appearance","bodyFont:system-mono");
+  send("note-appearance","small");
+  const content = document.querySelector(".web-page-content")!;
+  await waitFor(() => expect(content.getAttribute("data-note-body-font")).toBe("system-mono"));
+  expect(content.getAttribute("data-small-text")).toBe("true");
+  send("note-appearance","close");
+  send("chrome","appearance");
+  expect(surface("note-appearance")?.sections?.find(section => section.id === "bodyFont")?.actions?.find(item => item.id === "bodyFont:system-mono")?.selected).toBe(true);
 });

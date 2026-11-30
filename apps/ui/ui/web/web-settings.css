@@ -8,7 +8,7 @@
 .web-appearance-fields label { font-size: var(--font-size-sm); }
 .web-appearance-fields [data-slot=select-trigger] { width: 100%; }
 .web-file-status { margin-inline: calc(-1 * var(--web-settings-card-inset)); }
-.web-file-status summary { position: relative; isolation: isolate; display: flex; align-items: center; justify-content: space-between; min-height: calc(var(--size-element-md) + var(--spacing-1) * 6); padding-inline: var(--web-settings-card-inset); list-style: none; cursor: pointer; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); border-radius: var(--radius-item); }
+.web-file-status summary { position: relative; isolation: isolate; display: flex; align-items: center; justify-content: space-between; min-height: calc(var(--size-element-md) + var(--spacing-1) * 6); padding-inline: var(--web-settings-card-inset); list-style: none; cursor: pointer; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); border-radius: var(--radius-element) var(--radius-element) var(--radius-card) var(--radius-card); }
 .web-file-status summary::-webkit-details-marker { display: none; }
 .web-file-status summary > svg { width: var(--font-size-base); height: var(--font-size-base); color: var(--color-icon-secondary); }
 .web-file-status[open] summary > svg { transform: rotate(180deg); }
@@ -52,7 +52,7 @@
   .web-setting-select-content [data-slot=select-item] > :first-child { min-inline-size: 0; white-space: normal; overflow-wrap: anywhere; }
 }
 
-.web-app[data-web-client] .web-settings {
+.web-app:is([data-web-client], [data-native-chrome]) .web-settings {
   .web-setting-list-row {
     --web-setting-column-gap: calc(var(--spacing-1) * 2);
     --web-setting-columns: [label] minmax(0, 2fr) var(--web-setting-column-gap)

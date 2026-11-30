@@ -14,5 +14,13 @@
 .ui-hairline-gallery { --hairline-plate: var(--color-background-card); }
 .ui-hairline-filter { --hairline-plate: var(--color-background-popover); }
 .ui-empty-illustration { --hairline-plate: var(--color-background-body); }
-.web-app :is(.ui-note-empty, .web-workspace-empty) .ui-empty-illustration { --hairline-plate: var(--color-background-sidebar); }
-:is(.ui-tag-directory-panel, .ui-note-search-dialog, .ui-note-search-sheet) .ui-empty-illustration { --hairline-plate: var(--color-background-surface); }
+:is(.ui-note-search-dialog, .ui-note-search-sheet) .ui-empty-illustration { --hairline-plate: var(--color-background-surface); }
+/* Opaque plates mask the strokes behind them. Blend their neutral color into the tinted card. */
+.web-app :is(.ui-note-empty, .web-workspace-empty, .ui-tag-directory-panel) .ui-empty-illustration {
+  --hairline-plate: var(--color-white);
+  mix-blend-mode: multiply;
+}
+.web-app :is(.ui-note-empty, .web-workspace-empty, .ui-tag-directory-panel) .ui-empty-illustration[data-hairline-theme="dark"] {
+  --hairline-plate: var(--color-black);
+  mix-blend-mode: screen;
+}

@@ -1,6 +1,7 @@
+import { pickImages } from "./pick-images";
 import { contentTypePropertyKey } from '@memocard/contracts';
 import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ComponentProps } from 'react';
-import { request, errorMessage, type Attachment, type Draft } from './bridge';
+import { request, errorMessage, type Draft } from './bridge';
 import type { Note, NoteProperties as Properties, PropertyChange, PropertyUpdateResult } from '@memocard/contracts';
 import { EditorSession } from './editor-session';
 import { isBrowserVault } from './client-mode';
@@ -215,11 +216,12 @@ return function Editor({ initial, initialNote, capabilities, pendingLink = false
     busy.current = true; setWorking(true);
     try {
       const current = session.current;
-      const attachment = await request<Attachment | null>('pickImage', { noteId: current.id, notePath: current.relativePath, ...(current.vaultBinding ? { vaultBinding: current.vaultBinding } : {}) });
-      if (attachment) {
-        insert(`![图片](${attachment.markdownPath})`);
-        update(session.current.body, attachment.notePath ?? current.relativePath);
+      const { attachments, errors } = await pickImages({ noteId: current.id, notePath: current.relativePath, ...(current.vaultBinding ? { vaultBinding: current.vaultBinding } : {}) });
+      if (attachments.length) {
+        insert(attachments.map(image => `![图片](${image.markdownPath})`).join('\n\n'));
+        update(session.current.body, attachments[0].notePath ?? current.relativePath);
       }
+      setLocalError(errors.join('\n'));
     } catch (error) { setLocalError(errorMessage(error)); }
     finally { busy.current = false; restoreImageFocus.current = true; setWorking(false); }
   }

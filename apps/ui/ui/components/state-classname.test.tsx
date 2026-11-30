@@ -114,7 +114,7 @@ it("preserves string class overrides when merging component defaults", () => {
   const button = screen.getByRole("button", { name: "保存" });
   expect([...button.classList].filter(value => value.startsWith("h-"))).toEqual(["h-10"]);
   expect(button.classList.contains("rounded-none")).toBe(true);
-  expect(button.classList.contains("rounded-full")).toBe(false);
+  expect(button.classList.contains("rounded-control")).toBe(false);
   expect(button.classList.contains("bg-accent-bg")).toBe(false);
   const checkbox = screen.getByRole("checkbox", { name: "订阅" });
   expect(checkbox.classList.contains("size-6")).toBe(true);

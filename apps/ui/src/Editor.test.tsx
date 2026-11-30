@@ -381,10 +381,10 @@ it('ignores composition Command Enter and retains native save capability checks'
   cleanup(); native.mockClear(); await editor({ ...initial, body: '只读' }, new Set());
   fireEvent.keyDown(screen.getByRole('textbox', { name: '笔记内容' }), { key: 'Enter', metaKey: true }); expect(native).not.toHaveBeenCalled();
 });
-it('imports images through the existing native attachment capability', async () => {
-  native.mockImplementation(async op => op === 'pickImage' ? { markdownPath: '../../assets/a.png', notePath: 'notes/moved/note.md' } : op === 'saveNote' ? saved : undefined);
+it('inserts a multi-image selection in order through the native attachment capability', async () => {
+  native.mockImplementation(async op => op === 'pickImage' ? { attachments: [{ markdownPath: '../../assets/a.png', notePath: 'notes/moved/note.md' }, { markdownPath: '../../assets/b.dng', notePath: 'notes/moved/note.md' }], errors: [] } : op === 'saveNote' ? saved : undefined);
   await editor(); fireEvent.click(screen.getByRole('button', { name: '内容块操作' })); fireEvent.click(screen.getByRole('menuitem', { name: '在下方插入' })); fireEvent.click(screen.getByRole('menuitem', { name: '图片' }));
-  await waitFor(() => expect(readEditorText()).toContain('![图片](../../assets/a.png)'));
+  await waitFor(() => expect(readEditorText()).toMatch(/!\[图片\]\(\.\.\/\.\.\/assets\/a\.png\)\s+!\[图片\]\(\.\.\/\.\.\/assets\/b\.dng\)/));
   finishEditor();
   await waitFor(() => expect(native).toHaveBeenCalledWith('saveNote', expect.objectContaining({ relativePath: 'notes/moved/note.md' })));
 });

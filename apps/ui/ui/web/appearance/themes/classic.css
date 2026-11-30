@@ -1,30 +1,24 @@
-.web-app[data-web-client][data-interface-theme=classic]:is([data-workspace-layout=rail], [data-workspace-layout=drawer])[data-ui-theme=light] {
+.web-app:is([data-web-client], [data-native-chrome])[data-interface-theme=classic]:is([data-workspace-layout=rail], [data-workspace-layout=drawer])[data-ui-theme=light] {
   --color-background-body: var(--color-white);
+}
+.ui-appearance-scope[data-interface-theme=classic][data-ui-theme=light] {
   --color-background-card: var(--color-neutral-100);
 }
+.ui-appearance-scope[data-interface-theme=classic] {
+  --color-background-collection: var(--color-background-body);
+}
 
-:where(.web-app[data-web-client][data-interface-theme=classic][data-ui-theme=light]) .ui-capture-group,
+:where(.web-app:is([data-web-client], [data-native-chrome])[data-interface-theme=classic][data-ui-theme=light]) .ui-capture-group,
 :where(.ui-capture-sheet[data-interface-theme=classic][data-ui-theme=light]) .ui-capture-group {
   --color-background-surface: var(--color-neutral-100);
 }
 
-.web-app[data-web-client][data-interface-theme=classic]:is([data-workspace-layout=rail], [data-workspace-layout=drawer]) .web-settings-panel {
-  background-color: transparent;
-}
-.web-app[data-web-client][data-interface-theme=classic]:is([data-workspace-layout=rail], [data-workspace-layout=drawer]) .web-settings-panel > section > [data-slot=card] {
-  background-color: var(--color-background-card);
-}
-
-:where(.web-app[data-web-client][data-interface-theme=classic][data-ui-theme=light]) :is(.web-workspace-empty, .ui-note-empty, [data-slot=card]:has(> .ui-trash-empty)) {
-  --color-background-sidebar: var(--color-background-card);
-}
-
-:where(.web-app[data-web-client][data-interface-theme=classic][data-ui-theme=light]) :is(.ui-note-cards[data-slot=collection-skeleton], [data-slot=home-capture-skeleton]) {
+:where(.web-app:is([data-web-client], [data-native-chrome])[data-interface-theme=classic][data-ui-theme=light]) :is(.ui-note-cards[data-slot=collection-skeleton], [data-slot=home-capture-skeleton]) {
   --color-skeleton: var(--color-neutral-200);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .web-app:where([data-web-client][data-interface-theme=classic]) .ui-note-cards .ui-note-card[data-note-openable=true]:hover {
+  .web-app:where([data-interface-theme=classic]) .ui-note-cards .ui-note-card[data-note-openable=true]:hover {
     background-color: color-mix(in oklab, var(--color-background-card), var(--color-tint-hover) 4%);
     box-shadow: var(--shadow-flat);
     transform: none;
@@ -32,17 +26,9 @@
   }
 }
 
-:where(.web-app[data-web-client][data-interface-theme=classic]) [data-slot=tabs-list][data-variant=pill][data-transparent-inactive] {
+:where(.web-app:is([data-web-client], [data-native-chrome])[data-interface-theme=classic]) [data-slot=tabs-list][data-variant=pill][data-transparent-inactive] {
   --color-background-control: var(--color-background-body);
 }
-:where(.web-app[data-web-client][data-interface-theme=classic][data-ui-theme=light]) [data-slot=tabs-list][data-variant=pill][data-transparent-inactive] {
+:where(.web-app:is([data-web-client], [data-native-chrome])[data-interface-theme=classic][data-ui-theme=light]) [data-slot=tabs-list][data-variant=pill][data-transparent-inactive] {
   --color-tab-active: var(--color-background-card);
-}
-
-/* Classic collections sit on the page canvas in both color modes. */
-.web-app[data-web-client][data-interface-theme=classic]:is([data-workspace-layout=rail], [data-workspace-layout=drawer]) :is(.ui-note-list, .ui-tag-directory-panel, .ui-trash-list) {
-  background-color: var(--color-background-body);
-}
-.web-app[data-web-client][data-interface-theme=classic] .ui-tag-directory-panel .ui-empty-illustration {
-  --hairline-plate: var(--color-background-body);
 }

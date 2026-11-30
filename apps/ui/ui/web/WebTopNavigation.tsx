@@ -22,7 +22,7 @@ export function WebTopNavigation(p: WorkspaceNavigationProps) {
   return <><header className="web-topbar" data-ui-tooltip-side="bottom"><div className="web-topbar-inner">
     <div className="web-top-brand">
       {p.detailBack
-        ? <Button variant="ghost" size="icon" className="web-top-icon" aria-label={p.detailBack.label} onClick={p.detailBack.run}>
+        ? <Button variant="secondary" size="icon" className="web-top-icon text-icon-primary" aria-label={p.detailBack.label} onClick={p.detailBack.run}>
           <HugeiconsIcon icon={ArrowLeft02Icon} viewBox="2 2 20 20" aria-hidden="true" />
         </Button>
         : <Button variant="ghost" size="icon" className="web-top-logo" aria-label="MemoCard，返回主页" onClick={actions.home.run}><img src="./favicon.png" draggable={false} alt="" /></Button>}
@@ -33,10 +33,10 @@ export function WebTopNavigation(p: WorkspaceNavigationProps) {
       <Button variant="ghost" data-slot="tabs-trigger" className={tabsPillTriggerStyles} aria-current={tagsCurrent} onClick={actions.tags.run}>{actions.tags.label}</Button>
     </nav>
     <div className="web-top-actions">
-      <Button variant="ghost" size="icon" className="web-top-icon" aria-label={actions.newNote.label}
+      <Button variant="secondary" size="icon" className="web-top-icon text-icon-primary" aria-label={actions.newNote.label}
         data-ui-tooltip={actions.newNote.label} disabled={actions.newNote.disabled} onClick={actions.newNote.run}><SidebarIcon name="add" /></Button>
-      <Button variant="ghost" size="icon" className="web-top-icon" aria-label="搜索" data-ui-tooltip="搜索" aria-haspopup="dialog" aria-expanded={p.searchOpen} disabled={actions.search.disabled} onClick={actions.search.run}><SidebarIcon name="search" /></Button>
-      <Button ref={moreTrigger} variant="ghost" size="icon" className="web-top-icon" aria-label="更多" data-ui-tooltip="更多" aria-haspopup="dialog" aria-expanded={Boolean(moreOpen)} onClick={() => setMoreOpen(true)}><HugeiconsIcon icon={EqualIcon} strokeWidth={2} aria-hidden="true" /></Button>
+      <Button variant="secondary" size="icon" className="web-top-icon text-icon-primary" aria-label="搜索" data-ui-tooltip="搜索" aria-haspopup="dialog" aria-expanded={p.searchOpen} disabled={actions.search.disabled} onClick={actions.search.run}><SidebarIcon name="search" /></Button>
+      <Button ref={moreTrigger} variant="secondary" size="icon" className="web-top-icon text-icon-primary" aria-label="更多" data-ui-tooltip="更多" aria-haspopup="dialog" aria-expanded={Boolean(moreOpen)} onClick={() => setMoreOpen(true)}><HugeiconsIcon icon={EqualIcon} strokeWidth={2} aria-hidden="true" /></Button>
     </div>
   </div></header>
     {moreOpen !== null && <Suspense fallback={<span role="status" className="sr-only">正在打开更多…</span>}>

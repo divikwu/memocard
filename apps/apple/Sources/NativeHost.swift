@@ -203,23 +203,28 @@ final class NativeHost: ObservableObject {
                 guard vaultURL != nil, !openingVault else { throw fault("STORE_UNAVAILABLE", "请先选择笔记库") }
                 if let binding = params["vaultBinding"] as? String, UUID(uuidString: binding) != vaultGeneration { throw fault("VAULT_CHANGED", "笔记库已切换，请重新选择图片") }
                 let generation = vaultGeneration
+                let multiple = params["multiple"] as? Bool == true
                 #if os(iOS)
-                let url = try await pickPhoto()
-                defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+                let photo = try await pickPhoto()
+                defer { try? FileManager.default.removeItem(at: photo.deletingLastPathComponent()) }
+                let urls = [photo]
                 #else
-                let url = try await pick(types: [.png, .jpeg, .gif, .webP, .heic, .heif], title: "选择图片")
+                let urls = await pickFiles(types: [.png, .jpeg, .gif, .webP, .heic, .heif, UTType(importedAs: "com.adobe.raw-image")],
+                                           title: "选择图片", multiple: multiple)
                 #endif
+                var attachments: [Any] = []
+                var errors: [String] = []
+                for url in urls {
+                    guard generation == vaultGeneration, !openingVault else { throw fault("CANCELLED", "笔记库已变化，请重新选择图片") }
+                    do { attachments.append(try await importImage(url, params: params, generation: generation)) }
+                    catch {
+                        guard multiple else { throw error }
+                        errors.append(url.lastPathComponent + "：" + error.localizedDescription)
+                    }
+                }
                 guard generation == vaultGeneration, !openingVault else { throw fault("CANCELLED", "笔记库已变化，请重新选择图片") }
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                let imageData = try await Self.readImage(url)
-                guard generation == vaultGeneration, !openingVault else { throw fault("CANCELLED", "笔记库已变化，请重新选择图片") }
-                var attachment: [String: Any] = ["name": url.lastPathComponent, "base64": imageData.base64EncodedString()]
-                if let noteID = params["noteId"] { attachment["noteId"] = noteID }
-                if let notePath = params["notePath"] { attachment["notePath"] = notePath }
-                if let vaultID = params["vaultId"] { attachment["vaultId"] = vaultID }
-                if let binding = params["vaultBinding"] { attachment["vaultBinding"] = binding }
-                data = try await invoke("importAttachment", attachment)
+                if multiple { data = ["attachments": attachments, "errors": errors] as [String: Any] }
+                else { data = attachments.first ?? NSNull() }
             case "setMCPEnabled":
                 #if os(macOS)
                 let enabled = params["enabled"] as? Bool == true
@@ -389,18 +394,30 @@ final class NativeHost: ObservableObject {
         guard !stale, url.startAccessingSecurityScopedResource() else { throw fault("UNAUTHORIZED", "文件夹授权已失效") }
         return url
     }
+    private func importImage(_ url: URL, params: [String: Any], generation: UUID) async throws -> Any {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let imageData = try await Self.readImage(url)
+        guard generation == vaultGeneration, !openingVault else { throw fault("CANCELLED", "笔记库已变化，请重新选择图片") }
+        if url.pathExtension.lowercased() == "dng" {
+            let imported = try await store.importDNG(imageData, params: JSONSerialization.data(withJSONObject: params), expectedBinding: generation)
+            guard generation == vaultGeneration, !openingVault else { throw fault("CANCELLED", "笔记库已变化，请重新选择图片") }
+            return try JSONSerialization.jsonObject(with: imported)
+        }
+        var attachment: [String: Any] = ["name": url.lastPathComponent, "base64": imageData.base64EncodedString()]
+        if let noteID = params["noteId"] { attachment["noteId"] = noteID }
+        if let notePath = params["notePath"] { attachment["notePath"] = notePath }
+        if let vaultID = params["vaultId"] { attachment["vaultId"] = vaultID }
+        if let binding = params["vaultBinding"] { attachment["vaultBinding"] = binding }
+        return try await invoke("importAttachment", attachment, expectedBinding: generation)
+    }
+
     private func pick(types: [UTType], title: String, createDirectories: Bool = false) async throws -> URL {
         #if os(macOS)
-        return try await withCheckedThrowingContinuation { continuation in
-            let panel = NSOpenPanel()
-            panel.title = title; panel.canChooseDirectories = types.contains(.folder); panel.canChooseFiles = !panel.canChooseDirectories
-            panel.canCreateDirectories = createDirectories; panel.allowsMultipleSelection = false
-            if !panel.canChooseDirectories { panel.allowedContentTypes = types }
-            panel.begin { response in
-                if response == .OK, let url = panel.url { continuation.resume(returning: url) }
-                else { continuation.resume(throwing: NSError(domain: "CANCELLED", code: 0, userInfo: [NSLocalizedDescriptionKey: "已取消选择"])) }
-            }
+        guard let url = await pickFiles(types: types, title: title, createDirectories: createDirectories, multiple: false).first else {
+            throw fault("CANCELLED", "已取消选择")
         }
+        return url
         #else
         guard pickerContinuation == nil, photoPickerDelegate == nil else { throw fault("BUSY", "请先完成当前选择") }
         return try await withCheckedThrowingContinuation { continuation in
@@ -408,6 +425,18 @@ final class NativeHost: ObservableObject {
         }
         #endif
     }
+    #if os(macOS)
+    private func pickFiles(types: [UTType], title: String, createDirectories: Bool = false, multiple: Bool) async -> [URL] {
+        await withCheckedContinuation { continuation in
+            let panel = NSOpenPanel()
+            panel.title = title; panel.canChooseDirectories = types.contains(.folder); panel.canChooseFiles = !panel.canChooseDirectories
+            panel.canCreateDirectories = createDirectories; panel.allowsMultipleSelection = multiple
+            if !panel.canChooseDirectories { panel.allowedContentTypes = types }
+            panel.begin { response in continuation.resume(returning: response == .OK ? panel.urls : []) }
+        }
+    }
+    #endif
+
     func finishPicker(_ result: Result<URL, Error>) {
         showPicker = false
         pickerContinuation?.resume(with: result)
@@ -598,6 +627,10 @@ final class NativeHost: ObservableObject {
             NSFileCoordinator().coordinate(readingItemAt: url, error: &coordinationError) { coordinated in
                 result = Result {
                     let metadata = try coordinated.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                    if url.pathExtension.lowercased() == "dng" {
+                        guard metadata.isRegularFile == true else { throw CocoaError(.fileReadInvalidFileName) }
+                        return try Data(contentsOf: coordinated, options: .alwaysMapped)
+                    }
                     guard metadata.isRegularFile == true, let size = metadata.fileSize, size > 0, size <= maximum else { throw invalidImage() }
                     let handle = try FileHandle(forReadingFrom: coordinated)
                     defer { try? handle.close() }
@@ -661,15 +694,3 @@ private final class PhotoPickerDelegate: NSObject, PHPickerViewControllerDelegat
     }
 }
 #endif
-
-final class VaultPresenter: NSObject, NSFilePresenter {
-    let presentedItemURL: URL?
-    let presentedItemOperationQueue = OperationQueue()
-    let changed: () -> Void
-    init(url: URL, changed: @escaping () -> Void) { presentedItemURL = url; self.changed = changed; super.init(); presentedItemOperationQueue.maxConcurrentOperationCount = 1 }
-    func presentedItemDidChange() { changed() }
-    func presentedSubitemDidAppear(at url: URL) { changed() }
-    func presentedSubitemDidChange(at url: URL) { changed() }
-    func presentedSubitem(at oldURL: URL, didMoveTo newURL: URL) { changed() }
-    func accommodatePresentedSubitemDeletion(at url: URL, completionHandler: @escaping (Error?) -> Void) { changed(); completionHandler(nil) }
-}

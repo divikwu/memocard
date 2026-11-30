@@ -304,6 +304,11 @@ test('rejects malformed framing, header duplication, request smuggling and overs
   for (const bytes of malformed) assert.equal((await exchange(host.config, [Buffer.from(bytes)])).status, 400);
   const enormous = valid.toString().replace(/Content-Length: \d+/, `Content-Length: ${32 * 1024 * 1024 + 1}`);
   assert.equal((await exchange(host.config, [Buffer.from(enormous)])).status, 413);
+  const oversizedDNG = requestBytes(host.config, { path: '/api/dng', body: null, headers: {
+    Cookie: cookie, 'Content-Type': 'application/octet-stream', 'X-MemoCard-Import': '%7B%7D',
+    'Content-Length': 512 * 1024 * 1024 + 1,
+  } });
+  assert.equal((await exchange(host.config, [oversizedDNG])).status, 413);
   assert.equal((await exchange(host.config, [valid.subarray(0, valid.length - 1)], { halfClose: true })).status, 400);
   const header = Buffer.from(`GET / HTTP/1.1\r\nX-Padding: ${'x'.repeat(17000)}`);
   assert.equal((await exchange(host.config, [header])).status, 431);

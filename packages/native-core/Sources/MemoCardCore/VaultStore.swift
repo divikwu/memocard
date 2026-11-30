@@ -7,6 +7,7 @@ import Yams
 /// File-backed M1 foundation. The host retains the picker security scope while this store is open.
 public actor VaultStore {
     private let localDataURL: URL
+    private let cardThumbnailCacheURL: URL?
     private let fm = FileManager.default
     private var root: URL?
     private var metadata: VaultMetadata?
@@ -16,7 +17,7 @@ public actor VaultStore {
     private var identities: [FileIdentity] = []
     private var refreshSnapshot: Snapshot?
     private var refreshSnapshotConsumers = Set<String>()
-    private struct SourceStamp: Equatable {
+    private struct SourceStamp: Hashable {
         let device: dev_t
         let inode: ino_t
         let size: off_t
@@ -42,7 +43,31 @@ public actor VaultStore {
             modifiedSeconds = value.st_mtimespec.tv_sec; modifiedNanos = value.st_mtimespec.tv_nsec
             changedSeconds = value.st_ctimespec.tv_sec; changedNanos = value.st_ctimespec.tv_nsec
         }
+
+        func thumbnailKey(scope: String, path: String, pixels: Int) -> String {
+            let identity = "\(device):\(inode):\(size):\(mode)"
+            let times = "\(modifiedSeconds):\(modifiedNanos):\(changedSeconds):\(changedNanos)"
+            return sha256(Data("\(scope):\(pixels):\(identity):\(times):\(path)".utf8))
+        }
     }
+    private struct CardThumbnailRequest: Hashable {
+        let binding: UUID
+        let path: String
+        let stamp: SourceStamp
+        let pixels: Int
+    }
+    private final class CardThumbnailCacheKey: NSObject {
+        let request: CardThumbnailRequest
+        init(_ request: CardThumbnailRequest) { self.request = request }
+        override var hash: Int { request.hashValue }
+        override func isEqual(_ object: Any?) -> Bool { request == (object as? CardThumbnailCacheKey)?.request }
+    }
+    private let cardThumbnails: NSCache<CardThumbnailCacheKey, CGImage> = {
+        let cache = NSCache<CardThumbnailCacheKey, CGImage>()
+        cache.totalCostLimit = 32 * 1024 * 1024
+        return cache
+    }()
+    private var cardThumbnailLoads: [CardThumbnailRequest: Task<(image: CGImage?, generated: Bool), Error>] = [:]
     private struct ParsedCacheEntry {
         let hash: String
         let vaultID: String
@@ -62,6 +87,7 @@ public actor VaultStore {
     private var initialScan: ScanState?
     private var sourceIndexTask: Task<Void, Never>?
     private var filterIndexTask: Task<Void, Never>?
+    private var startupScanResult: Snapshot?
     private var backgroundIndexStarted = false
     private var indexing: IndexingProgress?
     private var indexFailure: VaultError?
@@ -75,6 +101,7 @@ public actor VaultStore {
     private func cancelIndexing() {
         sourceIndexTask?.cancel(); filterIndexTask?.cancel()
         sourceIndexTask = nil; filterIndexTask = nil; initialScan = nil
+        startupScanResult = nil
         indexing = nil; indexFailure = nil; backgroundIndexStarted = false
     }
 
@@ -84,12 +111,13 @@ public actor VaultStore {
     var scanCount = 0
     var propertyParseMissCount = 0
 
-    public init(localDataURL: URL) throws {
+    public init(localDataURL: URL, cardThumbnailCacheURL: URL? = nil) throws {
         guard localDataURL.isFileURL else {
             throw VaultError(code: "INVALID_PATH", message: "本机数据目录必须是文件 URL。")
         }
         try FileManager.default.createDirectory(at: localDataURL, withIntermediateDirectories: true)
         self.localDataURL = localDataURL.standardizedFileURL.resolvingSymlinksInPath()
+        self.cardThumbnailCacheURL = cardThumbnailCacheURL
     }
 
     public func close() {
@@ -97,6 +125,8 @@ public actor VaultStore {
         localIndex = nil
         invalidateSnapshot()
         parsedCache.removeAll()
+        cardThumbnails.removeAllObjects()
+        cardThumbnailLoads.removeAll()
         parseMissCount = 0
         sourceReadCount = 0; scanCount = 0; propertyParseMissCount = 0
         binding = UUID()
@@ -120,24 +150,176 @@ public actor VaultStore {
     public func asset(relativePath: String, expectedBinding: UUID? = nil) throws -> Data {
         try requireBinding(expectedBinding)
         let (root, _) = try active()
+        let target = try attachmentURL(relativePath, root: root)
+        return try coordinateRead(target, inside: root) { url in
+            try self.requireReadableAttachment(url)
+            return try Data(contentsOf: url)
+        }
+    }
+
+    private func attachmentURL(_ relativePath: String, root: URL) throws -> URL {
         let components = relativePath.split(separator: "/", omittingEmptySubsequences: false)
         guard !components.isEmpty, (compatible || (components.count >= 2 && components.first == "assets")),
               components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
               !relativePath.contains("\\"), !relativePath.contains("\0"),
               !components.contains(where: { $0.hasPrefix(".") }),
-              ["png", "jpg", "jpeg", "webp", "gif", "heic", "heif"].contains((relativePath as NSString).pathExtension.lowercased()) else {
+              ["png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "dng"].contains((relativePath as NSString).pathExtension.lowercased()) else {
             throw VaultError(code: "PATH_NOT_ALLOWED", message: "只允许读取 assets 目录中的附件。")
         }
-        let target = root.appendingPathComponent(relativePath)
-        return try coordinateRead(target, inside: root) { url in
-            guard try self.fileType(url) == .typeRegular else {
-                throw VaultError(code: "PATH_NOT_ALLOWED", message: "附件必须是普通文件。")
-            }
-            guard try self.isAvailable(url) else {
-                throw VaultError(code: "FILE_PENDING", message: "附件尚未下载。", retryable: true)
-            }
-            return try Data(contentsOf: url)
+        return root.appendingPathComponent(relativePath)
+    }
+
+    private func requireReadableAttachment(_ url: URL) throws {
+        guard try fileType(url) == .typeRegular else {
+            throw VaultError(code: "PATH_NOT_ALLOWED", message: "附件必须是普通文件。")
         }
+        guard try isAvailable(url) else {
+            throw VaultError(code: "FILE_PENDING", message: "附件尚未下载。", retryable: true)
+        }
+    }
+
+    public func cardThumbnail(target: String, sourcePath: String, wiki: Bool, maxPixels: Int, expectedBinding: UUID,
+                              priority: TaskPriority = .userInitiated) async throws -> CGImage? {
+        try await thumbnail(target: target, sourcePath: sourcePath, wiki: wiki, maxPixels: maxPixels,
+                            expectedBinding: expectedBinding, priority: priority, showPreview: nil)
+    }
+
+    public func noteImage(target: String, sourcePath: String, wiki: Bool, maxPixels: Int, expectedBinding: UUID,
+                          showPreview: @escaping @MainActor @Sendable (CGImage) -> Void) async throws -> CGImage? {
+        try await thumbnail(target: target, sourcePath: sourcePath, wiki: wiki, maxPixels: maxPixels,
+                            expectedBinding: expectedBinding, priority: .userInitiated, showPreview: showPreview)
+    }
+
+    public func noteImageAspectRatio(target: String, sourcePath: String, wiki: Bool, expectedBinding: UUID) throws -> Double? {
+        try Task.checkCancellation()
+        try requireBinding(expectedBinding)
+        let (root, _) = try active()
+        guard let path = try imageAttachmentPath(target, sourcePath: sourcePath, wiki: wiki, root: root) else { return nil }
+        return try coordinateRead(attachmentURL(path, root: root), inside: root) { url in
+            try requireReadableAttachment(url)
+            let options = [kCGImageSourceShouldCache: false] as CFDictionary
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
+                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Double,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Double, width > 0, height > 0 else { return nil }
+            let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
+            return (5...8).contains(orientation) ? height / width : width / height
+        }
+    }
+
+    private func thumbnail(target: String, sourcePath: String, wiki: Bool, maxPixels: Int, expectedBinding: UUID,
+                           priority: TaskPriority, showPreview: (@MainActor @Sendable (CGImage) -> Void)?) async throws -> CGImage? {
+        try Task.checkCancellation()
+        try requireBinding(expectedBinding)
+        let (root, _) = try active()
+        guard let path = try imageAttachmentPath(target, sourcePath: sourcePath, wiki: wiki, root: root) else { return nil }
+        let url = try attachmentURL(path, root: root)
+        try validate(url, inside: root)
+        // Coordinated reads remain authoritative for file providers without reliable local change stamps.
+        let local = try SourceStamp.supports(root) && url.resourceValues(forKeys: [.isUbiquitousItemKey]).isUbiquitousItem != true
+        let stamp = try SourceStamp(url, localAPFS: local)
+        let request = stamp.map { CardThumbnailRequest(binding: expectedBinding, path: path, stamp: $0, pixels: maxPixels) }
+        if let request, let cached = cardThumbnails.object(forKey: CardThumbnailCacheKey(request)) {
+            return cached
+        }
+        if let request, let running = cardThumbnailLoads[request] {
+            let result = try await running.value
+            try requireBinding(expectedBinding)
+            return result.image
+        }
+        try Task.checkCancellation()
+        let diskURL = stamp.flatMap { thumbnailCacheURL(path: path, stamp: $0, pixels: maxPixels) }
+        let task = Task.detached(priority: priority) { () async throws -> (image: CGImage?, generated: Bool) in
+            if let diskURL, let stamp,
+               let image = CardThumbnailDiskCache.image(at: diskURL, maxPixels: maxPixels),
+               (try? SourceStamp(url, localAPFS: true)) == stamp {
+                return (image, false)
+            }
+            if let showPreview, let stamp, maxPixels != 600,
+               let preview = await self.cachedCardPreview(path: path, url: url, stamp: stamp, binding: expectedBinding) {
+                if maxPixels < 600 { return (preview, false) }
+                await showPreview(preview)
+            }
+            let data = try await self.asset(relativePath: path, expectedBinding: expectedBinding)
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return (nil, false) }
+            let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: maxPixels] as CFDictionary)
+            return (image, true)
+        }
+        if let request { cardThumbnailLoads[request] = task }
+        defer {
+            if let request, binding == expectedBinding { cardThumbnailLoads.removeValue(forKey: request) }
+        }
+        let result = try await task.value
+        try requireBinding(expectedBinding)
+        if let request, let image = result.image, (try? SourceStamp(url, localAPFS: true)) == request.stamp {
+            cardThumbnails.setObject(image, forKey: CardThumbnailCacheKey(request), cost: image.bytesPerRow * image.height)
+            if result.generated, let diskURL { CardThumbnailDiskCache.save(image, at: diskURL) }
+        }
+        return result.image
+    }
+
+    private func thumbnailCacheURL(path: String, stamp: SourceStamp, pixels: Int) -> URL? {
+        guard let cardThumbnailCacheURL, let localScope else { return nil }
+        return cardThumbnailCacheURL.appendingPathComponent(stamp.thumbnailKey(scope: localScope, path: path, pixels: pixels))
+            .appendingPathExtension("thumbnail")
+    }
+
+    private func cachedCardPreview(path: String, url: URL, stamp: SourceStamp, binding expectedBinding: UUID) async -> CGImage? {
+        guard binding == expectedBinding else { return nil }
+        let request = CardThumbnailRequest(binding: expectedBinding, path: path, stamp: stamp, pixels: 600)
+        let key = CardThumbnailCacheKey(request)
+        if let cached = cardThumbnails.object(forKey: key) { return cached }
+        if let running = cardThumbnailLoads[request] {
+            guard let image = try? await running.value.image, binding == expectedBinding,
+                  (try? SourceStamp(url, localAPFS: true)) == stamp else { return nil }
+            return image
+        }
+        guard let diskURL = thumbnailCacheURL(path: path, stamp: stamp, pixels: request.pixels) else { return nil }
+        let image = await Task.detached(priority: .userInitiated) {
+            CardThumbnailDiskCache.image(at: diskURL, maxPixels: request.pixels)
+        }.value
+        guard let image, binding == expectedBinding, (try? SourceStamp(url, localAPFS: true)) == stamp else { return nil }
+        cardThumbnails.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
+        return image
+    }
+
+    private func imageAttachmentPath(_ target: String, sourcePath: String, wiki: Bool, root: URL) throws -> String? {
+        if let exact = try exactCardAttachment(target, sourcePath: sourcePath, wiki: wiki, root: root) { return exact }
+        let resolved = try resolveLink(target, sourcePath: sourcePath, wiki: wiki)
+        return resolved.kind == "image" ? resolved.path : nil
+    }
+
+    private func exactCardAttachment(_ target: String, sourcePath: String, wiki: Bool, root: URL) throws -> String? {
+        guard let decoded = decodedLinkTarget(target, wiki: wiki),
+              let exact = exactNoteLinkPaths(decoded, sourcePath: sourcePath, wiki: wiki).first,
+              let url = try? attachmentURL(exact, root: root) else { return nil }
+        try validate(url, inside: root)
+        guard let resolved = realpath(url.path, nil) else { return nil }
+        defer { free(resolved) }
+        // Exact link resolution is case-sensitive even on case-insensitive volumes.
+        guard relative(URL(fileURLWithPath: String(cString: resolved)), root: root) == exact,
+              try fileType(url) == .typeRegular else { return nil }
+        return exact
+    }
+
+    /// Web image elements need a display rendition of DNG attachments.
+    public func webImage(relativePath: String, expectedBinding: UUID? = nil) throws -> Data {
+        let data = try asset(relativePath: relativePath, expectedBinding: expectedBinding)
+        guard relativePath.lowercased().hasSuffix(".dng") else { return data }
+        let error = VaultError(code: "INVALID_ATTACHMENT", message: "无法生成这张 DNG 原片的预览。")
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                         kCGImageSourceCreateThumbnailWithTransform: true,
+                                         kCGImageSourceThumbnailMaxPixelSize: 2560]
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetType(source) as String? == "com.adobe.raw-image",
+              let image = CGImageSourceCreateThumbnailAtIndex(source, CGImageSourceGetPrimaryImageIndex(source),
+                                                              options as CFDictionary) else { throw error }
+        let jpeg = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(jpeg, UTType.jpeg.identifier as CFString, 1, nil) else { throw error }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.88] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { throw error }
+        return jpeg as Data
     }
 
     public func open(url: URL, create: Bool, binding: UUID = UUID(), expectedVaultID: String? = nil) throws {
@@ -145,6 +327,8 @@ public actor VaultStore {
         localIndex = nil
         invalidateSnapshot()
         parsedCache.removeAll()
+        cardThumbnails.removeAllObjects()
+        cardThumbnailLoads.removeAll()
         parseMissCount = 0
         sourceReadCount = 0; scanCount = 0; propertyParseMissCount = 0
         self.binding = binding
@@ -225,6 +409,34 @@ public actor VaultStore {
         }
     }
 
+    /// Identifies a verified local vault directory independently of its session binding.
+    public func homeIndexScope(expectedBinding: UUID) throws -> String {
+        try requireBinding(expectedBinding)
+        guard let localScope, root != nil, metadata != nil else {
+            throw VaultError(code: "VAULT_NOT_OPEN", message: "请先选择笔记库。")
+        }
+        return localScope
+    }
+
+    public func reconcileHomeIndex(expectedBinding: UUID) async throws -> Data {
+        try requireBinding(expectedBinding)
+        try Task.checkCancellation()
+        try startBackgroundIndex(keepStartupSnapshot: true)
+        await sourceIndexTask?.value
+        try requireBinding(expectedBinding)
+        await filterIndexTask?.value
+        try requireBinding(expectedBinding)
+        defer { startupScanResult = nil }
+        try Task.checkCancellation()
+        if let failure = indexFailure {
+            indexFailure = nil
+            throw failure
+        }
+        guard let startupScanResult else { throw CancellationError() }
+        _ = try active()
+        return try getStatus(using: startupScanResult)
+    }
+
     public func perform(operation: String, params: Data, expectedBinding: UUID? = nil) async throws -> Data {
         do {
             try requireBinding(expectedBinding)
@@ -236,7 +448,7 @@ public actor VaultStore {
             }
             let operationBinding = binding
             if let task = sourceIndexTask {
-                var wait = ["createNote", "updateNote", "saveNote", "updateNoteProperty", "getNoteProperties", "resolveLink", "deleteNote", "restoreNote", "importAttachment"].contains(operation)
+                var wait = ["createNote", "updateNote", "saveNote", "updateNoteProperty", "getNoteProperties", "resolveLink", "deleteNote", "restoreNote"].contains(operation)
                 if operation == "getNote", let id = (try? JSONSerialization.jsonObject(with: params)) as? [String: Any] {
                     let requestedID = id["id"] as? String
                     wait = initialScan?.result.notes.contains(where: { $0.note.id == requestedID }) != true
@@ -254,7 +466,7 @@ public actor VaultStore {
                 }
             }
             // Source recovery must not block the independent device-only recovery store.
-            if !["saveDraft", "getDrafts", "dismissDraftReminder", "deleteDraft"].contains(operation) { try recoverRename() }
+            if !["saveDraft", "getDrafts", "dismissDraftReminder", "deleteDraft", "importAttachment"].contains(operation) { try recoverRename() }
             switch operation {
             case "getStatus":
                 struct Request: Decodable { var background: Bool? }
@@ -327,7 +539,7 @@ public actor VaultStore {
             case "resolveLink":
                 struct LinkRequest: Decodable { let target: String; let sourcePath: String; let wiki: Bool? }
                 let link = try decode(LinkRequest.self, params)
-                return try resolveLink(link.target, sourcePath: link.sourcePath, wiki: link.wiki == true)
+                return try encode(resolveLink(link.target, sourcePath: link.sourcePath, wiki: link.wiki == true))
             case "listFolders":
                 let snapshot = try snapshot(for: "listFolders")
                 struct Folders: Encodable { let folders: [String]; let coverage: Coverage }
@@ -360,10 +572,13 @@ public actor VaultStore {
                 let source = RecoverySource(draftKey: input.draftKey, revision: input.revision, unscoped: input.unscoped, scope: input.scope)
                 return operation == "deleteDraft" ? try deleteDraft(id: input.id, source: source) : try dismissDraftReminder(id: input.id, source: source)
             case "importAttachment":
-                invalidateSnapshot()
                 struct Request: Decodable { let name: String; let base64: String; let noteId: String?; let notePath: String? }
                 let request = try decode(Request.self, params)
-                return try importAttachment(name: request.name, base64: request.base64, noteID: request.noteId, requestedPath: request.notePath)
+                guard !request.name.isEmpty, request.name == (request.name as NSString).lastPathComponent,
+                      !request.name.contains("\\"), let data = Data(base64Encoded: request.base64) else {
+                    throw VaultError(code: "INVALID_ATTACHMENT", message: "附件必须是可识别的图片，文件名不能包含目录。")
+                }
+                return try await encode(importAttachment(data, noteID: request.noteId, requestedPath: request.notePath, expectedBinding: operationBinding))
             default: throw VaultError(code: "UNSUPPORTED_OPERATION", message: "M1 尚未实现此操作。")
             }
         } catch let error as VaultError { throw error }
@@ -497,16 +712,17 @@ public actor VaultStore {
         return snapshot
     }
 
-    private func startBackgroundIndex() throws {
+    private func startBackgroundIndex(keepStartupSnapshot: Bool = false) throws {
         let state = try beginScan(), expectedBinding = binding
         backgroundIndexStarted = true
         indexFailure = nil
         initialScan = state
         indexing = IndexingProgress(phase: "reading", processed: 0, total: nil)
-        sourceIndexTask = Task { await self.readBackgroundIndex(state, expectedBinding: expectedBinding) }
+        sourceIndexTask = Task { await self.readBackgroundIndex(state, expectedBinding: expectedBinding,
+                                                               keepStartupSnapshot: keepStartupSnapshot) }
     }
 
-    private func readBackgroundIndex(_ state: ScanState, expectedBinding: UUID) async {
+    private func readBackgroundIndex(_ state: ScanState, expectedBinding: UUID, keepStartupSnapshot: Bool) async {
         do {
             while true {
                 await indexingCheckpoint?("reading")
@@ -528,6 +744,7 @@ public actor VaultStore {
                 guard !Task.isCancelled, expectedBinding == binding else { return }
             }
             let snapshot = try finishScan(state)
+            if keepStartupSnapshot { startupScanResult = snapshot }
             initialScan = nil
             clearRefreshSnapshot()
             sourceIndexTask = nil
@@ -806,7 +1023,7 @@ public actor VaultStore {
         return result
     }
 
-    private func getStatus() throws -> Data {
+    private func getStatus(using snapshot: Snapshot? = nil) throws -> Data {
         struct Status: Encodable {
             let connected: Bool
             let vaultId: String?
@@ -838,7 +1055,7 @@ public actor VaultStore {
                 phase: "M1", syncState: "notConnected", capabilities: capabilities))
         }
         if let indexFailure { throw indexFailure }
-        let snapshot = try scan()
+        let snapshot = try snapshot ?? scan()
         seedRefreshSnapshot(snapshot)
         let coverage = snapshot.coverage
         return try encode(Status(connected: true, vaultId: metadata.vaultId, vaultName: root.lastPathComponent, draftScope: localScope,
@@ -2033,19 +2250,47 @@ public actor VaultStore {
         return try encode(Result(drafts: drafts.sorted { $0.updatedAt > $1.updatedAt }, unscopedDrafts: unscopedDrafts.sorted { $0.updatedAt > $1.updatedAt }, issues: issues))
     }
 
-    private func importAttachment(name: String, base64: String, noteID: String?, requestedPath: String?) throws -> Data {
+    public struct ImportedAttachment: Encodable, Sendable {
+        public let relativePath, markdownPath, notePath: String
+    }
+
+    public func importDNG(_ data: Data, params: Data, expectedBinding: UUID) async throws -> Data {
+        struct Context: Decodable { let noteId, notePath, vaultId: String?; let vaultBinding: UUID? }
+        let context = try decode(Context.self, params)
+        try requireBinding(expectedBinding)
+        try requireBinding(context.vaultBinding)
+        if let id = context.vaultId, id != (try active()).1.vaultId {
+            throw VaultError(code: "VAULT_CHANGED", message: "笔记库已切换，请重新选择图片。")
+        }
+        let attachment = try await importAttachment(data, noteID: context.noteId, requestedPath: context.notePath,
+                                                    expectedBinding: expectedBinding, dngOnly: true)
+        return try encode(attachment)
+    }
+
+    public func importAttachment(_ data: Data, noteID: String?, requestedPath: String?, expectedBinding: UUID, dngOnly: Bool = false) async throws -> ImportedAttachment {
+        try requireBinding(expectedBinding)
+        if let task = sourceIndexTask {
+            await indexingCheckpoint?("waiting")
+            await task.value
+            try requireBinding(expectedBinding)
+            if let indexFailure { throw indexFailure }
+        }
+        try recoverRename()
+        invalidateSnapshot()
         let (root, _) = try active()
-        guard !name.isEmpty, name == (name as NSString).lastPathComponent, !name.contains("\\"),
-              let data = Data(base64Encoded: base64), !data.isEmpty,
+        guard !data.isEmpty,
               let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0,
               let type = CGImageSourceGetType(source), let uniformType = UTType(type as String),
               uniformType.conforms(to: .image), let ext = uniformType.preferredFilenameExtension else {
-            throw VaultError(code: "INVALID_ATTACHMENT", message: "附件必须是可识别的图片，文件名不能包含目录。")
+            throw VaultError(code: "INVALID_ATTACHMENT", message: "无法识别图片内容，请重新选择图片。")
+        }
+        if dngOnly && uniformType.identifier != "com.adobe.raw-image" {
+            throw VaultError(code: "INVALID_ATTACHMENT", message: "无法识别这张 DNG 原片。")
         }
         let supportedTypes: Set<String> = [UTType.png.identifier, UTType.jpeg.identifier, UTType.gif.identifier,
-                                           UTType.webP.identifier, UTType.heic.identifier, UTType.heif.identifier]
+                                           UTType.webP.identifier, UTType.heic.identifier, UTType.heif.identifier, "com.adobe.raw-image"]
         guard supportedTypes.contains(uniformType.identifier) else {
-            throw VaultError(code: "UNSUPPORTED_ATTACHMENT", message: "暂不支持此图片格式，请先转换为 PNG、JPEG、GIF、WebP、HEIC 或 HEIF。")
+            throw VaultError(code: "UNSUPPORTED_ATTACHMENT", message: "暂不支持此图片格式，请先转换为 PNG、JPEG、GIF、WebP、HEIC、HEIF 或 DNG。")
         }
         var notePath = compatible ? "new.md" : "notes/new.md"
         if let noteID {
@@ -2072,35 +2317,41 @@ public actor VaultStore {
             guard !self.fm.fileExists(atPath: url.path) else { throw VaultError(code: "FILE_EXISTS", message: "附件文件已存在。") }
             try data.write(to: url, options: .atomic)
         }
-        struct Result: Encodable { let relativePath: String; let markdownPath: String; let notePath: String }
         let directoryDepth = notePath.split(separator: "/").count - 1
-        return try encode(Result(relativePath: path, markdownPath: String(repeating: "../", count: directoryDepth) + path,
-                                 notePath: notePath))
+        return ImportedAttachment(relativePath: path, markdownPath: String(repeating: "../", count: directoryDepth) + path,
+                                  notePath: notePath)
     }
 
-    private func resolveLink(_ target: String, sourcePath: String, wiki: Bool) throws -> Data {
+    private struct ResolvedLink: Encodable { let kind: String; let id: String?; let path: String }
+
+    private func decodedLinkTarget(_ target: String, wiki: Bool) -> String? {
+        let raw = String(target.split(separator: "#", omittingEmptySubsequences: false).first ?? "")
+        guard let decoded = wiki ? raw : raw.removingPercentEncoding, !decoded.isEmpty,
+              !decoded.contains("\\"), !decoded.contains(":"), !decoded.unicodeScalars.contains(where: { $0.value < 32 }) else { return nil }
+        return decoded
+    }
+
+    private func resolveLink(_ target: String, sourcePath: String, wiki: Bool) throws -> ResolvedLink {
         let (root, _) = try active()
         let snapshot = try scan()
         guard snapshot.coverage.complete else { throw VaultError(code: "SCAN_INCOMPLETE", message: "笔记库尚未完整读取，无法安全解析链接。") }
         let raw = String(target.split(separator: "#", omittingEmptySubsequences: false).first ?? "")
-        guard let decoded = wiki ? raw : raw.removingPercentEncoding, !decoded.isEmpty,
-              !decoded.contains("\\"), !decoded.contains(":"), !decoded.unicodeScalars.contains(where: { $0.value < 32 }) else {
+        guard decodedLinkTarget(target, wiki: wiki) != nil else {
             throw VaultError(code: "LINK_NOT_FOUND", message: "链接路径无效。")
         }
         var paths = snapshot.notes.map { $0.note.relativePath }
         if let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
             for case let url as URL in enumerator {
                 try validate(url, inside: root)
-                if ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif"].contains(url.pathExtension.lowercased()), try fileType(url) == .typeRegular {
+                if ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "dng"].contains(url.pathExtension.lowercased()), try fileType(url) == .typeRegular {
                     paths.append(relative(url, root: root))
                 }
             }
         }
         let matches = noteLinkCandidates(raw, sourcePath: sourcePath, paths: paths, wiki: wiki)
         guard matches.count == 1 else { throw VaultError(code: matches.isEmpty ? "LINK_NOT_FOUND" : "AMBIGUOUS_LINK", message: matches.isEmpty ? "找不到链接目标。" : "链接匹配多份文件，请使用完整路径。") }
-        struct Link: Encodable { let kind: String; let id: String?; let path: String }
         let note = snapshot.notes.first { $0.note.relativePath == matches[0] }?.note
-        return try encode(Link(kind: note == nil ? "image" : "note", id: note?.id, path: matches[0]))
+        return ResolvedLink(kind: note == nil ? "image" : "note", id: note?.id, path: matches[0])
     }
 
     var identityURL: URL { localDataURL.appendingPathComponent("identities-\(localScope!).json") }

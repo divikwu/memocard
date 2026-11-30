@@ -4,6 +4,16 @@ import UniformTypeIdentifiers
 @testable import MemoCardCore
 
 final class VaultStoreTests: XCTestCase {
+    func testEditableTagSpansKeepSourceOffsetsAndIncompleteTags() {
+        let body = "✏️ #记录/设计 (#记录/设计) #工作/ # #123 C#\n" +
+            "# 标题\n` #行内 ` [链接](url/#片段)\n```\n#代码\n```"
+        let spans = editableInlineTags(in: body)
+        XCTAssertEqual(spans.map { (body as NSString).substring(with: $0.range) },
+                       ["#记录/设计", "#记录/设计", "#工作/", "#", "#123", "#"])
+        XCTAssertEqual(spans.compactMap(\.name), ["记录/设计", "记录/设计"])
+        XCTAssertEqual(Set(spans.compactMap(\.name)), Set(inlineTags(body)))
+    }
+
     func testMCPCreateAndUpdatePreserveMetadataAndRejectStaleOrMissingVersions() async throws {
         let core = try await store()
         let id = UUID().uuidString.lowercased()
@@ -211,6 +221,50 @@ final class VaultStoreTests: XCTestCase {
         let drafts = try await call(core, "getDrafts")["drafts"] as! [[String: Any]]
         XCTAssertEqual(drafts.first?["body"] as? String, "Typed during indexing")
         await core.close()
+    }
+
+    func testHomeIndexScopeSurvivesReopenAndBackgroundScanReconcilesSourceChanges() async throws {
+        let first = try await store()
+        let originalBinding = UUID()
+        try await first.open(url: vault, create: false, binding: originalBinding)
+        let scope = try await first.homeIndexScope(expectedBinding: originalBinding)
+        let modified = UUID().uuidString.lowercased()
+        let removed = UUID().uuidString.lowercased()
+        _ = try writeNote(id: modified, body: "Before")
+        let removedURL = try writeNote(id: removed)
+        let before = try await call(first, "getStatus")
+        let vaultID = try XCTUnwrap(before["vaultId"] as? String)
+        await first.close()
+
+        let added = UUID().uuidString.lowercased()
+        _ = try writeNote(id: modified, body: "After")
+        _ = try writeNote(id: added, date: "2026-09-02T09:00:00Z", body: "Added")
+        try FileManager.default.removeItem(at: removedURL)
+
+        let reopened = try VaultStore(localDataURL: local)
+        let binding = UUID()
+        try await reopened.open(url: vault, create: false, binding: binding, expectedVaultID: vaultID)
+        let reopenedScope = try await reopened.homeIndexScope(expectedBinding: binding)
+        XCTAssertEqual(reopenedScope, scope)
+        let scansBeforeReconciliation = await reopened.scanCount
+        XCTAssertEqual(scansBeforeReconciliation, 0)
+        let data = try await reopened.reconcileHomeIndex(expectedBinding: binding)
+        let status = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual((status["coverage"] as? [String: Any])?["complete"] as? Bool, true)
+        let page = try await call(reopened, "queryNotes", ["sort": "updatedAt", "includeCardPreview": true])
+        let notes = try XCTUnwrap(page["notes"] as? [[String: Any]])
+        XCTAssertEqual(notes.compactMap { $0["id"] as? String }, [added, modified])
+        XCTAssertEqual(notes.compactMap { $0["body"] as? String }, ["Added", "After"])
+        let totalScans = await reopened.scanCount
+        XCTAssertEqual(totalScans, 1)
+
+        let copy = temporary.appendingPathComponent("copy")
+        try FileManager.default.copyItem(at: vault, to: copy)
+        let copyBinding = UUID()
+        try await reopened.open(url: copy, create: false, binding: copyBinding, expectedVaultID: vaultID)
+        let copyScope = try await reopened.homeIndexScope(expectedBinding: copyBinding)
+        XCTAssertNotEqual(copyScope, scope)
+        await expectCode("UNAUTHORIZED") { _ = try await reopened.homeIndexScope(expectedBinding: binding) }
     }
 
     func testIncompleteCompatibleScanKeepsReadableIdentitiesAcrossQueriesAndReopen() async throws {
@@ -2307,6 +2361,14 @@ final class VaultStoreTests: XCTestCase {
         await expectCode("INVALID_PARAMS") { _ = try await self.call(core, "queryNotes", ["tagMatch": "invalid"]) }
     }
 
+    func testRenameInlineTagPreservesMarkdownAndUnicodeOffsets() {
+        let ignored = "`#旅行` [#旅行](#旅行) [[#旅行]] $x #旅行$"
+        let source = "🗺️ #旅行 (#旅行) #旅行/计划 #123\n" + ignored + "\n~~~md\n#旅行\n~~~\n#旅行"
+        let renamed = "🗺️ #出游 (#出游) #旅行/计划 #123\n" + ignored + "\n~~~md\n#旅行\n~~~\n#出游"
+        XCTAssertEqual(replacingInlineTag(in: source, from: "旅行", to: "出游"), renamed)
+        XCTAssertEqual(replacingInlineTag(in: "Keep #Work.", from: "work", to: nil), "Keep Work.")
+    }
+
     func testInlineTagGrammarExcludesMarkdownSyntax() {
         XCTAssertEqual(inlineTags("#Work #work #WORK/Design #work/design"), ["work", "work/design"])
         XCTAssertEqual(inlineTags("# 标题\n正文 #工作/项目 #设计 #123 #/bad #bad/ #a//b C#"), ["工作/项目", "设计"])
@@ -2928,6 +2990,205 @@ final class VaultStoreTests: XCTestCase {
         await expectCode("INVALID_ATTACHMENT") {
             _ = try await self.call(store, "importAttachment", ["name": "not.png", "base64": Data("not image".utf8).base64EncodedString()])
         }
+    }
+
+    func testCardThumbnailSharesDecodedImageAndInvalidatesReplacedAttachment() async throws {
+        let core = try await store()
+        let binding = UUID()
+        try await core.open(url: vault, create: false, binding: binding)
+        let attachment = vault.appendingPathComponent("assets/Cover 1.png")
+        func writeImage(width: Int) throws {
+            let context = try XCTUnwrap(CGContext(data: nil, width: width, height: width, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            let bytes = NSMutableData()
+            let destination = try XCTUnwrap(CGImageDestinationCreateWithData(bytes, UTType.png.identifier as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil)
+            XCTAssertTrue(CGImageDestinationFinalize(destination))
+            try (bytes as Data).write(to: attachment, options: .atomic)
+        }
+        @Sendable func thumbnail(_ target: String = "../../assets/Cover%201.png", wiki: Bool = false, pixels: Int = 64) async throws -> CGImage {
+            let image = try await core.cardThumbnail(target: target, sourcePath: "notes/folder/Note.md", wiki: wiki,
+                                                     maxPixels: pixels, expectedBinding: binding)
+            return try XCTUnwrap(image)
+        }
+        try writeImage(width: 32)
+        let initialScans = await core.scanCount
+        async let first = thumbnail()
+        async let concurrent = thumbnail()
+        let (original, shared) = try await (first, concurrent)
+        let scansAfterExactPaths = await core.scanCount
+        XCTAssertEqual(scansAfterExactPaths, initialScans)
+        XCTAssertEqual(original.width, 32)
+        XCTAssertTrue(original === shared)
+        let shortLink = try await thumbnail("Cover 1.png", wiki: true)
+        XCTAssertTrue(original === shortLink)
+        let smaller = try await thumbnail(pixels: 8)
+        XCTAssertEqual(smaller.width, 8)
+
+        let modificationDate = try attachment.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        try writeImage(width: 48)
+        if let modificationDate {
+            try FileManager.default.setAttributes([.modificationDate: modificationDate], ofItemAtPath: attachment.path)
+        }
+        let replacement = try await thumbnail()
+        XCTAssertEqual(replacement.width, 48)
+        XCTAssertFalse(original === replacement)
+
+        let duplicate = vault.appendingPathComponent("assets/other/Cover 1.png")
+        try FileManager.default.createDirectory(at: duplicate.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: attachment, to: duplicate)
+        await expectCode("AMBIGUOUS_LINK") { _ = try await thumbnail("Cover 1.png", wiki: true) }
+        await expectCode("LINK_NOT_FOUND") { _ = try await thumbnail("../../assets/cover%201.png") }
+
+        try FileManager.default.removeItem(at: attachment)
+        try FileManager.default.createSymbolicLink(at: attachment, withDestinationURL: duplicate)
+        await expectCode("SYMLINK_NOT_ALLOWED") { _ = try await thumbnail() }
+        await core.close()
+        await expectCode("UNAUTHORIZED") { _ = try await thumbnail() }
+    }
+
+    func testCancelledCardThumbnailStopsBeforeResolvingAFile() async throws {
+        let core = try await store()
+        let binding = UUID()
+        try await core.open(url: vault, create: false, binding: binding)
+        let request = Task(priority: .utility) {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await core.cardThumbnail(target: "missing.png", sourcePath: "notes/Note.md", wiki: true,
+                                                maxPixels: 600, expectedBinding: binding, priority: .utility)
+        }
+        do {
+            _ = try await request.value
+            XCTFail("Cancelled prefetch must stop before link resolution.")
+        } catch is CancellationError {
+            // A missing link would throw a vault error if resolution started.
+        }
+    }
+
+    func testNoteImageAspectRatioUsesOrientedDimensions() async throws {
+        let core = try await store()
+        let binding = UUID()
+        try await core.open(url: vault, create: false, binding: binding)
+        let context = try XCTUnwrap(CGContext(data: nil, width: 120, height: 40, bitsPerComponent: 8,
+            bytesPerRow: 480, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let image = try XCTUnwrap(context.makeImage())
+        for (name, orientation) in [("wide", 1), ("rotated", 6)] {
+            let url = vault.appendingPathComponent("assets/\(name).jpg")
+            let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, image, [kCGImagePropertyOrientation: orientation] as CFDictionary)
+            XCTAssertTrue(CGImageDestinationFinalize(destination))
+        }
+        let initialScans = await core.scanCount
+        let wide = try await core.noteImageAspectRatio(target: "../assets/wide.jpg", sourcePath: "notes/Note.md",
+                                                      wiki: false, expectedBinding: binding)
+        let rotated = try await core.noteImageAspectRatio(target: "../assets/rotated.jpg", sourcePath: "notes/Note.md",
+                                                         wiki: false, expectedBinding: binding)
+        let scansAfterReading = await core.scanCount
+        XCTAssertEqual(try XCTUnwrap(wide), 3, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(rotated), 1.0 / 3.0, accuracy: 0.001)
+        XCTAssertEqual(scansAfterReading, initialScans)
+    }
+
+    @MainActor
+    func testNoteImageReusesCardThumbnailAndOnlyUpgradesWhenNeeded() async throws {
+        let core = try await store()
+        let binding = UUID()
+        try await core.open(url: vault, create: false, binding: binding)
+        let context = try XCTUnwrap(CGContext(data: nil, width: 900, height: 600, bitsPerComponent: 8,
+            bytesPerRow: 3600, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let bytes = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(bytes, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        try (bytes as Data).write(to: vault.appendingPathComponent("assets/Cover.png"))
+        try (bytes as Data).write(to: vault.appendingPathComponent("assets/Cold.png"))
+
+        let cover = try await core.cardThumbnail(target: "../assets/Cover.png", sourcePath: "notes/Note.md",
+                                                  wiki: false, maxPixels: 600, expectedBinding: binding)
+        let small = try await core.noteImage(target: "../assets/Cover.png", sourcePath: "notes/Note.md",
+                                             wiki: false, maxPixels: 384, expectedBinding: binding) { _ in
+            XCTFail("A sufficient card thumbnail is the final image.")
+        }
+        XCTAssertTrue(cover === small)
+
+        let previewShown = XCTestExpectation(description: "Wide image displays the cached preview before upgrading")
+        let large = try await core.noteImage(target: "../assets/Cover.png", sourcePath: "notes/Note.md",
+                                             wiki: false, maxPixels: 768, expectedBinding: binding) { preview in
+            XCTAssertTrue(preview === cover)
+            previewShown.fulfill()
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [previewShown], timeout: 0.1), .completed)
+        XCTAssertEqual(large?.width, 768)
+
+        let cold = try await core.noteImage(target: "../assets/Cold.png", sourcePath: "notes/Note.md",
+                                            wiki: false, maxPixels: 384, expectedBinding: binding) { _ in
+            XCTFail("A cold load should go directly to the requested size.")
+        }
+        XCTAssertEqual(cold?.width, 384)
+    }
+
+    func testCardThumbnailDiskCacheSurvivesReopenAndInvalidatesChangedSource() async throws {
+        _ = try await store()
+        let cache = temporary.appendingPathComponent("thumbnails")
+        let attachment = vault.appendingPathComponent("assets/Cover.png")
+        func png(width: Int) throws -> Data {
+            let context = try XCTUnwrap(CGContext(data: nil, width: width, height: width, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            let bytes = NSMutableData()
+            let destination = try XCTUnwrap(CGImageDestinationCreateWithData(bytes, UTType.png.identifier as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil)
+            XCTAssertTrue(CGImageDestinationFinalize(destination))
+            return bytes as Data
+        }
+        func thumbnail(pixels: Int = 64) async throws -> CGImage {
+            // A new store and binding model a process restart without memory or in-flight requests.
+            let core = try VaultStore(localDataURL: local, cardThumbnailCacheURL: cache)
+            let binding = UUID()
+            try await core.open(url: vault, create: false, binding: binding)
+            let image = try await core.cardThumbnail(target: "../assets/Cover.png", sourcePath: "notes/Note.md", wiki: false,
+                                                     maxPixels: pixels, expectedBinding: binding)
+            return try XCTUnwrap(image)
+        }
+        func persistedThumbnail(width: Int) async throws -> URL {
+            let clock = ContinuousClock()
+            let deadline = clock.now + .seconds(3)
+            repeat {
+                let files = (try? FileManager.default.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil)) ?? []
+                if let file = files.first(where: {
+                    $0.pathExtension == "thumbnail" && CardThumbnailDiskCache.image(at: $0, maxPixels: 64)?.width == width
+                }) {
+                    return file
+                }
+                try await Task.sleep(for: .milliseconds(10))
+            } while clock.now < deadline
+            return try XCTUnwrap(nil, "Expected a persisted \(width)-pixel thumbnail.")
+        }
+
+        try png(width: 32).write(to: attachment, options: .atomic)
+        let original = try await thumbnail()
+        XCTAssertEqual(original.width, 32)
+        let cached = try await persistedThumbnail(width: 32)
+
+        // A distinct, valid cached rendition proves the next store reads the disk entry.
+        try png(width: 24).write(to: cached, options: .atomic)
+        let reopened = try await thumbnail()
+        XCTAssertEqual(reopened.width, 24)
+        let smaller = try await thumbnail(pixels: 8)
+        XCTAssertEqual(smaller.width, 8)
+        _ = try await persistedThumbnail(width: 8)
+
+        try Data("corrupt thumbnail".utf8).write(to: cached, options: .atomic)
+        let repaired = try await thumbnail()
+        XCTAssertEqual(repaired.width, 32)
+        let repairedFile = try await persistedThumbnail(width: 32)
+        XCTAssertEqual(repairedFile, cached)
+
+        let modificationDate = try XCTUnwrap(attachment.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+        try png(width: 48).write(to: attachment, options: .atomic)
+        try FileManager.default.setAttributes([.modificationDate: modificationDate], ofItemAtPath: attachment.path)
+        let replacement = try await thumbnail()
+        XCTAssertEqual(replacement.width, 48)
+        let replacementFile = try await persistedThumbnail(width: 48)
+        XCTAssertNotEqual(replacementFile, cached)
     }
 
     func testImportedImageReferenceResolvesFromCurrentNestedNotePath() async throws {

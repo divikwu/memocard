@@ -15,14 +15,17 @@
   --color-background-surface: var(--color-white);
   --color-background-sidebar: color-mix(in srgb, var(--color-neutral-100) 97%, var(--color-black));
   --color-background-card: var(--color-white);
+  --color-background-collection: var(--color-background-card);
   --color-background-popover: var(--color-white);
   --color-background-muted: var(--color-neutral-100);
   --color-background-property-header: var(--color-neutral-100);
   --color-background-control: color-mix(in oklab, var(--color-neutral-200) 50%, transparent);
+  --color-background-action: var(--color-background-surface);
+  --color-control-selected: color-mix(in srgb, var(--color-tint-hover) 14%, transparent);
   --color-background-glass: color-mix(in srgb, var(--color-background-body) 75%, transparent);
   --color-background-selection: color-mix(in srgb, var(--color-blue-500) 12%, transparent);
   --color-text-primary: var(--color-neutral-950);
-  --color-text-secondary: var(--color-neutral-500);
+  --color-text-secondary: color-mix(in srgb, var(--color-neutral-500) 65%, var(--color-neutral-600));
   --color-text-control-secondary: var(--color-neutral-600);
   --color-text-disabled: var(--color-neutral-400);
   --color-text-accent: var(--color-neutral-900);
@@ -33,6 +36,7 @@
   --color-icon-secondary: var(--color-neutral-500);
   --color-icon-disabled: var(--color-neutral-400);
   --color-icon-accent: var(--color-neutral-950);
+  --color-fill-subtle: color-mix(in srgb, var(--color-black) 4%, transparent);
   --color-neutral: color-mix(in srgb, var(--color-black) 6%, transparent);
   --color-overlay: var(--color-background-glass);
   --color-overlay-hover: color-mix(in srgb, var(--color-black) 4%, transparent);
@@ -221,14 +225,15 @@
   --focus-outline-color: var(--color-blue-600);
   --focus-outline-offset: 0px;
   --radius-none: 0px;
+  --radius-compact: calc(var(--radius-element) * 0.5);
   --radius-inner: calc(var(--radius-element) * 0.6);
   --radius-element: 0.5rem;
   --radius-control: var(--radius-full);
   --radius-textarea: calc(var(--radius-element) * 1.5);
-  --radius-select-popover: calc(var(--radius-element) * 2.5);
+  --radius-select-popover: var(--radius-popover);
   --radius-container: calc(var(--radius-element) * 1.4);
   --radius-item: calc(var(--radius-element) * 1.5);
-  --radius-popover: calc(var(--radius-element) * 2.5);
+  --radius-popover: var(--radius-item);
   --radius-card: calc(var(--radius-element) * 2.5);
   --radius-page: calc(var(--radius-element) * 2.6);
   --radius-chat: 28px;
@@ -307,6 +312,7 @@
   --shadow-document: var(--shadow-outlined-3);
   --shadow-card-hover: var(--shadow-scale-2);
   --shadow-input-focus: var(--shadow-med);
+  --shadow-inline-edit: var(--shadow-scale-2);
   --color-border-floating: transparent;
   --surface-edge-floating: 0 0 0 0 transparent;
   /* State rings remain separate from elevation and outline focus. */
@@ -323,10 +329,13 @@
   --color-background-surface: var(--color-neutral-900);
   --color-background-sidebar: var(--color-neutral-900);
   --color-background-card: var(--color-neutral-900);
+  --color-background-collection: var(--color-background-card);
   --color-background-popover: var(--color-neutral-900);
   --color-background-muted: var(--color-neutral-800);
   --color-background-property-header: var(--color-neutral-900);
   --color-background-control: color-mix(in oklab, var(--color-white) 7.5%, transparent);
+  --color-background-action: var(--color-background-control);
+  --color-control-selected: color-mix(in srgb, var(--color-tint-hover) 20%, transparent);
   --color-background-selection: color-mix(in srgb, var(--color-blue-400) 24%, transparent);
   --color-text-primary: var(--color-neutral-50);
   --color-text-secondary: var(--color-neutral-400);
@@ -340,6 +349,7 @@
   --color-icon-secondary: var(--color-neutral-400);
   --color-icon-disabled: var(--color-neutral-600);
   --color-icon-accent: var(--color-neutral-50);
+  --color-fill-subtle: color-mix(in srgb, var(--color-white) 12%, transparent);
   --color-neutral: color-mix(in srgb, var(--color-white) 10%, transparent);
   --color-overlay: color-mix(in srgb, var(--color-black) 80%, transparent);
   --color-overlay-hover: color-mix(in srgb, var(--color-white) 4%, transparent);
@@ -478,6 +488,8 @@
   --color-popover: var(--color-background-popover);
   --color-muted: var(--color-background-muted);
   --color-control: var(--color-background-control);
+  --color-action: var(--color-background-action);
+  --color-control-selected: var(--color-control-selected);
   --color-selection: var(--color-background-selection);
   --color-accent-bg: var(--color-accent);
   --color-accent-muted: var(--color-accent-muted);
@@ -670,6 +682,7 @@
   --text-3xl: var(--font-size-3xl);
   --text-4xl: var(--font-size-4xl);
   --text-5xl: var(--font-size-5xl);
+  --radius-compact: var(--radius-compact);
   --radius-inner: var(--radius-inner);
   --radius-element: var(--radius-element);
   --radius-control: var(--radius-control);
@@ -696,6 +709,7 @@
   --shadow-high: var(--shadow-high);
   --shadow-card-hover: var(--shadow-card-hover);
   --shadow-input-focus: var(--shadow-input-focus);
+  --shadow-inline-edit: var(--shadow-inline-edit);
   --shadow-control: var(--shadow-control);
   --shadow-floating: var(--shadow-floating);
   --shadow-document: var(--shadow-document);
@@ -738,6 +752,14 @@
   &:where(:active, [data-pressed]):not(:disabled, [data-disabled])::after {
     background-color: var(--interaction-pressed, var(--color-overlay-pressed));
   }
+}
+
+@utility button-feedback {
+  @media (hover: hover) {
+    &:enabled:hover { background-image: linear-gradient(var(--color-overlay-hover), var(--color-overlay-hover)); }
+  }
+  &:enabled[aria-expanded=true] { background-image: linear-gradient(var(--color-overlay-hover), var(--color-overlay-hover)); }
+  &:enabled:active { background-image: linear-gradient(var(--color-overlay-pressed), var(--color-overlay-pressed)); }
 }
 
 @utility interaction-accent {

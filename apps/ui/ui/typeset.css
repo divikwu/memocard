@@ -30,7 +30,7 @@
     }
 
     --typeset-muted: var(--color-text-secondary);
-    --typeset-rule: var(--color-border);
+    --typeset-rule: var(--color-divider);
   }
 
   .typeset
@@ -225,7 +225,7 @@
       font-family: inherit;
       font-size: 0.85em;
       font-weight: var(--font-weight-medium);
-      border: var(--border-width) solid var(--typeset-rule);
+      border: var(--border-width) solid var(--color-border);
       border-block-end-width: calc(var(--border-width) * 2);
       border-radius: min(var(--radius-inner), 0.35em);
       padding: 0.0625em 0.35em;

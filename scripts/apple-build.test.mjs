@@ -106,9 +106,18 @@ test('service uses the saved local signing team when no environment override is 
   assert.ok((await f.invocations()).find(c => c.command === 'xcodebuild').args.includes('DEVELOPMENT_TEAM=LOCALTEAM'));
 });
 
+test('iOS builds using only native sources and resources', async t => {
+  for (const prebuilt of [false, true]) {
+    const f = await fixture(t, 'build-apple.sh');
+    const result = f.run(['ios'], prebuilt);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(await f.commands(), ['python3', 'xcodebuild']);
+    await assert.rejects(f.staged(), { code: 'ENOENT' });
+  }
+});
+
 for (const [name, script, args] of [
   ['macOS', 'build-apple.sh', ['mac']],
-  ['iOS', 'build-apple.sh', ['ios']],
   ['service', 'build-service.sh', []],
 ]) {
   test(`${name} builds fresh Web resources by default`, async t => {

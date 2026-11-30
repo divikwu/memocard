@@ -39,8 +39,7 @@
   }
 }
 .web-top-actions { justify-content: flex-end; }
-.web-top-icon { width: calc(var(--spacing-1) * 9); height: calc(var(--spacing-1) * 9); border-radius: var(--radius-full); background: var(--color-background-surface); color: var(--color-black); }
-[data-ui-theme=dark] .web-top-icon { color: var(--color-text-primary); }
+.web-top-icon { width: calc(var(--spacing-1) * 9); height: calc(var(--spacing-1) * 9); border-radius: var(--radius-full); }
 @media (min-width: 1024px) {
   .web-topbar-inner { width: calc(100% - var(--spacing-1) * 16); }
 }

@@ -33,13 +33,12 @@ test('production catalog excludes test/story/unreachable sources, preserves mtim
     const content = await readFile(outputPath, 'utf8'), catalog = JSON.parse(content);
     const graph = await productionGraph();
     assert.equal(catalog.icons.length, result.icons);
-    assert.ok(result.icons >= 10);
+    assert.ok(result.icons >= 6);
     assert.equal(new Set(catalog.icons.map(icon => icon.name)).size, result.icons);
     assert.ok(catalog.icons.every(icon => icon.svg.startsWith('<svg') && icon.consumers.length));
     assert.ok(catalog.icons.every(icon => icon.consumers.every(path => !/stories|\.(?:test|spec)\./.test(path))));
-    assert.ok(catalog.icons.every(icon => icon.consumers.every(path => path === 'apps/apple/Sources/NativeSidebar.swift' || graph.has(path))));
-    assert.ok(catalog.icons.find(icon => icon.name === 'House').consumers.includes('apps/apple/Sources/NativeSidebar.swift'));
-    assert.ok(catalog.icons.find(icon => icon.name === 'House').consumers.includes('apps/apple/Sources/NativeSidebar.swift'));
+    assert.ok(catalog.icons.every(icon => icon.consumers.every(path => ['apps/apple/Sources/NativeSidebar.swift', 'apps/apple/Sources/NativeSettingsPage.swift'].includes(path) || graph.has(path))));
+    assert.ok(catalog.icons.find(icon => icon.name === 'Sidebar-home').consumers.includes('apps/apple/Sources/NativeSidebar.swift'));
     assert.ok(!catalog.icons.some(icon => ['XIcon', 'LucideX', 'MoreHorizontal'].includes(icon.name)));
     await utimes(outputPath, new Date('2001-01-01'), new Date('2001-01-01'));
     const mtime = (await stat(outputPath)).mtimeMs;

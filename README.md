@@ -7,9 +7,9 @@
 
 **当前是 M0/M1 平台验证版，不是已完成的首版。** 真实 iPhone 安装和双端 iCloud 同步关卡通过前，不启动依赖它的数据功能阶段。用户另行授权的 UI 重设计与本机外观设置已落地。当前能创建/打开笔记库、输入 Markdown、导入图片、保存草稿、搜索和通过 MCP 读取、新建、带版本检查的修改、移入回收站与恢复。SQLite、冲突解决、统计、笔记库备份恢复和 Becoming 项目脚本尚未交付。
 
-iOS 主导航使用 UIKit 自定义侧栏容器，展开时保持主页面原宽度并整体右移，内部使用与 H5 对齐的 SwiftUI 自定义布局（固定品牌栏、导航与折叠标签树统一滚动）；笔记库与设置入口按最新反馈移至 Logo 右侧的设置齿轮。App 与 H5 移动端侧栏不再重复显示搜索和新建笔记，继续使用底部入口及页面操作菜单；桌面端保留原侧栏入口。顶部导航、底部操作栏、页面菜单，以及笔记库、草稿和标签编辑弹层继续使用 SwiftUI 原生控件。搜索使用始终贴边的 SwiftUI 底部弹层，快速记录使用键盘上方的浮动输入卡片与系统模糊背景；两者按确认的移动端 UI 定制内容，复用共享查询、草稿和保存逻辑。系统工具栏与玻璃按钮在支持的系统上采用 Liquid Glass；最低目标仍为 iOS 17。列表内容、设置正文和笔记编辑器继续复用共享 Web 实现。原生替换以保持既有样式和交互为约束，无合适组件时保留原实现或自定义。范围、桥接机制与验证记录见 [iOS 原生外壳](docs/IOS_NATIVE_CHROME.md)。
+iPhone 和 iPad 使用 SwiftUI、UIKit / TextKit 与共享 Swift 文件核心。iPhone 底栏提供主页、所有笔记、搜索、目的地切换和独立的「＋」快速记录入口。iPad 使用推移侧栏。卡片、列表、标签、筛选、设置、Markdown 编辑与预览、草稿和回收站均由原生界面呈现。最低部署版本为 iOS 17。各端功能差异、保存语义及模拟器验证见 [iOS 原生客户端](docs/IOS_NATIVE_CHROME.md)。
 
-界面统一使用 **shadcn Luma / Base UI + Tailwind CSS 4**，保留 Sidebar-10 页面骨架。`apps/ui/src/main.tsx` 是唯一生产入口，`ui` 保存当前视图与控件，`src` 保存共享业务、文件/宿主桥接和编辑器内核；Web、H5、macOS / iOS WebView、本机服务均消费 `apps/ui/dist`。默认浅色、黑白强调色、Neutral、Noto Sans 与 8px 圆角；设置支持明暗/系统、8 种强调色、2 种中性色、字体与圆角、独立的正文风格。已有旧字体/圆角偏好兼容保留，常规新选项以当前设置页为准。iOS 导航与系统表面通过当前适配器继续使用原生实现。迁移范围和验证限制见 [旧 UI 清理记录](design/ui-retirement-2026-10-25.md)。
+Web、H5 与 Mac 界面使用 **shadcn Luma / Base UI + Tailwind CSS 4**，保留 Sidebar-10 页面骨架。`apps/ui/src/main.tsx` 是唯一生产入口，`ui` 保存当前视图与控件，`src` 保存共享业务、文件/宿主桥接和编辑器内核；Web、H5、macOS WebView 与本机服务消费 `apps/ui/dist`。默认浅色、黑白强调色、Neutral、Noto Sans 与 8px 圆角；设置支持明暗/系统、8 种强调色、2 种中性色、字体与圆角、独立的正文风格。已有旧字体/圆角偏好兼容保留，常规新选项以当前设置页为准。迁移范围和验证限制见 [旧 UI 清理记录](design/ui-retirement-2026-10-25.md)。
 
 唯一执行依据：[PROJECT_PLAN.md](PROJECT_PLAN.md)。当前证据与限制：[实施状态](docs/IMPLEMENTATION_STATUS.md)。
 
@@ -81,13 +81,13 @@ pnpm --filter @memocard/ui dev
 
 ### 语义富文本编辑
 
-当前笔记编辑器使用 Tiptap / ProseMirror，与安全 Markdown 阅读视图共用内容语义和排版。标题、强调、列表、引用、表格、公式和本地图片在同一编辑区呈现，保留撤销/重做、草稿与 Markdown 版本保护；不再使用光标逐行切换源码标记的旧编辑器。`⌘ / Ctrl + Enter` 保存，`⌘ / Ctrl` + 单击安全外链可用系统浏览器打开。未支持的扩展语法保留原格式，不能据此承诺任意 Markdown 扩展都能结构化编辑。实现与阅读配置见[内容风格](docs/CONTENT_STYLE.md)。
+Web、H5 和 Mac 笔记编辑器使用 Tiptap / ProseMirror，与安全 Markdown 阅读视图共用内容语义和排版。标题、强调、列表、引用、表格、公式和本地图片在同一编辑区呈现，保留撤销/重做、草稿与 Markdown 版本保护；不再使用光标逐行切换源码标记的旧编辑器。`⌘ / Ctrl + Enter` 保存，`⌘ / Ctrl` + 单击安全外链可用系统浏览器打开。未支持的扩展语法保留原格式，不能据此承诺任意 Markdown 扩展都能结构化编辑。实现与阅读配置见[内容风格](docs/CONTENT_STYLE.md)。
 
 正常粘贴富文本或 Markdown 时，完整的行内代码标签（如 `#project/memocard`）会自动取消代码格式并识别为标签，其他排版和代码保持原样；纯文本粘贴和代码块内粘贴保持字面内容。已有笔记中的代码不会自动转换。
 
 ```text
 apps/ui                 共享 React 界面；原生桥 / 本机 Web / 浏览器目录适配
-apps/apple              SwiftUI/WKWebView、目录授权、Mac loopback 服务
+apps/apple              iOS 原生客户端、macOS WKWebView 宿主、目录授权与 Mac loopback 服务
 packages/native-core    Swift/Yams 文件核心与本机草稿
 packages/contracts      TypeScript 契约、协议说明与示例
 apps/mcp                官方 MCP SDK stdio 适配器

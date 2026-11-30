@@ -3,13 +3,26 @@ import UniformTypeIdentifiers
 
 @main
 struct MemoCardApp: App {
+    #if os(iOS)
+    @StateObject private var host: NativeHost
+
+    init() {
+        IOSTypography.configureNavigationText()
+        let host = NativeHost()
+        _host = StateObject(wrappedValue: host)
+        host.restoreBookmarkOnLaunch()
+    }
+    #else
     @StateObject private var host = NativeHost()
+    #endif
+
     var body: some Scene {
         WindowGroup {
             #if os(iOS)
             NativeChrome(host: host)
                 .onOpenURL { host.openNote($0) }
-                .onReceive(NotificationCenter.default.publisher(for: foregroundNotification)) { _ in host.notify("statusChanged") }
+                .onReceive(NotificationCenter.default.publisher(for: foregroundNotification)) { _ in host.refresh() }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in host.protectEdits() }
             #else
             WebView(host: host)
                 .fileImporter(isPresented: $host.showPicker, allowedContentTypes: host.pickerTypes) { result in host.finishPicker(result) }

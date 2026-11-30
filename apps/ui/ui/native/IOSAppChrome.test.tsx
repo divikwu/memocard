@@ -18,12 +18,12 @@ function send(id:string,action:string){act(()=>window.dispatchEvent(new CustomEv
 function props():ComponentProps<typeof IOSAppChrome> {
   return {
     title:"主页",view:"home",detail:false,tag:null,quickFilter:null,
-    tags:[{name:"设计",count:3},{name:"设计/界面",count:1},{name:"开发",count:2}],filterCounts:{untagged:2,images:1,links:0},
+    tags:[{name:"设计",count:3},{name:"设计/界面",count:1},{name:"开发",count:2}],
     status:{connected:true,vaultId:"qa",vaultName:"QA 笔记库",coverage:{complete:true,indexed:5,pending:0,issues:0,indexedAt:null},phase:"ready",syncState:"local",capabilities:[]},
     hasVaultIssue:false,needsPermission:false,vaultStatus:"已连接",vaults:[{vaultId:"qa",name:"QA 笔记库",active:true},{vaultId:"other",name:"其他库",active:false}],
     canCreate:true,canSearch:true,loading:false,capabilities:new Set(["selectVault","getTrash","restoreNote"]),editing:null,
-    pinDisabled:false,pinned:false,pinWorking:false,showRecord:true,busy:false,error:"",recoveryOpen:false,recoveryBusy:false,recoveryError:"",drafts:[],deleteDraftOpen:false,
-    editor:{current:null},openingNote:false,onNavigate:vi.fn().mockResolvedValue(undefined),onSearch:vi.fn(),onNew:vi.fn().mockResolvedValue(undefined),onRefresh:vi.fn(),onPin:vi.fn(),onDelete:vi.fn(),onChoose:vi.fn().mockResolvedValue(undefined),onActivate:vi.fn().mockResolvedValue(undefined),onRenameTag:vi.fn().mockResolvedValue(undefined),onReauthorize:vi.fn().mockResolvedValue(undefined),onRecoveryChange:vi.fn(),onRefreshDrafts:vi.fn().mockResolvedValue(undefined),onResume:vi.fn().mockResolvedValue(undefined),onDismiss:vi.fn().mockResolvedValue(undefined),onDeleteDraft:vi.fn(),onConfirmDeleteDraft:vi.fn().mockResolvedValue(undefined),onCancelDeleteDraft:vi.fn(),
+    pinDisabled:false,pinned:false,pinWorking:false,showRecord:true,busy:false,error:"",recoveryOpen:false,recoveryBusy:false,recoveryError:"",drafts:[],deleteDraftTarget:null,
+    onBack:vi.fn(),onNavigate:vi.fn().mockResolvedValue(undefined),onSearch:vi.fn(),onNew:vi.fn().mockResolvedValue(undefined),onRefresh:vi.fn(),onPin:vi.fn(),onDelete:vi.fn(),onChoose:vi.fn().mockResolvedValue(undefined),onActivate:vi.fn().mockResolvedValue(undefined),onRenameTag:vi.fn().mockResolvedValue(undefined),onReauthorize:vi.fn().mockResolvedValue(undefined),onRecoveryChange:vi.fn(),onRefreshDrafts:vi.fn().mockResolvedValue(undefined),onResume:vi.fn().mockResolvedValue(undefined),onDismiss:vi.fn().mockResolvedValue(undefined),onDeleteDraft:vi.fn(),onConfirmDeleteDraft:vi.fn().mockResolvedValue(undefined),onCancelDeleteDraft:vi.fn(),
   };
 }
 beforeEach(()=>{localStorage.clear();bridge.request.mockReset();bridge.request.mockResolvedValue({});});
@@ -38,28 +38,38 @@ it("loads tag color styles without the Web sidebar and follows color and vault c
   expect(styles()).toBe("");
 });
 it("retains tag paths, pinned order and emoji while publishing the H5 mobile navigation",()=>{
-  localStorage.setItem("memocard:tags:qa",JSON.stringify({pinned:["开发","设计/界面"],icons:{开发:"💻"}}));
+  localStorage.setItem("memocard:tags:qa",JSON.stringify({pinned:["开发","设计/界面"],icons:{开发:"💻","设计/界面":"icon:brush"}}));
   render(<IOSAppChrome {...props()}/>);send("chrome","navigation");
   const nav=surface("navigation");
   expect(nav.rowRadius).toBe(10);
   expect(nav.sections?.find(s=>s.id === "pages")?.actions?.map(a=>a.id)).toEqual(["home","notes","calendar","tags"]);
   expect(nav.sections?.find(s=>s.id === "pinned-tags")?.actions?.map(a=>a.path)).toEqual(["开发","设计/界面"]);
-  expect(nav.sections?.find(s=>s.id === "tags")?.actions).toEqual(expect.arrayContaining([
-    expect.objectContaining({id:"tag:设计/界面",path:"设计/界面",title:"设计/界面"}),expect.objectContaining({path:"开发",emoji:"💻"}),
+  expect(nav.sections?.find(s=>s.id === "pinned-tags")?.actions).toEqual(expect.arrayContaining([
+    expect.objectContaining({id:"tag:设计/界面",path:"设计/界面",title:"设计/界面",icon:"tag-brush"}),expect.objectContaining({path:"开发",emoji:"💻"}),
   ]));
-  expect(nav.sections?.find(s=>s.id === "tags")?.actions?.every(a=>!a.subtitle)).toBe(true);
-  expect(nav.sections?.find(s=>s.id === "filters")?.actions?.map(a=>a.badge)).toEqual([2,1,0]);
+  expect(nav.sections?.map(section=>section.id)).toEqual(["pages","pinned-tags","library"]);
   expect(nav.sections?.find(s=>s.id === "library")?.message).toBeUndefined();
 });
-it("dispatches nested tag and quick filter selection and closes the sidebar",async()=>{
+it("dispatches nested tag and directory selection and closes the sidebar",async()=>{
   const p=props();render(<IOSAppChrome {...p}/>);send("chrome","navigation");send("navigation","tag:设计/界面");
   await waitFor(()=>expect(p.onNavigate).toHaveBeenCalledWith("notes","设计/界面"));
   expect(surface("navigation").presented).toBe(false);
-  send("chrome","navigation");send("navigation","filter:images");
-  expect(p.onNavigate).toHaveBeenCalledWith("notes",null,"images");expect(surface("navigation").presented).toBe(false);
   send("chrome","navigation");send("navigation","tags");
   expect(p.onNavigate).toHaveBeenCalledWith("tags");
 });
+it("follows the current page in phone tabs and hides them while editing",()=>{
+  const p=props(), page=render(<IOSAppChrome {...p} view="notes" tag="设计"/>);
+  const tabs=()=>surface("chrome").sections?.find(section=>section.id === "tabs")?.actions;
+  expect(tabs()?.map(item=>item.id)).toEqual(["home","notes","search","tags","navigation"]);
+  expect(tabs()?.find(item=>item.selected)?.id).toBe("notes");
+  send("chrome","tags");
+  expect(p.onNavigate).toHaveBeenCalledWith("tags");
+  page.rerender(<IOSAppChrome {...p} view="settings"/>);
+  expect(tabs()?.find(item=>item.selected)?.id).toBe("navigation");
+  page.rerender(<IOSAppChrome {...p} detail/>);
+  expect(tabs()).toBeUndefined();
+});
+
 it("keeps bottom search and capture, and retains new notes and drafts through the page menu",()=>{
   const p=props();render(<IOSAppChrome {...p}/>);
   expect(surface("chrome").bottom?.map(a=>a.id)).toEqual(["search","capture"]);
@@ -85,8 +95,9 @@ it("resets the sidebar identity on vault change and preserves unavailable action
   page.rerender(<IOSAppChrome {...p} hasVaultIssue needsPermission vaultStatus="需要重新授权" canCreate={false} canSearch={false} capabilities={new Set(["selectVault"])} status={{...p.status!,vaultId:"other",connected:false}}/>);
   const nav=surface("navigation");expect(nav.resetKey).toBe("other");
   expect(nav.sections?.find(s=>s.id === "pages")?.actions?.find(a=>a.id === "calendar")?.disabled).toBe(true);
-  expect(nav.sections?.find(s=>s.id === "pages")?.actions?.find(a=>a.id === "tags")?.disabled).toBe(true);
+  expect(nav.sections?.find(s=>s.id === "pages")?.actions?.find(a=>a.id === "tags")?.disabled).toBeFalsy();
   expect(surface("chrome").bottom?.every(a=>a.disabled)).toBe(true);
+  expect(surface("chrome").sections?.find(s=>s.id === "tabs")?.actions?.find(a=>a.id === "search")?.disabled).toBe(true);
   expect(nav.sections?.find(s=>s.id === "library")?.message).toBe("需要重新授权");
   send("navigation","vault");
   const actions=surface("vault").sections?.find(s=>s.id === "actions")?.actions;
@@ -142,4 +153,20 @@ it("resamples theme roots without resampling unrelated editor or control mutatio
   expect(read).toHaveBeenCalledTimes(count);
   await act(async()=>{page.container.querySelector<HTMLElement>(".web-app")!.dataset.uiTheme="dark";});
   expect(read.mock.calls.length).toBeGreaterThan(count);
+});
+
+
+it("shows the draft body, pending properties and recovery scope before resuming", () => {
+  const p = props();
+  const draft = {id:"draft1",title:"未完成",body:"正文预览",tags:[],baseHash:null,unscoped:true,
+    pendingProperties:[{name:"评分",value:"5"}]};
+  render(<IOSAppChrome {...p} recoveryOpen drafts={[draft]} deleteDraftTarget={draft} />);
+  expect(surface("delete-draft").message).toContain("未完成");
+  const section = surface("drafts").sections![0];
+  expect(section.message).toContain("正文预览");
+  expect(section.message).toContain("所属笔记库待确认");
+  expect(section.message).toContain("未保存属性：评分");
+  expect(section.actions?.map(item => item.title)).toEqual(["继续编辑"]);
+  send("drafts", section.actions![0].id);
+  expect(p.onResume).toHaveBeenCalledWith(draft);
 });

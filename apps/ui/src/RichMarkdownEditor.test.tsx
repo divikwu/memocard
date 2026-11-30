@@ -51,7 +51,7 @@ async function chooseCalloutColor(name: string) {
  act(()=>screen.getByRole('menuitem',{name:'颜色'}).focus());
  await userEvent.setup().keyboard('{ArrowRight}');
  const popup=await screen.findByRole('menu',{name:'标注颜色'});
- fireEvent.click(within(popup).getByRole('menuitemradio',{name}));
+ fireEvent.click(await within(popup).findByRole('menuitemradio',{name}));
  await waitFor(()=>expect(screen.queryByRole('menu',{name:'标注颜色'})).toBeNull());
 }
 it('opens without a write, renders heading syntax invisibly and edits semantic text',async()=>{
@@ -270,7 +270,7 @@ it('shows current colors and resets them without changing the emoji or body',asy
  await act(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>resolve())));
  act(()=>screen.getByRole('menuitem',{name:'颜色'}).focus());await userEvent.setup().keyboard('{ArrowRight}');
  await screen.findByRole('menu',{name:'标注颜色'});
- expect(screen.getByRole('menuitemradio',{name:'紫色背景'}).getAttribute('aria-checked')).toBe('true');
+ expect((await screen.findByRole('menuitemradio',{name:'紫色背景'})).getAttribute('aria-checked')).toBe('true');
  expect(screen.getByRole('menuitemradio',{name:'棕色文字'}).getAttribute('aria-checked')).toBe('true');
  fireEvent.click(screen.getByRole('menuitemradio',{name:'默认文字'}));
  await waitFor(()=>expect(screen.queryByRole('menu',{name:'标注颜色'})).toBeNull());

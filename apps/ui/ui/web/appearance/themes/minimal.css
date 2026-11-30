@@ -2,11 +2,3 @@
   width: var(--size-element-sm);
   height: var(--size-element-sm);
 }
-
-@media (max-width: 767px) {
-  .web-app[data-web-client][data-interface-theme=minimal] .web-settings-panel {
-    border-radius: var(--radius-item);
-    background: var(--color-background-surface);
-  }
-  .web-app[data-web-client][data-interface-theme=minimal] .web-settings-panel > section > [data-slot=card] { background: var(--color-background-body); }
-}

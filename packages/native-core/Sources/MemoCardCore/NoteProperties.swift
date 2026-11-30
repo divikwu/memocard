@@ -76,7 +76,7 @@ func validPropertyImage(_ value: String) -> Bool {
         guard let part = encoded.removingPercentEncoding, !part.isEmpty, part.range(of: #"[\\/:?#\x00-\x1f\x7f]"#, options: .regularExpression) == nil else { return false }
         return part == "." || part == ".." ? part == encoded : !part.hasPrefix(".")
     }), let last = parts.last?.removingPercentEncoding else { return false }
-    return last.range(of: #"\.(png|jpe?g|webp|gif|heic|heif)$"#, options: [.regularExpression, .caseInsensitive]) != nil
+    return last.range(of: #"\.(png|jpe?g|webp|gif|heic|heif|dng)$"#, options: [.regularExpression, .caseInsensitive]) != nil
 }
 func propertyNumber(_ value: String) -> Bool {
     value.range(of: #"^[+-]?(?:(?:0|[1-9]\d*)(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$"#, options: .regularExpression) != nil && Double(value)?.isFinite == true

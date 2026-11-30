@@ -586,6 +586,19 @@ it("gives the folder onboarding a page heading and a skip link that leaves the r
   expect(document.activeElement?.id).toBe("web-main-content");
 });
 
+it.each([false, true])("shows the mobile folder guide with the available actions (unsupported: %s)", async unsupported => {
+  vi.stubGlobal("innerWidth", 390);
+  setStorybookClientMode("browser");
+  await mount(unsupported ? "unsupported" : "folder-cancel", false, state => ({
+    ...state, sidebar: { ...state.sidebar, canCreateVault: !unsupported },
+  }));
+  await screen.findByRole("heading", { level: 2, name: "选择笔记库" });
+  expect(screen.queryByRole("button", { name: "新建笔记库" }) !== null).toBe(!unsupported);
+  expect(screen.queryByRole("button", { name: "打开已有笔记库" }) !== null).toBe(!unsupported);
+  expect(screen.queryByText("仅访问所选文件夹") !== null).toBe(!unsupported);
+  expect(screen.getByText(unsupported ? "请在 MemoCard App 中打开笔记库。" : "新建时请选择空文件夹。")).toBeTruthy();
+});
+
 it("keeps the local-service instructions without a folder-permission hint in unsupported browsers", async () => {
   setStorybookClientMode("browser");
   await mount("unsupported");

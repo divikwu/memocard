@@ -4,15 +4,15 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cnState } from "../lib/utils"
 
 const buttonVariants = cva(
-  "group/button inline-flex shrink-0 items-center justify-center rounded-full border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-all outline-none select-none active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-control-error-border aria-invalid:ring-3 aria-invalid:ring-control-error-ring [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 focus-visible:focus-ring",
+  "group/button inline-flex shrink-0 items-center justify-center rounded-control border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-all outline-none select-none active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-control-error-border aria-invalid:ring-3 aria-invalid:ring-control-error-ring [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 focus-visible:focus-ring",
   {
     variants: {
       variant: {
         default: "bg-accent-bg text-on-accent hover:bg-accent-bg/80",
         outline:
           "border-border bg-outline-surface hover:bg-outline-hover hover:text-primary aria-expanded:bg-muted aria-expanded:text-primary",
-        secondary:
-          "bg-control text-primary hover:bg-[color-mix(in_oklch,var(--color-background-control),var(--color-text-primary)_5%)] aria-expanded:bg-control aria-expanded:text-primary",
+        raised: "border-border bg-action text-primary button-feedback",
+        secondary: "bg-control text-primary button-feedback",
         ghost:
           "hover:bg-overlay-hover hover:text-primary aria-expanded:bg-muted aria-expanded:text-primary aria-expanded:hover:bg-overlay-hover",
         destructive:

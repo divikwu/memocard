@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { productionGraph } from './check-design-inventory.mjs';
-import { sidebarIconComponents } from './generate-sidebar-icons.mjs';
+import { settingsSvgs, sidebarSvgs } from './generate-sidebar-icons.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const require = createRequire(new URL('../apps/ui/package.json', import.meta.url));
@@ -52,15 +52,16 @@ export async function buildProjectIconCatalog({ check = false, outputPath = reso
   const graph = await productionGraph(root);
   const documents = new Map(await Promise.all([...graph.keys()].map(async path => [path, await readFile(resolve(root, path), 'utf8')])));
   const references = collectIconReferences(documents);
-  // The native sidebar consumes this explicit bridge-to-Lucide mapping, rather
-  // than importing React components. System SF Symbols are outside this catalog.
-  for (const imported of Object.values(sidebarIconComponents)) {
-    const name = lucide[imported].displayName, consumers = references.get(name) ?? new Set();
-    consumers.add('apps/apple/Sources/NativeSidebar.swift'); references.set(name, consumers);
-  }
-  const icons = [...references].sort(([a], [b]) => a.localeCompare(b, 'en')).map(([name, consumers]) => ({
+  const icons = [...references].map(([name, consumers]) => ({
     name, svg: renderToStaticMarkup(createElement(lucide[name], { size: 24, color: '#000000', strokeWidth: 2 })), consumers: [...consumers].sort(),
   }));
+  for (const [key, svg] of Object.entries(sidebarSvgs)) {
+    icons.push({ name: `Sidebar-${key}`, svg, consumers: ['apps/apple/Sources/NativeSidebar.swift', 'apps/ui/ui/business/mobile-sidebar-icons.ts'] });
+  }
+  for (const [name, svg] of Object.entries(settingsSvgs)) {
+    icons.push({ name, svg, consumers: ['apps/apple/Sources/NativeSettingsPage.swift'] });
+  }
+  icons.sort((a, b) => a.name.localeCompare(b.name, 'en'));
   const content = JSON.stringify({ version: 1, icons }, null, 2) + '\n';
   const existing = await readFile(outputPath, 'utf8').catch(error => { if (error.code !== 'ENOENT') throw error; });
   if (existing !== content) {

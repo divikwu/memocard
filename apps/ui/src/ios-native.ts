@@ -4,13 +4,14 @@ import { createId } from "./uuid";
 import { isIOSNative } from "./ios-mode";
 export { isIOSNative } from "./ios-mode";
 export type NativeAction = { id: string; title: string; icon?: string; path?: string; emoji?: string; badge?: number; subtitle?: string; imagePath?: string; color?: string; disabled?: boolean; destructive?: boolean; selected?: boolean };
-export type NativeField = { id: string; title: string; value: string; kind?: "text" | "multiline"; disabled?: boolean };
+export type NativeField = { id: string; title: string; value: string; kind?: "text" | "multiline" | "toggle"; options?: NativeAction[]; disabled?: boolean };
 export type NativeSection = { id: string; title?: string; message?: string; actions?: NativeAction[]; fields?: NativeField[] };
 export type NativeSurface = {
-  kind: "chrome" | "list" | "form" | "alert" | "search" | "capture";
+  kind: "chrome" | "list" | "form" | "alert" | "search" | "capture" | "settings" | "web-dialog";
   title: string; presented?: boolean; busy?: boolean; loading?: boolean; message?: string; error?: string;
   resetKey?: string; rowRadius?: number; theme?: "light" | "dark" | "system";
   summary?: string;
+  anchor?: { x: number; y: number; width: number; height: number };
   palette?: Record<string, number[]>;
   sections?: NativeSection[]; primary?: NativeAction; leading?: NativeAction; pin?: NativeAction;
   menu?: NativeAction[]; titleMenu?: NativeAction[]; bottom?: NativeAction[];

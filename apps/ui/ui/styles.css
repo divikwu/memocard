@@ -4,6 +4,8 @@
 @source "./web";
 @source "./native";
 @source "../src";
+@source not "./{business,components,native,web}/**/*.test.*";
+@source not "../src/**/*.test.*";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "./theme.css";

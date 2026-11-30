@@ -1,3 +1,4 @@
+import { MobileEmptyState } from "./MobileEmptyState";
 import { Suspense, useEffect, useState } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import ArrowUpRight01Icon from "@hugeicons/core-free-icons/ArrowUpRight01Icon";
@@ -42,6 +43,8 @@ export function NoteSearchDialog({ open, onOpenChange, vaultName, available, ret
   const searchableFields = onOpenTag ? "标题、正文和标签" : "标题与正文";
   const resultType = onOpenTag ? "笔记或标签" : "笔记";
   const emptyMessage = searchQuery ? `没有找到相关${resultType}` : "笔记库中还没有笔记";
+  const mobileEmpty = isMobile && !loading && available && !results.length && !error;
+  const clearSearch = () => { setQuery(""); input.current?.focus(); };
   function openResult(result: SearchResult) {
     if (loading || !available) return;
     if (result.kind === "tag") onOpenTag?.(result.tag.name);
@@ -77,7 +80,7 @@ export function NoteSearchDialog({ open, onOpenChange, vaultName, available, ret
   });
   if(isIOSNative)return null;
   return <Dialog open={open} onOpenChange={onOpenChange}>
-    <SearchContent {...(isMobile ? {side:"bottom" as const,swipeToClose:true} : {})} initialFocus={input} finalFocus={() => preserveSession ? false : returnFocus.current?.isConnected ? returnFocus.current : document.querySelector<HTMLElement>('main header button') ?? false} style={isMobile ? mobileViewport ?? undefined : undefined} showCloseButton={false} className={isMobile ? "ui-note-search-sheet gap-4 overflow-hidden" : "ui-note-search-dialog flex flex-col gap-0 overflow-hidden rounded-xl border bg-surface p-0 ring-0 dark:ring-0"}>
+    <SearchContent {...(isMobile ? {side:"bottom" as const,swipeToClose:true} : {})} initialFocus={input} finalFocus={() => preserveSession ? false : returnFocus.current?.isConnected ? returnFocus.current : document.querySelector<HTMLElement>('main header button') ?? false} style={isMobile ? mobileViewport ?? undefined : undefined} showCloseButton={false} className={isMobile ? "ui-note-search-sheet gap-4 overflow-hidden" : "ui-note-search-dialog flex flex-col gap-0 overflow-hidden rounded-card border bg-surface p-0 ring-0 dark:ring-0"}>
       {isMobile ? <SheetHeader className="flex-row shrink-0 items-center justify-between p-0"><SheetTitle className="font-sans font-semibold">搜索笔记</SheetTitle><SheetCloseButton aria-label="退出搜索" /></SheetHeader> : <DialogTitle className="sr-only">搜索笔记</DialogTitle>}
       <DialogDescription className="sr-only">搜索当前笔记库的{searchableFields}。{isMobile ? "选择结果打开。查看笔记后可返回搜索。" : "用上下方向键选择，回车打开，Escape 关闭。"}</DialogDescription>
       <search aria-label="全局搜索" className="ui-note-search-field flex shrink-0 items-center gap-3 border-b border-divider px-4 py-2">
@@ -88,16 +91,20 @@ export function NoteSearchDialog({ open, onOpenChange, vaultName, available, ret
           if (event.key === "Enter" && event.nativeEvent.keyCode !== 229 && active && !loading && available) { event.preventDefault(); openResult(active); }
         }} disabled={!available} placeholder={`在 ${vaultName} 中搜索…`} className="ui-note-search-input h-element-lg min-w-0 flex-1 border-0 bg-transparent px-0 shadow-none" />
         {loading && available && results.length > 0 && <span aria-hidden="true" className="ui-search-loading flex shrink-0"><Spinner className="size-4 text-secondary motion-reduce:animate-none" /></span>}
-        {query && <Button variant="ghost" size="sm" className="ui-note-search-control text-secondary" aria-label="清空搜索" onClick={() => { setQuery(""); input.current?.focus(); }}>清空</Button>}
+        {query && !(mobileEmpty && searchQuery) && <Button variant="ghost" size="sm" className="ui-note-search-control text-secondary" aria-label="清空搜索" onClick={clearSearch}>清空</Button>}
       </search>
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
           <div ref={attachList} onScroll={event=>{resultScroll.current=event.currentTarget.scrollTop;}} className="ui-note-search-results min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
-            {!loading && available && !results.length && !error && <div className="flex justify-center pt-8"><EmptyIllustration compact kind={searchQuery ? "loupe" : "drawer"} /></div>}
-            <p role="status" className={!loading && !results.length ? cn("text-center text-sm text-secondary", available && !error ? "px-3 pb-3" : "ui-note-search-status") : "sr-only"}>
+            {mobileEmpty && <MobileEmptyState kind={searchQuery ? "loupe" : "drawer"} title={emptyMessage}
+              description={searchQuery ? "试试其他关键词。" : onOpenTag ? "可按标题、正文或标签搜索。" : "可按标题或正文搜索。"}>
+              {searchQuery && <Button variant="raised" onClick={clearSearch}>清空搜索</Button>}
+            </MobileEmptyState>}
+            {!isMobile && !loading && available && !results.length && !error && <div className="flex justify-center pt-8"><EmptyIllustration compact kind={searchQuery ? "loupe" : "drawer"} /></div>}
+            <p role="status" className={!mobileEmpty && !loading && !results.length ? cn("text-center text-sm text-secondary", available && !error ? "px-3 pb-3" : "ui-note-search-status") : "sr-only"}>
               {!available ? "请先连接笔记库，再搜索内容。" : loading ? "正在搜索…" : results.length ? `已显示 ${results.length} 条${page?.nextCursor ? "，还有更多结果" : "结果"}` : error ? "搜索未完成" : emptyMessage}
             </p>
-            {!loading && available && !results.length && !error && searchQuery && <p className="pb-8 text-center text-xs text-secondary">试试其他关键词，搜索{searchableFields}。</p>}
+            {!isMobile && !loading && available && !results.length && !error && searchQuery && <p className="pb-8 text-center text-xs text-secondary">试试其他关键词，搜索{searchableFields}。</p>}
             <div id={listId} role="listbox" aria-label={searchQuery ? "搜索结果" : "最近更新的笔记"} aria-busy={loading} className="space-y-2">
               {available && loading && !results.length && <div aria-hidden="true" className="ui-search-loading px-2">
                 <div className="flex h-10 items-center"><Skeleton className="h-3 w-12" /></div>
@@ -117,7 +124,7 @@ export function NoteSearchDialog({ open, onOpenChange, vaultName, available, ret
           </div>
         </div>
         {!isMobile && showPreview && <aside aria-label={previewTag ? "标签预览" : "笔记预览"} className="ui-note-search-preview min-h-0 shrink-0 p-4">
-          {active && available ? <div className="ui-note-search-preview-card flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl">
+          {active && available ? <div className="ui-note-search-preview-card flex min-h-0 flex-1 flex-col overflow-hidden rounded-card">
             <div className="ui-note-search-preview-header">
               {previewTag ? <HugeiconsIcon icon={Tag01Icon} aria-hidden="true" className="ui-note-search-preview-icon" /> : <DocumentIcon aria-hidden="true" className="ui-note-search-preview-icon" />}
               <Button variant="outline" size="icon-sm" className="ui-note-search-control" disabled={loading} aria-label={previewTag ? "查看标签笔记" : "打开笔记"} data-ui-tooltip={previewTag ? "查看标签笔记" : "打开笔记"} onClick={() => openResult(active)}><HugeiconsIcon icon={ArrowUpRight01Icon} aria-hidden="true" /></Button>
@@ -134,12 +141,12 @@ export function NoteSearchDialog({ open, onOpenChange, vaultName, available, ret
               {previewNote && <p className="mt-6 text-xs text-secondary">更新于 {new Date(previewNote.updatedAt).toLocaleString()}</p>}
               {previewError && <p role="alert" className="mt-3 text-sm text-error">{previewError}</p>}
             </div>
-          </div> : loading && available ? <div aria-hidden="true" className="ui-search-loading ui-note-search-preview-card flex flex-1 flex-col overflow-hidden rounded-xl">
+          </div> : loading && available ? <div aria-hidden="true" className="ui-search-loading ui-note-search-preview-card flex flex-1 flex-col overflow-hidden rounded-card">
             <div className="ui-note-search-preview-header" />
             <div className="ui-note-search-preview-content space-y-4 p-5">
               <Skeleton className="h-3 w-16" /><Skeleton className="h-5 w-3/4" /><PreviewLines />
             </div>
-          </div> : <div className="ui-note-search-empty text-center text-sm text-secondary"><DocumentIcon aria-hidden="true" className="mx-auto mb-3 size-7 opacity-50" />选择结果以预览</div>}
+          </div> : <div className="ui-note-search-empty text-center text-sm text-secondary"><DocumentIcon aria-hidden="true" className="mx-auto mb-3 size-7 text-icon-secondary" />选择结果以预览</div>}
         </aside>}
       </div>
       {!isMobile && <div className="ui-note-search-footer flex shrink-0 items-center justify-between gap-3 border-t border-divider px-4 py-2 text-xs text-secondary">

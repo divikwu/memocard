@@ -46,6 +46,7 @@ public final class LocalWebServer: @unchecked Sendable {
     private var authorizationEpoch: Int
     private var awaitingCompletion: Set<UUID> = []
     public static let maximumSessions = 16
+    private let maximumDNGBytes = 512 * 1024 * 1024
     private let maximumBodyBytes = 32 * 1024 * 1024
     private let maximumResponseBytes = 64 * 1024 * 1024
     private let maximumHeaderBytes = 16 * 1024
@@ -205,6 +206,7 @@ public final class LocalWebServer: @unchecked Sendable {
         case incomplete
         case invalid(Int)
         case ready(Request)
+        case dng(headers: [String: String], metadata: Data, length: Int, first: Data)
     }
 
     private func receive(_ id: UUID, buffer: Data) {
@@ -219,6 +221,11 @@ public final class LocalWebServer: @unchecked Sendable {
             case .incomplete:
                 if complete { self.reply(id, status: 400) }
                 else { self.receive(id, buffer: accumulated) }
+            case let .dng(headers, metadata, length, first):
+                do {
+                    let upload = try DNGUpload()
+                    self.receiveDNG(id, upload: upload, bytes: first, remaining: length, headers: headers, metadata: metadata, epoch: self.authorizationEpoch)
+                } catch { self.reply(id, status: 503) }
             case .ready(let request): self.route(request, id: id)
             }
         }
@@ -247,10 +254,11 @@ public final class LocalWebServer: @unchecked Sendable {
         guard let origin, headers["host"] == String(origin.dropFirst("http://".count)) else { return .invalid(403) }
         let method = String(fields[0])
         guard method == "GET" || method == "POST" else { return .invalid(405) }
+        let isDNGUpload = method == "POST" && fields[1] == "/api/dng"
         let length: Int
         if let declared = headers["content-length"] {
             guard !declared.isEmpty, declared.utf8.allSatisfy({ (48...57).contains($0) }), let value = Int(declared) else { return .invalid(400) }
-            guard value <= maximumBodyBytes else { return .invalid(413) }
+            guard value <= (isDNGUpload ? maximumDNGBytes : maximumBodyBytes) else { return .invalid(413) }
             length = value
         } else {
             guard method == "GET" else { return .invalid(411) }
@@ -258,7 +266,18 @@ public final class LocalWebServer: @unchecked Sendable {
         }
         guard method != "GET" || length == 0 else { return .invalid(400) }
         if method == "POST" {
-            guard headers["origin"] == origin, sameOriginFetch(headers), headers["content-type"]?.split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased() == "application/json" else { return .invalid(403) }
+            guard headers["origin"] == origin, sameOriginFetch(headers) else { return .invalid(403) }
+            let mime = headers["content-type"]?.split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased()
+            if isDNGUpload {
+                guard authorized(headers) else { return .invalid(401) }
+                guard mime == "application/octet-stream", length > 0,
+                      data.count - separator.upperBound <= length,
+                      let header = headers["x-memocard-import"]?.removingPercentEncoding else { return .invalid(400) }
+                let metadata = Data(header.utf8)
+                guard (try? JSONSerialization.jsonObject(with: metadata)) is [String: Any] else { return .invalid(400) }
+                return .dng(headers: headers, metadata: metadata, length: length, first: Data(data[separator.upperBound...]))
+            }
+            guard mime == "application/json" else { return .invalid(403) }
         }
         let actual = data.count - separator.upperBound
         guard actual <= length else { return .invalid(400) }
@@ -307,18 +326,7 @@ public final class LocalWebServer: @unchecked Sendable {
                     replyJSON(id, status: 400, value: ["ok": false, "error": ["code": "INVALID_ARGUMENT", "message": "Unsupported browser operation", "retryable": false]])
                     return
                 }
-                var dispatched = message
-                dispatched["_authorizationEpoch"] = authorizationEpoch
-                if Self.completionOperations.contains(operation) { awaitingCompletion.insert(id) }
-                Task { [self] in
-                    var response = await handler(dispatched)
-                    response["requestId"] = requestID
-                    let bytes = try? JSONSerialization.data(withJSONObject: response)
-                    queue.async { [self] in
-                        guard let bytes, bytes.count <= maximumResponseBytes else { reply(id, status: 413); return }
-                        reply(id, status: 200, body: bytes, mime: "application/json; charset=utf-8")
-                    }
-                }
+                dispatch(message, operation: operation, requestID: requestID, id: id)
                 return
             }
             if request.method == "GET", request.path.hasPrefix("/api/assets/") {
@@ -356,6 +364,60 @@ public final class LocalWebServer: @unchecked Sendable {
                 guard let payload, payload.count <= maximumResponseBytes else { reply(id, status: 404); return }
                 let hashedAsset = relative.hasPrefix("assets/") && relative.range(of: #"-[A-Za-z0-9_-]{8,}\.(?:js|css|woff2?|svg|png|jpe?g)$"#, options: .regularExpression) != nil
                 reply(id, status: 200, body: payload, mime: mime, headers: hashedAsset ? ["Cache-Control": "private, max-age=31536000, immutable"] : [:])
+            }
+        }
+    }
+
+    // Spool authenticated binary uploads outside the vault. The mapped bytes remain
+    // valid after unlinking the staging file, including while the store awaits its index.
+    // The connection receives and writes on the server queue.
+    private final class DNGUpload: @unchecked Sendable {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let handle: FileHandle
+        init() throws {
+            try Data().write(to: url, options: .withoutOverwriting)
+            do { handle = try FileHandle(forWritingTo: url) }
+            catch { try? FileManager.default.removeItem(at: url); throw error }
+        }
+        deinit { try? FileManager.default.removeItem(at: url) }
+    }
+
+    private func receiveDNG(_ id: UUID, upload: DNGUpload, bytes: Data, remaining: Int,
+                            headers: [String: String], metadata: Data, epoch: Int) {
+        guard let connection = peers[id] else { return }
+        guard epoch == authorizationEpoch, authorized(headers) else { reply(id, status: 401); return }
+        do {
+            try upload.handle.write(contentsOf: bytes)
+            let left = remaining - bytes.count
+            if left == 0 {
+                try upload.handle.close()
+                let original = try Data(contentsOf: upload.url, options: .alwaysMapped)
+                guard let params = try JSONSerialization.jsonObject(with: metadata) as? [String: Any] else {
+                    reply(id, status: 400); return
+                }
+                let requestID = id.uuidString
+                let message: [String: Any] = ["version": 1, "requestId": requestID, "operation": "importAttachment", "params": params, "_dng": original]
+                dispatch(message, operation: "importAttachment", requestID: requestID, id: id)
+                return
+            }
+            connection.receive(minimumIncompleteLength: 1, maximumLength: min(left, 256 * 1024)) { [weak self] chunk, _, _, error in
+                guard error == nil, let chunk, !chunk.isEmpty else { self?.reply(id, status: 400); return }
+                self?.receiveDNG(id, upload: upload, bytes: chunk, remaining: left, headers: headers, metadata: metadata, epoch: epoch)
+            }
+        } catch { reply(id, status: 503) }
+    }
+
+    private func dispatch(_ message: sending [String: Any], operation: String, requestID: String, id: UUID) {
+        var dispatched = message
+        dispatched["_authorizationEpoch"] = authorizationEpoch
+        if Self.completionOperations.contains(operation) { awaitingCompletion.insert(id) }
+        Task { [self] in
+            var response = await handler(dispatched)
+            response["requestId"] = requestID
+            let bytes = try? JSONSerialization.data(withJSONObject: response)
+            queue.async { [self] in
+                guard let bytes, bytes.count <= maximumResponseBytes else { reply(id, status: 413); return }
+                reply(id, status: 200, body: bytes, mime: "application/json; charset=utf-8")
             }
         }
     }
@@ -404,7 +466,7 @@ public final class LocalWebServer: @unchecked Sendable {
         })
     }
     private static func imageMIME(_ suffix: String) -> String? {
-        ["png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp", "gif": "image/gif", "heic": "image/heic", "heif": "image/heif"][suffix.lowercased()]
+        ["png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp", "gif": "image/gif", "heic": "image/heic", "heif": "image/heif", "dng": "image/jpeg"][suffix.lowercased()]
     }
     private static func resourceMIME(_ suffix: String) -> String? {
         ["html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8", "woff": "font/woff", "woff2": "font/woff2", "svg": "image/svg+xml"][suffix.lowercased()] ?? imageMIME(suffix)

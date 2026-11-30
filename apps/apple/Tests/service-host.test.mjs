@@ -23,7 +23,7 @@ before(async () => {
   const sources = join(buildDirectory, 'Sources/ServiceHostHarness');
   await mkdir(sources, { recursive: true });
   for (const source of ['Service/ServiceHost.swift', 'Service/ServiceMCPServer.swift',
-    'Sources/LocalReadServer.swift', 'Sources/MCPAuthorization.swift', 'Sources/NativeHost.swift', 'Tests/ServiceHostHarness.swift']) {
+    'Sources/LocalReadServer.swift', 'Sources/MCPAuthorization.swift', 'Sources/VaultPresenter.swift', 'Sources/NativeHost.swift', 'Tests/ServiceHostHarness.swift']) {
     await copyFile(new URL('../' + source, import.meta.url), join(sources, source.split('/').at(-1)));
   }
   // Expose the real dispatch only in the isolated harness; production visibility stays private.

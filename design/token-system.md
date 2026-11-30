@@ -52,7 +52,7 @@
 
 这遵循 [Tailwind 的 shadow 主题变量接口](https://tailwindcss.com/docs/box-shadow#customizing-your-theme)。新组件直接使用语义角色，由角色选择基础高度；不在组件中直接引用数字尺度。
 
-`shadow-flat` / `--shadow-flat` 映射 `scale-0`，用于需要平滑过渡的平面表面；`shadow-none` / `box-shadow: none` 用于明确清除阴影，两者职责不同。快速记录默认使用 `shadow-flat` 和透明边框，组件内将 `--shadow-input-focus` 覆盖为 `scale-2`。桌面 Web 首页和 H5 弹窗聚焦时使用平面样式。Card 默认使用 `shadow-med`。高层浮窗显式使用 `surface-floating shadow-high`；前者拥有布局边框与独立高光，后者选择含外缘的投影。覆盖成 `shadow-low / shadow-document` 时保留高光；`shadow-none / shadow-flat` 恢复普通边框；仅需要投影的普通表面直接使用 `shadow-high`。
+`shadow-flat` / `--shadow-flat` 映射 `scale-0`，用于需要平滑过渡的平面表面；`shadow-none` / `box-shadow: none` 用于明确清除阴影，两者职责不同。快速记录默认使用 `shadow-flat` 和透明边框，组件内将 `--shadow-input-focus` 映射到 `--shadow-inline-edit`。桌面 Web 首页和 H5 弹窗聚焦时使用平面样式。Card 默认使用 `shadow-med`。高层浮窗显式使用 `surface-floating shadow-high`；前者拥有布局边框与独立高光，后者选择含外缘的投影。覆盖成 `shadow-low / shadow-document` 时保留高光；`shadow-none / shadow-flat` 恢复普通边框；仅需要投影的普通表面直接使用 `shadow-high`。
 
 目标模式只开放同名语义工具类，不保留旧尺寸别名。`@theme reference inline` 首先以 `--shadow-*: initial` 清空 Tailwind 默认阴影命名空间，再显式登记 `flat / low / med / high` 和已有专用角色，避免删除映射后重新启用上游默认值。命名空间重置属于编译配置，不是运行时 token；基础尺度仍由主题 CSS 拥有。`shadow-none` 继续作为清除工具使用。
 
@@ -60,7 +60,7 @@
 
 纯投影 0 档保留六层透明占位。浅色 1–4 采用 Figma Section 5 的 2 / 2 / 3 / 3 层投影，保留负扩展值，移除每档末尾的装饰外缘；深色共用相同几何与层数，黑色透明度为浅色的 4 倍。outlined 1–4 始终引用对应 scale 和同一 `--shadow-edge`，不维护第二份投影数值。完整参数由主题 CSS 拥有。
 
-语义角色映射为 `flat → scale-0`、`control → outlined-1`、`low / floating → outlined-2`、`med / document → outlined-3`、`high → outlined-4`。`card-hover → scale-2`、`input-focus → med` 复用已有高度，不维护独立投影配方。控件高光由 `--surface-highlight-control` 单独拥有，白色 1px inset 的浅色 / 深色透明度为 88% / 4%，仅由 `control` 组合，不列入高度尺度。旧尺度名称已移除，不保留兼容别名。普通全屏编辑区保持平面。Storybook 的 [Elevation](../apps/ui/ui/stories/elevation.stories.tsx) 提供完整参数与浅深色真实组件对照，示例内容不连接真实笔记库。
+语义角色映射为 `flat → scale-0`、`control → outlined-1`、`low / floating → outlined-2`、`med / document → outlined-3`、`high → outlined-4`。`card-hover / inline-edit → scale-2`、`input-focus → med` 复用已有高度，不维护独立投影配方。控件高光由 `--surface-highlight-control` 单独拥有，白色 1px inset 的浅色 / 深色透明度为 88% / 4%，仅由 `control` 组合，不列入高度尺度。旧尺度名称已移除，不保留兼容别名。普通全屏编辑区保持平面。Storybook 的 [Elevation](../apps/ui/ui/stories/elevation.stories.tsx) 提供完整参数与浅深色真实组件对照，示例内容不连接真实笔记库。
 
 浮起表面的装饰外缘由 outlined 配方组合，避免重复叠加。`--color-border-floating` 在常规浅深色模式下为透明，保留 1px 布局占位；`--surface-edge-floating` 在深浅色下均为透明。浮层组件使用 `surface-floating shadow-high`，仅由投影绘制 1px 外缘。显式覆盖为 `shadow-none` 或 `shadow-flat` 时恢复普通边框；强制颜色模式使用系统色边界。菜单、Popover、Select、Combobox、Dialog、Sheet、编辑器弹层与快速记录建议框共用该配方；文档弹窗保留 `document` 投影并组合相同轮廓。输入与按钮的状态边框、结构分隔和焦点环独立。普通浮起卡片和 PC 快速记录保留透明布局边框；笔记卡片默认无边框，hover 使用纯投影第 2 档；移动端无投影输入面板恢复弱边框。
 
@@ -74,7 +74,7 @@ z-index 决定实际的前后顺序，阴影等级表达感知高度；嵌套菜
 
 文章卡片、Preview 入口与 Elevation 示例共同消费 [card-hover.css](../apps/ui/ui/components/card-hover.css) 的两项独立能力：`ui-card-hover-shadow` 只提供 flat → card-hover（纯投影第 2 档）投影，`ui-card-hover-scale` 只提供 1.02 倍缩放。文章卡片和 Preview 显式组合两者，Elevation 阴影示例只使用前者；仅桌面精细指针悬停时生效，过渡使用 600ms，减少动态效果时为 0ms 且取消缩放。键盘焦点保持独立描边；列表布局和不可打开卡片不接入 hover 配方。
 
-原生自定义表面的平台阴影由 `NativeSurfaceState.swift` 中的 `NativeElevation` 集中管理，并登记为 `platform.elevation`：快速记录浅色/深色透明度为 9%/12%，半径 24pt、偏移 (0, 8)pt；侧栏抽屉为 11.25%/15%，半径 20pt、偏移 (-8, 0)pt，最终透明度乘展开进度。原生深色保留当前强度、浅色减淡 25%，通过 SwiftUI 的实际 colorScheme 跟随主题，不解析 CSS 多层投影。系统 Sheet、菜单外观仍由 Apple 负责。
+原生自定义表面的平台阴影由 `NativeSurfaceState.swift` 中的 `NativeElevation` 集中管理，并登记为 `platform.elevation`：搜索与快速记录共用浮层配方，浅色/深色透明度为 9%/12%，半径 24pt、偏移 (0, 8)pt；侧栏抽屉为 11.25%/15%，半径 20pt、偏移 (-8, 0)pt，最终透明度乘展开进度。原生深色保留当前强度、浅色减淡 25%，通过 SwiftUI 的实际 colorScheme 跟随主题，不解析 CSS 多层投影。系统 Sheet、菜单外观仍由 Apple 负责。
 
 悬停、按下、选中、键盘焦点、禁用、只读和校验错误分别表达。使用 Base UI / 原生控件的真实 ARIA、disabled 和焦点机制，不能从颜色推断保存成功或同步完成。图表、syntax 和 brand 角色的登记不证明业务页面已接入；brand 未配置。
 

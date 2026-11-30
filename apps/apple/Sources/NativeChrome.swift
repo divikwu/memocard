@@ -6,6 +6,7 @@ struct NativeAction: Decodable, Identifiable, Equatable {
     let id: String
     var title: String
     var icon: String?
+    var assetIcon: String?
     var path: String?
     var emoji: String?
     var badge: Int?
@@ -22,6 +23,7 @@ struct NativeField: Decodable, Identifiable, Equatable {
     let title: String
     let value: String
     var kind: String?
+    var options: [NativeAction]?
     var disabled: Bool?
 }
 
@@ -31,6 +33,10 @@ struct NativeSection: Decodable, Identifiable, Equatable {
     var message: String?
     var actions: [NativeAction]?
     var fields: [NativeField]?
+}
+
+struct NativeSegmentAnchor: Decodable, Equatable {
+    let x, y, width, height: CGFloat
 }
 
 struct NativeSurface: Decodable, Identifiable, Equatable {
@@ -47,6 +53,7 @@ struct NativeSurface: Decodable, Identifiable, Equatable {
     var rowRadius: Double?
     var theme: String?
     var summary: String?
+    var anchor: NativeSegmentAnchor?
     var palette: [String: [Double]]?
     var sections: [NativeSection]?
     var primary: NativeAction?
@@ -60,27 +67,37 @@ struct NativeSurface: Decodable, Identifiable, Equatable {
 struct NativeChrome: View {
     let host: NativeHost
     @ObservedObject private var appearance: NativeSurfaceAppearanceState
+    @State private var drawerRadius: CGFloat
 
     init(host: NativeHost) {
         self.host = host
+        _drawerRadius = State(initialValue: host.appearance.corners.page)
         appearance = host.nativeSurfaceStore.appearance
     }
 
     var body: some View {
-        NativeSidebarContainer(host: host)
-            .ignoresSafeArea()
-            .preferredColorScheme(appearance.value.theme == "dark" ? .dark : appearance.value.theme == "light" ? .light : nil)
+        Group {
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                NativeMainChrome(host: host)
+            } else {
+                NativeSidebarContainer(host: host, cornerRadius: drawerRadius).ignoresSafeArea()
+                    .onReceive(host.$appearance.map { $0.corners.page }.removeDuplicates()) { drawerRadius = $0 }
+            }
+        }
+        .preferredColorScheme(appearance.value.theme == "dark" ? .dark : appearance.value.theme == "light" ? .light : nil)
     }
 }
 
 private struct NativeSidebarContainer: UIViewControllerRepresentable {
+    let cornerRadius: CGFloat
     @Environment(\.colorScheme) private var colorScheme
     let host: NativeHost
     @ObservedObject private var presentation: NativeSurfacePresentationState
     @ObservedObject private var appearance: NativeSurfaceAppearanceState
 
-    init(host: NativeHost) {
+    init(host: NativeHost, cornerRadius: CGFloat) {
         self.host = host
+        self.cornerRadius = cornerRadius
         presentation = host.nativeSurfaceStore.presentation
         appearance = host.nativeSurfaceStore.appearance
     }
@@ -90,6 +107,7 @@ private struct NativeSidebarContainer: UIViewControllerRepresentable {
         controller.update(open: presentation.value.navigationOpen,
                           canOpen: presentation.value.canOpenNavigation,
                           background: appearance.value.palette?["sidebar"],
+                          cornerRadius: cornerRadius,
                           shadow: NativeElevation.drawer(dark: colorScheme == .dark))
     }
 
@@ -108,12 +126,10 @@ private struct NativeSidebarContainer: UIViewControllerRepresentable {
         private var dragging = false
         private var modelOpen = false
         private var canOpen = false
+        private var drawerRadius: CGFloat = 0
         private var drawerShadow = NativeElevation.drawer(dark: false)
         private var drawerWidth: CGFloat {
-            // Use the stable container margins; a translated child can lose its offscreen trailing margin.
-            // Align the two native 44-point toolbar button centers.
-            let margins = systemMinimumLayoutMargins
-            return max(0, view.bounds.width - view.safeAreaInsets.left - view.safeAreaInsets.right - margins.leading - margins.trailing - 44)
+            min(360, view.bounds.width * 0.85)
         }
 
         init(host: NativeHost) {
@@ -132,7 +148,6 @@ private struct NativeSidebarContainer: UIViewControllerRepresentable {
             view.addSubview(sidebar.view)
             sidebar.didMove(toParent: self)
             view.addSubview(card)
-            card.layer.shadowColor = UIColor.black.cgColor
             card.addSubview(cardContent)
             cardContent.clipsToBounds = true
             cardContent.layer.cornerCurve = .continuous
@@ -152,8 +167,6 @@ private struct NativeSidebarContainer: UIViewControllerRepresentable {
 
         override func viewDidLayoutSubviews() {
             super.viewDidLayoutSubviews()
-            let trailingInset = systemMinimumLayoutMargins.trailing
-            if sidebar.rootView.trailingInset != trailingInset { sidebar.rootView.trailingInset = trailingInset }
             sidebar.view.frame = CGRect(x: 0, y: 0, width: drawerWidth, height: view.bounds.height)
             // Keep the main viewport full width. Only its enclosing card moves.
             card.bounds = view.bounds
@@ -161,13 +174,17 @@ private struct NativeSidebarContainer: UIViewControllerRepresentable {
             cardContent.frame = card.bounds
             main.view.frame = card.bounds
             dismissArea.frame = card.bounds
-            card.layer.shadowPath = UIBezierPath(roundedRect: card.bounds, cornerRadius: 32).cgPath
             applyProgress(progress)
         }
 
-        func update(open: Bool, canOpen: Bool, background: [Double]?, shadow: NativeElevation.Shadow) {
+        func update(open: Bool, canOpen: Bool, background: [Double]?, cornerRadius: CGFloat, shadow: NativeElevation.Shadow) {
             loadViewIfNeeded()
+            if drawerRadius != cornerRadius {
+                drawerRadius = cornerRadius
+                applyProgress(progress)
+            }
             drawerShadow = shadow
+            card.layer.shadowColor = IOSSemanticColors.shadow.resolvedColor(with: traitCollection).cgColor
             card.layer.shadowOffset = CGSize(width: shadow.x, height: shadow.y)
             card.layer.shadowRadius = shadow.radius
             card.layer.shadowOpacity = Float(shadow.opacity * progress)
@@ -196,7 +213,8 @@ private struct NativeSidebarContainer: UIViewControllerRepresentable {
         private func applyProgress(_ value: CGFloat) {
             progress = min(1, max(0, value))
             card.transform = CGAffineTransform(translationX: drawerWidth * progress, y: 0)
-            cardContent.layer.cornerRadius = 32 * progress
+            cardContent.layer.cornerRadius = drawerRadius * progress
+            card.layer.shadowPath = UIBezierPath(roundedRect: card.bounds, cornerRadius: cardContent.layer.cornerRadius).cgPath
             card.layer.shadowOpacity = Float(drawerShadow.opacity * progress)
             dismissArea.backgroundColor = UIColor.black.withAlphaComponent(0.04 * progress)
             updateInteraction()
@@ -263,6 +281,10 @@ private struct NativeSidebarContainer: UIViewControllerRepresentable {
 
 private struct NativeMainChrome: View {
     @ObservedObject var host: NativeHost
+    @State private var captureOnScreen = false
+    @Namespace private var noteTransition
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var settingsState: NativeSurfaceState
     @ObservedObject private var chromeState: NativeSurfaceState
     @ObservedObject private var presentation: NativeSurfacePresentationState
     #if DEBUG
@@ -271,6 +293,7 @@ private struct NativeMainChrome: View {
 
     init(host: NativeHost) {
         self.host = host
+        settingsState = host.nativeSurfaceStore.state(for: "settings")
         chromeState = host.nativeSurfaceStore.state(for: "chrome")
         presentation = host.nativeSurfaceStore.presentation
     }
@@ -282,19 +305,25 @@ private struct NativeMainChrome: View {
     }
     #endif
 
-    @ViewBuilder private func documentContent(scrollInsets: EdgeInsets) -> some View {
+    @ViewBuilder private func documentContent() -> some View {
         #if DEBUG
         if host.isPreview { previewContent?() ?? AnyView(Color.clear) }
-        else { WebView(host: host, scrollInsets: scrollInsets) }
+        else { IOSLibraryView(host: host, noteTransition: noteTransition) }
         #else
-        WebView(host: host, scrollInsets: scrollInsets)
+        IOSLibraryView(host: host, noteTransition: noteTransition)
         #endif
     }
 
-    private var chrome: NativeSurface? { chromeState.surface }
+    private var chrome: NativeSurface? { host.libraryEditor?.libraryChrome ?? chromeState.surface }
     private var extendsUnderBars: Bool { chrome?.leading?.id == "navigation" }
+    private var usesBottomNavigation: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+    private var tabs: [NativeAction] {
+        guard usesBottomNavigation, !presentation.value.webDialogOpen else { return [] }
+        return chrome?.sections?.first(where: { $0.id == "tabs" })?.actions ?? []
+    }
     private var sheet: NativeSurface? {
-        presentation.value.sheet.flatMap { host.nativeSurfaces[$0.id] }
+        if usesBottomNavigation, presentation.value.navigationOpen { return host.nativeSurfaces["navigation"] }
+        return presentation.value.sheet.flatMap { host.nativeSurfaces[$0.id] }
     }
     private var search: NativeSurface? { host.nativeSurfaces["search"].flatMap { $0.presented == true ? $0 : nil } }
     private var capture: NativeSurface? { host.nativeSurfaces["capture"].flatMap { $0.presented == true ? $0 : nil } }
@@ -304,67 +333,222 @@ private struct NativeMainChrome: View {
 
     var body: some View {
         NavigationStack {
-            GeometryReader { geometry in
-                documentContent(scrollInsets: extendsUnderBars ? geometry.safeAreaInsets : EdgeInsets())
-                    .modifier(NativeScrollEdges(enabled: extendsUnderBars))
+            ZStack {
+                documentContent()
+                    .modifier(NativeTopScrollEdge(soft: usesBottomNavigation && extendsUnderBars))
+                    .opacity(settingsState.surface == nil ? 1 : 0)
+                    .accessibilityHidden(settingsState.surface != nil)
+                    .allowsHitTesting(settingsState.surface == nil)
+                if let settings = settingsState.surface {
+                    NativeSettingsPage(surface: settings, card: host.appearance.card) { action, value in
+                        host.nativeAction(settings, action, value: value)
+                    }
+                }
             }
-                .navigationTitle(chrome?.title ?? "记忆卡")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(pageBackground.ignoresSafeArea())
+                .navigationTitle(chrome?.leading?.id == "back" ? "" : (chrome?.title ?? "记忆卡"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     if let chrome {
-                        if let leading = chrome.leading {
+                        if let libraryActions = chrome.sections?.first(where: { $0.id == "library-menu" })?.actions {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Menu {
+                                    ForEach(libraryActions) { item in
+                                        if item.id == "settings" { Divider() }
+                                        action(item, in: chrome)
+                                    }
+                                } label: {
+                                    Image("MemoCardLogo").renderingMode(.original).resizable()
+                                        .scaledToFit().frame(width: 32, height: 32).clipShape(Circle())
+                                }
+                                .menuOrder(.fixed)
+                                .accessibilityLabel("笔记库菜单")
+                            }
+                        }
+                        if let leading = chrome.leading, !usesBottomNavigation || leading.id != "navigation" {
                             ToolbarItem(placement: .topBarLeading) { action(leading, in: chrome, iconOnly: true) }
                         }
-                        if let menu = chrome.titleMenu, !menu.isEmpty {
+                        let titleActions = chrome.titleMenu ?? []
+                        let layouts = titleActions.filter { $0.id == "cards" || $0.id == "list" }
+                        if usesBottomNavigation, let current = layouts.first(where: { $0.selected == true }) {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Menu {
+                                    Picker("布局", selection: Binding(get: { current.id }, set: { host.nativeAction(chrome, $0) })) {
+                                        ForEach(layouts) { item in
+                                            Label(item.title, image: "Layout-" + item.id).tag(item.id)
+                                        }
+                                    }
+                                    .pickerStyle(.inline)
+                                } label: {
+                                    Image("Layout-" + current.id).resizable().scaledToFit().frame(width: 22, height: 22)
+                                }
+                                .accessibilityLabel("切换布局")
+                                .accessibilityValue(current.title)
+                            }
+                        }
+                        let menu = usesBottomNavigation ? titleActions.filter { item in !layouts.contains(item) } : titleActions
+                        if !menu.isEmpty {
                             ToolbarItem(placement: .principal) {
                                 Menu {
                                     ForEach(menu) { item in action(item, in: chrome) }
                                 } label: {
-                                    HStack(spacing: 5) { Text(chrome.title).font(.headline).lineLimit(1); Image(systemName: "chevron.down").font(.caption2) }
+                                    HStack(spacing: 5) { Text(chrome.title).foregroundStyle(host.appearance.primaryText).fontWeight(.semibold).lineLimit(1); Image(systemName: "chevron.down").font(.caption2).foregroundStyle(host.appearance.secondaryIcon) }
                                 }
                                 .accessibilityLabel("视图选项 \(chrome.title)")
+                            }
+                        } else if chrome.leading?.id != "back" {
+                            ToolbarItem(placement: .principal) {
+                                Text(chrome.title).fontWeight(.semibold).foregroundStyle(host.appearance.primaryText)
+                                    .lineLimit(1).accessibilityAddTraits(.isHeader)
                             }
                         }
                         if let pin = chrome.pin {
                             ToolbarItem(placement: .topBarTrailing) { action(pin, in: chrome, iconOnly: true) }
                         }
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Menu {
-                                ForEach(chrome.menu ?? []) { item in action(item, in: chrome) }
-                            } label: { Label("页面操作", systemImage: "ellipsis") }
-                            .accessibilityLabel("页面操作")
+                        if chrome.leading?.id != "back" && host.page != .tags {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                if host.page == .notes, host.vault != nil {
+                                    let tagCount = host.selectedTags.count
+                                    NativeToolbarButtonPair {
+                                        HStack(spacing: 0) {
+                                            Button { host.present("collection-filters") } label: {
+                                                HStack(spacing: 3) {
+                                                    Image("Collection-filter").renderingMode(.template).resizable().scaledToFit()
+                                                        .frame(width: 20, height: 20)
+                                                    if tagCount > 0 {
+                                                        Text("\(tagCount)")
+                                                            .font(.caption.weight(.semibold).monospacedDigit())
+                                                            .lineLimit(1).minimumScaleFactor(0.7)
+                                                    }
+                                                }
+                                                .foregroundStyle(host.appearance.primaryIcon)
+                                                .frame(width: 44, height: 44).contentShape(Rectangle())
+                                            }
+                                            .accessibilityLabel("筛选笔记")
+                                            .accessibilityValue(tagCount > 0 ? "已选 \(tagCount) 个标签" : "已选 \(host.quickFilter == nil ? 0 : 1) 项")
+                                            NativePageMenu(host: host, chrome: chrome, hitSize: 44) { EmptyView() }
+                                        }
+                                        .labelStyle(.iconOnly)
+                                        .buttonStyle(.plain)
+                                        .environment(\.iosAppearance, host.appearance)
+                                    }
+                                    .frame(width: 88, height: 44)
+                                } else {
+                                    NativePageMenu(host: host, chrome: chrome) { EmptyView() }
+                                }
+                            }
                         }
                     }
                 }
+                .toolbar(presentation.value.webDialogOpen ? .hidden : .visible, for: .navigationBar)
                 .modifier(NativeBottomBar {
-                    if let chrome, let bottom = chrome.bottom, !bottom.isEmpty {
-                        HStack(spacing: 12) {
-                            ForEach(bottom) { item in
-                                bottomAction(item, in: chrome)
-                                    .frame(width: item.id == "search" ? 48 : nil)
-                                    .frame(maxWidth: item.id == "capture" ? .infinity : nil)
+                    if !presentation.value.webDialogOpen, let chrome {
+                        let bottom = (chrome.bottom ?? []).filter { action in !tabs.contains { $0.id == action.id } }
+                        VStack(spacing: 0) {
+                            if !tabs.isEmpty, let capture = chrome.sections?.first(where: { $0.id == "quick-capture" })?.actions?.first {
+                                HStack(alignment: .top, spacing: -8) {
+                                    NativeTabBar(colors: host.appearance.foreground, tabs: tabs, destinations: chrome.sections?.first(where: { $0.id == "destinations" })?.actions ?? []) {
+                                        host.nativeAction(chrome, $0)
+                                    }
+                                    captureShortcut(capture, in: chrome)
+                                }
+                            } else if !bottom.isEmpty {
+                                HStack(spacing: 12) {
+                                    ForEach(bottom) { item in
+                                        bottomAction(item, in: chrome)
+                                            .frame(width: item.id == "search" ? 48 : nil)
+                                            .frame(maxWidth: item.id == "capture" ? .infinity : nil)
+                                    }
+                                }
+                                .controlSize(.large)
+                                .foregroundStyle(host.appearance.primaryText)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 8)
                             }
                         }
-                        .controlSize(.large)
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
+                        .background {
+                            if usesBottomNavigation, extendsUnderBars {
+                                let color = pageBackground
+                                VStack(spacing: 0) {
+                                    LinearGradient(stops: [
+                                        .init(color: color.opacity(0), location: 0),
+                                        .init(color: color.opacity(0.15), location: 0.25),
+                                        .init(color: color.opacity(0.8), location: 0.7),
+                                        .init(color: color, location: 1),
+                                    ], startPoint: .top, endPoint: .bottom)
+                                    .frame(height: host.page == .tags ? 0 : 72)
+                                    color
+                                }
+                                .padding(.top, host.page == .tags ? 0 : -48)
+                                .ignoresSafeArea(.container, edges: .bottom)
+                                .allowsHitTesting(false)
+                            }
+                        }
                     }
                 })
+                // A floating panel owns its keyboard inset through the end of dismissal.
+                .ignoresSafeArea(search != nil || capture != nil || captureOnScreen ? .all : .container, edges: tabs.isEmpty ? [] : .bottom)
+                .navigationDestination(item: Binding(get: { host.libraryEditor }, set: { route in
+                    if route == nil { host.dismissLibraryEditor() }
+                })) { route in
+                    let screen = IOSLibraryEditorScreen(host: host, chromeState: chromeState, route: route, background: pageBackground)
+                    if #available(iOS 18, *), !reduceMotion {
+                        screen
+                            .navigationTransition(.zoom(sourceID: route.noteID, in: noteTransition))
+                    } else {
+                        screen
+                    }
+                }
         }
-        .accessibilityHidden(search != nil || capture != nil || presentation.value.navigationOpen)
+        .accessibilityHidden(search != nil || capture != nil || captureOnScreen || presentation.value.navigationOpen)
         .preferredColorScheme(chrome?.theme == "dark" ? .dark : chrome?.theme == "light" ? .light : nil)
         .overlay { NativeEdgeSearchOverlay(host: host, surface: search) }
-        .overlay { NativeFloatingCaptureOverlay(host: host, surface: capture) }
+        .overlay { NativeFloatingCaptureOverlay(host: host, surface: capture) { captureOnScreen = $0 } }
         .sheet(item: Binding(get: { sheet }, set: { value in
             if value == nil, let sheet { host.nativeAction(sheet, "close") }
         })) { surface in
-            NativePanel(host: host, id: surface.id, instance: surface.instance)
+            if surface.id == "navigation" {
+                NativeMoreNavigation(host: host)
+            } else if surface.id == "collection-filters" {
+                NativeCollectionFilters(host: host, state: host.nativeSurfaceStore.state(for: surface.id), instance: surface.instance)
+            } else {
+                NativePanel(host: host, id: surface.id, instance: surface.instance)
+            }
         }
         .alert(alert?.title ?? "", isPresented: Binding(get: { alert != nil && sheet == nil }, set: { if !$0, let alert { host.nativeAction(alert, "close") } })) {
             if let alert { alertButtons(alert) }
         } message: { Text(alert?.error ?? alert?.message ?? "") }
         .fileImporter(isPresented: Binding(get: { host.showPicker && sheet == nil && capture == nil }, set: { host.showPicker = $0 }), allowedContentTypes: host.pickerTypes) { host.finishPicker($0) }
+        .environment(\.iosAppearance, host.appearance)
+        .modifier(IOSProductText())
+    }
+
+    private var pageBackground: Color {
+        guard let rgba = chrome?.palette?["background"], rgba.count == 4 else { return host.appearance.background }
+        return Color(.sRGB, red: rgba[0] / 255, green: rgba[1] / 255, blue: rgba[2] / 255, opacity: rgba[3] / 255)
+    }
+
+    private func captureShortcut(_ item: NativeAction, in chrome: NativeSurface) -> some View {
+        let hasDraft = (item.badge ?? 0) > 0
+        let button = Button { host.nativeAction(chrome, item.id) } label: {
+            Image("Vault-add").renderingMode(.template).resizable().scaledToFit().foregroundStyle(host.appearance.primaryIcon).frame(width: 32, height: 32)
+                .frame(width: PhoneTabBarLayout.diameter, height: PhoneTabBarLayout.diameter).contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(item.disabled == true)
+        .accessibilityIdentifier("quick-capture")
+        .accessibilityLabel(item.title)
+        .accessibilityValue(hasDraft ? "有未完成的草稿" : "")
+        return Group {
+            if #available(iOS 26.0, *) {
+                button.glassEffect(.regular.interactive(), in: Circle())
+            } else {
+                button.background(.regularMaterial, in: Circle())
+            }
+        }
+        .padding(.top, PhoneTabBarLayout.topInset)
+        .padding(.trailing, PhoneTabBarLayout.sideInset)
     }
 
     private func action(_ item: NativeAction, in surface: NativeSurface, iconOnly: Bool = false) -> some View {
@@ -373,15 +557,8 @@ private struct NativeMainChrome: View {
         return NativeActionButton(action: control, iconOnly: iconOnly, fillsWidth: item.id == "capture") { host.nativeAction(surface, item.id) }.lineLimit(1)
     }
     @ViewBuilder private func bottomAction(_ item: NativeAction, in surface: NativeSurface) -> some View {
-        if #available(iOS 26.0, *) {
-            action(item, in: surface, iconOnly: item.id == "search")
-                .buttonStyle(.glass)
-                .buttonBorderShape(item.id == "search" ? .circle : .capsule)
-        } else {
-            action(item, in: surface, iconOnly: item.id == "search")
-                .buttonStyle(.bordered)
-                .buttonBorderShape(item.id == "search" ? .circle : .capsule)
-        }
+        action(item, in: surface, iconOnly: item.id == "search")
+            .buttonStyle(NativeBottomActionStyle(isCapture: item.id == "capture"))
     }
     @ViewBuilder private func alertButtons(_ surface: NativeSurface) -> some View {
         ForEach(surface.sections?.flatMap { $0.actions ?? [] } ?? []) { item in action(item, in: surface) }
@@ -389,12 +566,537 @@ private struct NativeMainChrome: View {
     }
 }
 
-private struct NativeScrollEdges: ViewModifier {
-    let enabled: Bool
+private struct IOSLibraryEditorScreen: View {
+    @ObservedObject var host: NativeHost
+    @ObservedObject var chromeState: NativeSurfaceState
+    let route: IOSLibraryEditorRoute
+    let background: Color
+    @State private var attempt = 0
+    @State private var failure: String?
+
+    var body: some View {
+        let session = host.libraryEditor === route ? host.editor ?? route.session : route.session
+        return Group {
+            if let session {
+                IOSEditor(host: host, session: session).id(session.draftKey)
+            } else if let failure {
+                VStack(spacing: 12) {
+                    Text(failure).foregroundStyle(host.appearance.secondaryText)
+                    Button("重试") {
+                        self.failure = nil
+                        attempt += 1
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .padding(24)
+            } else {
+                IOSNoteLoadingSkeleton(appearance: host.appearance, showsImage: route.showsImagePlaceholder)
+            }
+        }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(background.ignoresSafeArea())
+            .tint(host.appearance.tint)
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarBackButtonHidden()
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { host.run { try await host.closeEditor() } } label: {
+                        Image(systemName: "chevron.left").foregroundStyle(host.appearance.primaryIcon)
+                    }
+                    .accessibilityLabel("返回")
+                }
+                if session != nil, let editorChrome = chromeState.surface, let pin = editorChrome.pin {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        NativeActionButton(action: pin, iconOnly: true) { host.nativeAction(editorChrome, pin.id) }
+                    }
+                }
+            }
+            .alert("操作未完成", isPresented: Binding(get: { host.problem != nil }, set: { if !$0 { host.problem = nil } })) {
+                Button("好") { host.problem = nil }
+            } message: {
+                Text(host.problem ?? "")
+            }
+            .task(id: attempt) {
+                do { try await host.loadLibraryEditor(route) }
+                catch { failure = error.localizedDescription }
+            }
+    }
+}
+
+private enum PhoneTabBarLayout {
+    static let diameter: CGFloat = 56
+    static let sideInset: CGFloat = 20
+    // The floating UITabBar draws a 62 pt capsule inside its safe-area bounds.
+    static let systemCapsuleHeight: CGFloat = 62
+    static let topInset = (systemCapsuleHeight - diameter) / 2
+}
+
+private final class PhoneTabBarContainer: UIView {
+    let bar = UITabBar()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        addSubview(bar)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard #available(iOS 26.0, *) else {
+            bar.frame = CGRect(x: bounds.minX, y: PhoneTabBarLayout.topInset,
+                               width: bounds.width, height: PhoneTabBarLayout.diameter)
+            return
+        }
+        // Scale uniformly so icons stay proportional. Compensate the width to keep both side margins.
+        let scale = PhoneTabBarLayout.diameter / PhoneTabBarLayout.systemCapsuleHeight
+        let insets = 2 * PhoneTabBarLayout.sideInset
+        bar.bounds.size = CGSize(width: max(0, bounds.width - insets) / scale + insets, height: bounds.height)
+        bar.transform = CGAffineTransform(scaleX: scale, y: scale)
+        bar.center = CGPoint(x: bounds.midX, y: PhoneTabBarLayout.topInset + bounds.height * scale / 2)
+    }
+}
+
+private struct NativeTabBar: UIViewRepresentable {
+    let colors: IOSForegroundColors
+    let tabs: [NativeAction]
+    let destinations: [NativeAction]
+    let select: (String) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> PhoneTabBarContainer {
+        let container = PhoneTabBarContainer()
+        let bar = container.bar
+        bar.delegate = context.coordinator
+        let hold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.track(_:)))
+        hold.minimumPressDuration = 0.24
+        hold.delegate = context.coordinator
+        bar.addGestureRecognizer(hold)
+        // Search presents an overlay. Handle its press before UIKit starts moving the page indicator.
+        let searchPress = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pressSearch(_:)))
+        searchPress.minimumPressDuration = 0
+        searchPress.delegate = context.coordinator
+        bar.addGestureRecognizer(searchPress)
+        context.coordinator.searchPress = searchPress
+        return container
+    }
+
+    func updateUIView(_ container: PhoneTabBarContainer, context: Context) {
+        let bar = container.bar
+        bar.tintColor = colors.icon
+        bar.unselectedItemTintColor = colors.secondaryIcon
+        let coordinator = context.coordinator
+        let old = coordinator.parent.tabs
+        // A glass tab bar can retain the disabled tint when an installed item becomes enabled.
+        let rebuild = tabs.map(\.id) != old.map(\.id) || bar.items?.map(\.isEnabled) != tabs.map { $0.disabled != true }
+        let items = rebuild ? tabs.indices.map { UITabBarItem(title: nil, image: nil, tag: $0) } : (bar.items ?? [])
+        for (index, item) in items.enumerated() {
+            let tab = tabs[index]
+            if rebuild || old[index].icon != tab.icon {
+                let image = UIImage(named: "Sidebar-" + (tab.icon ?? "tag-grid"))
+                item.image = tab.id == "destinations" ? Self.menuIcon(image) : image
+            }
+            item.isEnabled = tab.disabled != true
+        }
+        if rebuild { bar.items = items }
+        for (item, tab) in zip(items, tabs) {
+            item.accessibilityIdentifier = "tab-" + tab.id
+            item.accessibilityLabel = tab.id == "destinations" ? tab.title + "，切换页面" : tab.title
+        }
+        coordinator.parent = self
+        let selected = tabs.firstIndex { $0.selected == true }.flatMap { bar.items?[$0] }
+        if bar.selectedItem !== selected { bar.selectedItem = selected }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: PhoneTabBarContainer, context: Context) -> CGSize? {
+        guard let width = proposal.width else { return nil }
+        return CGSize(width: width, height: uiView.bar.sizeThatFits(CGSize(width: width, height: 0)).height)
+    }
+
+    fileprivate static func menuIcon(_ image: UIImage?) -> UIImage {
+        let iconSize: CGFloat = 24
+        let gap: CGFloat = 4
+        let arrowWidth: CGFloat = 9
+        // Discount the transparent side bearings between the tag and the picker symbol.
+        let opticalInset: CGFloat = 1.5
+        let arrow = UIImage(systemName: "chevron.up.chevron.down",
+                            withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
+        // Match the trailing accessory's space on the leading side so the main glyph stays centered.
+        let inset = gap + arrowWidth - opticalInset
+        let size = CGSize(width: iconSize + 2 * inset, height: iconSize)
+        return UIGraphicsImageRenderer(size: size).image { _ in
+            image?.draw(in: CGRect(x: inset, y: 0, width: iconSize, height: iconSize))
+            if let arrow {
+                let height = arrowWidth * arrow.size.height / arrow.size.width
+                let rect = CGRect(x: size.width - arrowWidth, y: (iconSize - height) / 2, width: arrowWidth, height: height)
+                arrow.draw(in: rect, blendMode: .normal, alpha: 0.65)
+            }
+        }.withRenderingMode(.alwaysTemplate)
+    }
+
+    static func dismantleUIView(_ container: PhoneTabBarContainer, coordinator: Coordinator) {
+        coordinator.menu?.removeFromSuperview()
+    }
+
+    final class Coordinator: NSObject, UITabBarDelegate, UIGestureRecognizerDelegate {
+        var parent: NativeTabBar
+        weak var menu: TabDestinationMenu?
+        weak var searchPress: UILongPressGestureRecognizer?
+        private var searchImages: (normal: UIImage, pressed: UIImage)?
+        private var start: CGPoint = .zero
+        private var dragged = false
+        init(_ parent: NativeTabBar) { self.parent = parent }
+
+        func tabBar(_ bar: UITabBar, didSelect item: UITabBarItem) {
+            let tab = parent.tabs[item.tag]
+            if tab.id == "destinations" {
+                // Opening the menu doesn't change the current page.
+                open(bar)
+                // UIKit commits the tap after its delegate returns. Restore the actual
+                // page while the system bar is masked, including when the user cancels.
+                DispatchQueue.main.async { [weak self, weak bar] in
+                    guard let self, let bar, self.menu != nil else { return }
+                    bar.selectedItem = self.parent.tabs.firstIndex { $0.selected == true }.flatMap { bar.items?[$0] }
+                }
+            } else {
+                parent.select(tab.id)
+            }
+        }
+
+        private func open(_ bar: UITabBar) {
+            guard menu == nil, let window = bar.window else { return }
+            let selectedSlot = parent.tabs.firstIndex { $0.selected == true }
+            let panel = TabDestinationMenu(bar: bar, colors: parent.colors, selectedSlot: selectedSlot, destinations: parent.destinations) { [weak self] id in
+                self?.parent.select(id)
+            }
+            menu = panel
+            panel.show(in: window)
+        }
+
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let bar = gesture.view as? UITabBar, !parent.tabs.isEmpty else { return false }
+            if gesture === searchPress {
+                return isSearchButton(touch.view, in: bar) && parent.tabs.contains { $0.id == "search" && $0.disabled != true }
+            }
+            let x = touch.location(in: bar).x
+            let fromTrailing = bar.effectiveUserInterfaceLayoutDirection == .rightToLeft ? x : bar.bounds.width - x
+            let inset = bar.layoutMargins
+            return fromTrailing <= inset.right + (bar.bounds.width - inset.left - inset.right) / CGFloat(parent.tabs.count)
+        }
+
+        private func isSearchButton(_ hit: UIView?, in bar: UITabBar) -> Bool {
+            var view = hit
+            while let candidate = view, candidate !== bar {
+                if candidate.accessibilityIdentifier == "tab-search" { return true }
+                view = candidate.superview
+            }
+            return false
+        }
+
+        @objc func pressSearch(_ gesture: UILongPressGestureRecognizer) {
+            guard let bar = gesture.view as? UITabBar,
+                  let item = bar.items?.first(where: { $0.accessibilityIdentifier == "tab-search" }) else { return }
+            let inside = isSearchButton(bar.hitTest(gesture.location(in: bar), with: nil), in: bar)
+            switch gesture.state {
+            case .began:
+                guard let image = item.image else { return }
+                let tint = parent.colors.secondaryIcon.withAlphaComponent(0.5)
+                let pressed = image.withTintColor(tint, renderingMode: .alwaysOriginal)
+                searchImages = (image, pressed)
+                item.image = pressed
+            case .changed:
+                if let searchImages { item.image = inside ? searchImages.pressed : searchImages.normal }
+            case .ended, .cancelled, .failed:
+                if let searchImages { item.image = searchImages.normal }
+                searchImages = nil
+                if gesture.state == .ended && inside && item.isEnabled { parent.select("search") }
+            default: break
+            }
+        }
+
+        // Give the action gestures priority over UIKit's tab-switch drag.
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            guard let bar = gesture.view, let view = other.view else { return false }
+            return view.isDescendant(of: bar)
+        }
+
+        @objc func track(_ gesture: UILongPressGestureRecognizer) {
+            guard let bar = gesture.view as? UITabBar else { return }
+            let point = gesture.location(in: bar.window)
+            switch gesture.state {
+            case .began:
+                start = point
+                dragged = false
+                open(bar)
+            case .changed:
+                if hypot(point.x - start.x, point.y - start.y) > 8 { dragged = true }
+                if dragged { menu?.highlight(at: point) }
+            case .ended:
+                if dragged { menu?.finish(at: point) }
+            case .cancelled, .failed:
+                menu?.dismiss()
+            default: break
+            }
+        }
+    }
+}
+
+private final class TabDestinationMenu: UIView {
+    private let bar: UITabBar
+    private let panel: UIVisualEffectView
+    private let stack = UIStackView()
+    private let indicator = UIView()
+    private let tabStrip = UIView()
+    private let destinations: [NativeAction]
+    private let select: (String) -> Void
+    private var rows: [UIButton] = []
+    private var icons: [UIImageView] = []
+    private var selectedSlot: Int?
+    private var highlighted: Int?
+    private var expanded = false
+    private var closing = false
+    private let handoffMask = CALayer()
+
+    init(bar: UITabBar, colors: IOSForegroundColors, selectedSlot: Int?, destinations: [NativeAction], select: @escaping (String) -> Void) {
+        self.bar = bar
+        self.destinations = destinations
+        self.select = select
+        self.selectedSlot = selectedSlot
+        highlighted = destinations.firstIndex { $0.selected == true }
+        if #available(iOS 26.0, *) {
+            panel = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+        } else {
+            panel = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
+        }
+        super.init(frame: .zero)
+        accessibilityViewIsModal = true
+        let backdrop = UIControl()
+        backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        backdrop.addAction(UIAction { [weak self] _ in self?.dismiss() }, for: .touchUpInside)
+        addSubview(backdrop)
+        addSubview(panel)
+        let radius = PhoneTabBarLayout.diameter / 2
+        if #available(iOS 26.0, *) {
+            panel.cornerConfiguration = .uniformCorners(radius: .fixed(radius))
+        }
+        panel.layer.cornerCurve = .continuous
+        panel.layer.cornerRadius = radius
+        panel.clipsToBounds = true
+        indicator.isUserInteractionEnabled = false
+        indicator.backgroundColor = .tertiarySystemFill
+        indicator.layer.cornerCurve = .continuous
+        panel.contentView.addSubview(indicator)
+        tabStrip.isUserInteractionEnabled = false
+        tabStrip.accessibilityElementsHidden = true
+        panel.contentView.addSubview(tabStrip)
+        for (index, item) in (bar.items ?? []).enumerated() {
+            let icon = UIImageView(image: item.image?.withRenderingMode(.alwaysTemplate))
+            icon.contentMode = .scaleAspectFit
+            icon.tintColor = item.isEnabled ? (index == selectedSlot ? colors.icon : colors.secondaryIcon) : colors.disabledIcon
+            tabStrip.addSubview(icon)
+            icons.append(icon)
+        }
+        panel.contentView.addSubview(stack)
+        stack.axis = .vertical
+        stack.distribution = .fillEqually
+        for (index, tab) in destinations.enumerated() {
+            var config = UIButton.Configuration.plain()
+            let font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: IOSTypography.fontSize), compatibleWith: traitCollection)
+            config.attributedTitle = AttributedString(tab.title, attributes: AttributeContainer([.font: font]))
+            config.image = UIImage(named: "Sidebar-" + (tab.icon ?? "hash"))?.withRenderingMode(.alwaysTemplate)
+            config.imagePadding = 12
+            config.baseForegroundColor = colors.text
+            config.imageColorTransformer = UIConfigurationColorTransformer { _ in colors.icon }
+            let row = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.pick(index) })
+            row.contentHorizontalAlignment = .leading
+            row.accessibilityIdentifier = "destination-" + tab.id
+            if tab.selected == true { row.accessibilityTraits.insert(.selected) }
+            row.alpha = 0
+            rows.append(row)
+            stack.addArrangedSubview(row)
+        }
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private var capsule: CGRect {
+        var rect = bar.bounds.insetBy(dx: PhoneTabBarLayout.sideInset, dy: 0)
+        if #available(iOS 26.0, *) { rect.size.height = PhoneTabBarLayout.systemCapsuleHeight }
+        return bar.convert(rect, to: self)
+    }
+
+    private var rowHeight: CGFloat { max(48, UIFont.preferredFont(forTextStyle: .body).lineHeight + 20) }
+
+    // Use the native item's on-screen position when UIKit provides it. Keep the strip
+    // bottom-aligned as the glass grows, so its glyphs never stretch with the panel.
+    private func slotFrame(_ index: Int) -> CGRect {
+        let base = capsule
+        let height = base.height - 8
+        let width = (base.width - 20) / CGFloat(icons.count)
+        let rtl = bar.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let slot = rtl ? icons.count - 1 - index : index
+        var center = 10 + (CGFloat(slot) + 0.5) * width
+        if let item = bar.items?[index], let window {
+            let rect = convert(window.convert(item.accessibilityFrame, from: window.screen.coordinateSpace), from: window)
+            if rect.width > 0, base.contains(CGPoint(x: rect.midX, y: rect.midY)) { center = rect.midX - base.minX }
+        }
+        let pillWidth = min(width + 12, 2 * min(center - 4, base.width - 4 - center))
+        return CGRect(x: center - pillWidth / 2, y: 4, width: pillWidth, height: height)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layoutPanel()
+    }
+
+    private func layoutPanel() {
+        let base = capsule
+        let fullHeight = CGFloat(rows.count) * rowHeight + 16
+        let height = expanded ? fullHeight : base.height
+        panel.frame = CGRect(x: base.minX, y: base.maxY - height, width: base.width, height: height)
+        stack.frame = CGRect(x: 8, y: height - fullHeight + 8, width: base.width - 16, height: fullHeight - 16)
+        tabStrip.frame = CGRect(x: 0, y: height - base.height, width: base.width, height: base.height)
+        for (index, icon) in icons.enumerated() {
+            let rect = slotFrame(index)
+            let size = icon.image?.size ?? .zero
+            icon.bounds.size = CGSize(width: size.width * bar.transform.a, height: size.height * bar.transform.d)
+            icon.center = CGPoint(x: rect.midX, y: rect.midY)
+        }
+        layoutIndicator()
+    }
+
+    private func layoutIndicator() {
+        if expanded, let highlighted {
+            indicator.frame = CGRect(x: stack.frame.minX, y: stack.frame.minY + CGFloat(highlighted) * rowHeight,
+                                     width: stack.frame.width, height: rowHeight)
+        } else if let selectedSlot {
+            indicator.frame = slotFrame(selectedSlot).offsetBy(dx: 0, dy: tabStrip.frame.minY)
+        }
+        indicator.layer.cornerRadius = indicator.bounds.height / 2
+        indicator.alpha = (expanded ? highlighted : selectedSlot) == nil ? 0 : 1
+    }
+
+    func show(in window: UIWindow) {
+        frame = window.bounds
+        autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        overrideUserInterfaceStyle = bar.traitCollection.userInterfaceStyle
+        window.addSubview(self)
+        layoutIfNeeded()
+
+        // Only one glass surface draws the capsule during the handoff. Keep the
+        // UITabBar in the hierarchy so a press that started on it can finish.
+        bar.superview?.layer.mask = handoffMask
+        bar.accessibilityElementsHidden = true
+        transition(open: true)
+        UIAccessibility.post(notification: .screenChanged, argument: rows.first)
+    }
+
+    override func willMove(toSuperview newSuperview: UIView?) {
+        if newSuperview == nil, bar.superview?.layer.mask === handoffMask {
+            bar.superview?.layer.mask = nil
+            bar.accessibilityElementsHidden = false
+        }
+        super.willMove(toSuperview: newSuperview)
+    }
+
+    private func transition(open: Bool) {
+        expanded = open
+        let reduced = UIAccessibility.isReduceMotionEnabled
+        let duration = reduced ? 0 : (open ? 0.36 : 0.30)
+        let options: UIView.AnimationOptions = [.beginFromCurrentState, .allowUserInteraction]
+        UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: open ? 0.84 : 0.94,
+                       initialSpringVelocity: 0, options: options) {
+            self.layoutPanel()
+        } completion: { [weak self] _ in
+            guard let self, !open else { return }
+            self.removeFromSuperview()
+            UIAccessibility.post(notification: .layoutChanged, argument: self.bar)
+        }
+        UIView.animate(withDuration: reduced ? 0 : 0.14, delay: open || reduced ? 0 : 0.12, options: options) {
+            self.tabStrip.alpha = open ? 0 : 1
+        }
+        for (index, row) in rows.enumerated() {
+            if open && !reduced { row.transform = CGAffineTransform(translationX: 0, y: 9) }
+            let delay = open && !reduced ? 0.075 + Double(rows.count - 1 - index) * 0.028 : 0
+            UIView.animate(withDuration: reduced ? 0 : (open ? 0.17 : 0.10), delay: delay, options: options) {
+                row.alpha = open ? 1 : 0
+                row.transform = .identity
+            }
+        }
+    }
+
+    private func index(at point: CGPoint) -> Int? {
+        guard let window else { return nil }
+        let source = window.layer.presentation() ?? window.layer
+        return rows.firstIndex { row in
+            let layer = row.layer.presentation() ?? row.layer
+            return layer.contains(layer.convert(point, from: source))
+        }
+    }
+
+    func highlight(at point: CGPoint) {
+        let index = index(at: point)
+        guard !closing, highlighted != index else { return }
+        highlighted = index
+        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.11,
+                       delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) { self.layoutIndicator() }
+        if index != nil { UISelectionFeedbackGenerator().selectionChanged() }
+    }
+
+    func finish(at point: CGPoint) {
+        if let index = index(at: point) { pick(index) } else { dismiss() }
+    }
+
+    private func pick(_ index: Int) {
+        guard !closing, let last = icons.indices.last else { return }
+        // Land on the new glyph even when SwiftUI updates the underlying page mid-fold.
+        let tab = destinations[index]
+        highlighted = index
+        layoutIndicator()
+        if let previous = selectedSlot { icons[previous].tintColor = bar.unselectedItemTintColor }
+        selectedSlot = last
+        icons[last].tintColor = bar.tintColor
+        icons[last].image = NativeTabBar.menuIcon(UIImage(named: "Sidebar-" + (tab.icon ?? "hash")))
+        select(tab.id)
+        dismiss()
+    }
+
+    func dismiss() {
+        guard !closing else { return }
+        closing = true
+        stack.isUserInteractionEnabled = false
+        transition(open: false)
+    }
+
+    override func accessibilityPerformEscape() -> Bool { dismiss(); return true }
+}
+
+private struct NativeBottomActionStyle: ButtonStyle {
+    let isCapture: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let label = configuration.label
+            .padding(.horizontal, isCapture ? 20 : 0)
+            .frame(maxWidth: .infinity)
+            .frame(height: 48)
+            .contentShape(Capsule())
+            .opacity(configuration.isPressed ? 0.7 : 1)
+        if #available(iOS 26.0, *) {
+            label.glassEffect(.regular.interactive(), in: Capsule())
+        } else {
+            label.background(.quaternary, in: Capsule())
+        }
+    }
+}
+
+private struct NativeTopScrollEdge: ViewModifier {
+    let soft: Bool
+
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content.ignoresSafeArea(.container, edges: enabled ? .vertical : [])
-                .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
+            content.scrollEdgeEffectStyle(soft ? .soft : nil, for: .top)
         } else { content }
     }
 }
@@ -412,19 +1114,52 @@ private struct NativeEdgeSearchOverlay: View {
     let host: NativeHost
     let surface: NativeSurface?
 
+    @State private var closing: String?
+
+    private func dismiss(_ surface: NativeSurface, keyboardVisible: Bool) {
+        guard closing == nil else { return }
+        guard keyboardVisible else {
+            host.nativeAction(surface, "close")
+            return
+        }
+
+        // Keep the search field mounted while UIKit slides the software keyboard away.
+        withAnimation(.easeOut(duration: 0.30)) {
+            closing = surface.instance
+        } completion: {
+            guard closing == surface.instance else { return }
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                host.nativeAction(surface, "close")
+                closing = nil
+            }
+        }
+    }
+
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .bottom) {
                 if let surface {
-                    Color.black.opacity(0.3).ignoresSafeArea()
-                        .onTapGesture { host.nativeAction(surface, "close") }
+                    let dismissing = closing == surface.instance
+                    let windowHeight = host.keyWindow?.bounds.height ?? geometry.size.height
+                    let viewport = geometry.frame(in: .global)
+                    let keyboardVisible = windowHeight - viewport.maxY > (host.keyWindow?.safeAreaInsets.bottom ?? 0)
+                    let travel = min(windowHeight * 0.9, windowHeight - viewport.minY)
+                    Color.black.opacity(dismissing ? 0 : 0.3).ignoresSafeArea()
+                        .onTapGesture { dismiss(surface, keyboardVisible: keyboardVisible) }
                         .accessibilityHidden(true)
                         .transition(.opacity)
-                    NativeDesignedPanel(host: host, id: surface.id, instance: surface.instance)
+                    NativeDesignedPanel(host: host, id: surface.id, instance: surface.instance,
+                                        searchBottomInset: keyboardVisible && UIDevice.current.userInterfaceIdiom == .phone ? 0 : host.keyWindow?.safeAreaInsets.bottom ?? 0,
+                                        closeSearch: { dismiss(surface, keyboardVisible: keyboardVisible) })
                         .frame(maxWidth: .infinity)
                         .frame(height: min((geometry.size.height + geometry.safeAreaInsets.top + geometry.safeAreaInsets.bottom) * 0.9, geometry.size.height))
                         .accessibilityAddTraits(.isModal)
+                        .allowsHitTesting(!dismissing)
+                        .offset(y: dismissing ? travel : 0)
                         .transition(.move(edge: .bottom))
+                        .zIndex(1)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -432,6 +1167,9 @@ private struct NativeEdgeSearchOverlay: View {
         .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
         .allowsHitTesting(surface != nil)
         .animation(.easeOut(duration: 0.22), value: surface?.instance)
+        .onChange(of: closing) { _, instance in
+            if instance != nil { host.keyWindow?.endEditing(true) }
+        }
     }
 }
 
@@ -439,25 +1177,74 @@ private struct NativeFloatingCaptureOverlay: View {
     let host: NativeHost
     let surface: NativeSurface?
 
+    var visibilityChanged: (Bool) -> Void = { _ in }
+    @State private var retained: NativeSurface?
+    @State private var keyboardHideEnd: TimeInterval?
+    @State private var fading = false
+
+    private func finishDismissal() {
+        var transaction = Transaction()
+        transaction.disablesAnimations = fading
+        withTransaction(transaction) {
+            retained = nil
+            fading = false
+            keyboardHideEnd = nil
+            visibilityChanged(false)
+        }
+    }
+
+    private func fade(until end: TimeInterval) {
+        withAnimation(.easeOut(duration: max(0, end - CACurrentMediaTime()))) { fading = true }
+    }
+
     var body: some View {
         ZStack {
-            if let surface {
-                Rectangle().fill(.regularMaterial).ignoresSafeArea()
-                    .onTapGesture { if surface.busy != true { host.nativeAction(surface, "close") } }
+            if let panel = surface ?? retained {
+                Color.black.opacity(fading ? 0 : 0.14).ignoresSafeArea()
+                    .onTapGesture { if let surface, surface.busy != true { host.nativeAction(surface, "close") } }
                     .accessibilityHidden(true).transition(.opacity)
-                NativeDesignedPanel(host: host, id: surface.id, instance: surface.instance)
-                    .padding(.horizontal, 12).padding(.vertical, 12)
+                NativeDesignedPanel(host: host, id: panel.id, instance: panel.instance)
+                    .id(panel.instance)
+                    .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 8)
                     .accessibilityAddTraits(.isModal)
+                    .opacity(fading ? 0 : 1)
+                    .allowsHitTesting(surface != nil)
+                    .onChange(of: surface?.instance, initial: true) {
+                        if let surface {
+                            retained = surface
+                            fading = false
+                            visibilityChanged(true)
+                        } else if let end = keyboardHideEnd {
+                            fade(until: end)
+                        } else {
+                            guard let window = host.keyWindow,
+                                  window.keyboardLayoutGuide.layoutFrame.height > window.safeAreaInsets.bottom + 1,
+                                  window.endEditing(true) else { finishDismissal(); return }
+                            // The keyboard notifications below finish this dismissal.
+                        }
+                    }
+                    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { notice in
+                        // Disabling the editor for a draft write can start hiding the keyboard before the write finishes.
+                        let duration = (notice.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0
+                        let end = CACurrentMediaTime() + duration
+                        keyboardHideEnd = end
+                        if surface == nil { fade(until: end) }
+                    }
+                    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+                        keyboardHideEnd = nil
+                        if surface == nil { finishDismissal() }
+                    }
                     .transition(.move(edge: .bottom))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .allowsHitTesting(surface != nil)
-        .animation(.easeOut(duration: 0.22), value: surface?.instance)
+        .allowsHitTesting(surface != nil || retained != nil)
+        .animation(.easeOut(duration: 0.22), value: (surface ?? retained)?.instance)
     }
 }
 
 struct NativeCloseButton: View {
+    @Environment(\.iosAppearance) private var theme
     let label: String
     var size: CGFloat = 36
     var disabled = false
@@ -477,14 +1264,48 @@ struct NativeCloseButton: View {
 
     private var button: some View {
         Button(action: action) {
-            Image(systemName: "xmark").font(.system(size: size == 44 ? 20 : 16))
+            Image(systemName: "xmark").foregroundStyle(theme.primaryIcon).font(.system(size: size == 44 ? 20 : 16))
                 .frame(width: size, height: size).contentShape(Circle())
         }
         .buttonStyle(.plain)
     }
 }
 
+// Host both controls in one bar item so the toolbar keeps their individual hit regions.
+private struct NativeToolbarButtonPair<Content: View>: UIViewRepresentable {
+    @ViewBuilder let content: () -> Content
+
+    private var configuration: UIHostingConfiguration<Content, EmptyView> {
+        UIHostingConfiguration(content: content).margins(.all, 0)
+    }
+
+    func makeUIView(context: Context) -> UIView { configuration.makeContentView() }
+    func updateUIView(_ view: UIView, context: Context) { (view as? UIContentView)?.configuration = configuration }
+}
+
+struct NativePageMenu<Content: View>: View {
+    let host: NativeHost
+    let chrome: NativeSurface
+    var hitSize: CGFloat? = nil
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        Menu {
+            content()
+            ForEach(chrome.menu ?? []) { item in
+                NativeActionButton(action: item) { host.nativeAction(chrome, item.id) }.lineLimit(1)
+            }
+        } label: {
+            Label("页面操作", systemImage: "ellipsis").foregroundStyle(host.appearance.primaryIcon)
+                .frame(minWidth: hitSize, minHeight: hitSize).contentShape(Rectangle())
+        }
+        .tint(host.appearance.primaryIcon)
+        .accessibilityLabel("页面操作")
+    }
+}
+
 private struct NativeActionButton: View {
+    @Environment(\.iosAppearance) private var theme
     let action: NativeAction
     var iconOnly = false
     var fillsWidth = false
@@ -493,12 +1314,25 @@ private struct NativeActionButton: View {
         Button(role: action.destructive == true ? .destructive : nil, action: perform) {
             if iconOnly {
                 Label(action.title, systemImage: action.icon ?? "circle").labelStyle(.iconOnly)
+                    .foregroundStyle(action.destructive == true ? theme.errorText : theme.primaryIcon)
             } else {
                 HStack {
-                    if let icon = action.icon { Image(systemName: icon) }
+                    if let asset = action.assetIcon {
+                        Image(asset).resizable().scaledToFit().frame(width: 20, height: 20).accessibilityHidden(true)
+                    } else if let icon = action.icon {
+                        if action.id == "capture" {
+                            Image(systemName: icon).resizable().scaledToFit().frame(width: 16, height: 16)
+                        } else {
+                            Image(systemName: icon)
+                        }
+                    }
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(action.title)
-                        if let subtitle = action.subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+                        if action.id == "capture" {
+                            Text(action.title).foregroundStyle(theme.secondaryText)
+                        } else {
+                            Text(action.title)
+                        }
+                        if let subtitle = action.subtitle { Text(subtitle).foregroundStyle(theme.secondaryText).lineLimit(2) }
                     }
                     if action.selected == true { Spacer(); Image(systemName: "checkmark") }
                 }
@@ -507,6 +1341,50 @@ private struct NativeActionButton: View {
         }
         .disabled(action.disabled == true)
         .accessibilityLabel(action.title)
+    }
+}
+
+private struct LinkedVaultRow: View {
+    @Environment(\.iosAppearance) private var theme
+    let item: NativeAction
+    let open: () -> Void
+    let remove: () -> Void
+    @State private var confirming = false
+
+    var body: some View {
+        HStack {
+            Button(action: open) {
+                HStack(spacing: 8) {
+                    Image(systemName: item.selected == true ? "checkmark.circle.fill" : "circle")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 20, height: 20)
+                        .foregroundStyle(item.selected == true ? theme.primaryIcon : theme.secondaryIcon)
+                        .accessibilityHidden(true)
+                    Text(item.title).lineLimit(1).foregroundStyle(theme.primaryText)
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .tint(theme.primaryText)
+            .accessibilityAddTraits(item.selected == true ? .isSelected : [])
+            Menu {
+                Button("移除", role: .destructive) { confirming = true }
+            } label: {
+                Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .foregroundStyle(theme.secondaryIcon)
+            .accessibilityLabel("笔记库操作 " + item.title)
+        }
+        .buttonStyle(.borderless)
+        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 12))
+        .alert("移除「\(item.title)」？", isPresented: $confirming) {
+            Button("取消", role: .cancel) {}
+            Button("移除", role: .destructive, action: remove)
+        } message: {
+            Text("仅解除本机关联，文件和笔记会保留。")
+        }
     }
 }
 
@@ -549,6 +1427,7 @@ private struct NativePanel: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .presentationCornerRadius(host.appearance.corners.page)
         .presentationDragIndicator(.visible)
         .fileImporter(isPresented: $host.showPicker, allowedContentTypes: host.pickerTypes) { host.finishPicker($0) }
         .alert(alert?.title ?? "", isPresented: Binding(get: { alert != nil }, set: { if !$0, let alert { host.nativeAction(alert, "close") } })) {
@@ -562,10 +1441,10 @@ private struct NativePanel: View {
     }
 
     private func panelList(_ surface: NativeSurface) -> some View {
-        List {
+        IOSList {
             if surface.busy == true || surface.loading == true { ProgressView("处理中…") }
-            if let message = surface.message, !message.isEmpty { Text(message).font(.subheadline).foregroundStyle(.secondary) }
-            if let error = surface.error, !error.isEmpty { Text(error).foregroundStyle(.red).accessibilityAddTraits(.updatesFrequently) }
+            if let message = surface.message, !message.isEmpty { Text(message).foregroundStyle(host.appearance.secondaryText) }
+            if let error = surface.error, !error.isEmpty { Text(error).foregroundStyle(host.appearance.errorText).accessibilityAddTraits(.updatesFrequently) }
             ForEach(surface.sections ?? []) { section in
                 Section {
                     ForEach(section.fields ?? []) { field in
@@ -574,7 +1453,7 @@ private struct NativePanel: View {
                                 .frame(minHeight: 150)
                                 .overlay(alignment: .topLeading) {
                                     if binding(field, in: surface).wrappedValue.isEmpty {
-                                        Text(field.title).foregroundStyle(.tertiary).padding(.top, 8).padding(.leading, 5).allowsHitTesting(false)
+                                        Text(field.title).foregroundStyle(host.appearance.secondaryText).padding(.top, 8).padding(.leading, 5).allowsHitTesting(false)
                                     }
                                 }
                                 .focused($focusedField, equals: field.id)
@@ -585,15 +1464,22 @@ private struct NativePanel: View {
                         }
                     }
                     ForEach(section.actions ?? []) { item in
-                        NativeActionButton(action: item) { host.nativeAction(surface, item.id) }
-                            .tint(item.destructive == true ? .red : .primary)
-                        .id(item.id)
+                        if surface.id == "vault", section.id == "vaults" {
+                            LinkedVaultRow(item: item) { host.nativeAction(surface, item.id) } remove: {
+                                host.nativeAction(surface, "remove-vault", value: item.id)
+                            }
+                            .disabled(host.busy)
+                        } else {
+                            NativeActionButton(action: item) { host.nativeAction(surface, item.id) }
+                                .tint(item.destructive == true ? host.appearance.errorText : host.appearance.primaryText)
+                                .id(item.id)
+                        }
                     }
-                    if let message = section.message, !message.isEmpty { Text(message).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled) }
+                    if let message = section.message, !message.isEmpty { Text(message).foregroundStyle(host.appearance.secondaryText).textSelection(.enabled) }
                 } header: { if let title = section.title { Text(title) } }
             }
         }
-        .scrollContentBackground(.hidden)
+        .scrollContentBackground(surface.id == "vault" ? .automatic : .hidden)
         .scrollDismissesKeyboard(.interactively)
         .onChange(of: surface.instance, initial: true) { values = [:] }
         .onChange(of: surface.resetKey) { values = [:] }

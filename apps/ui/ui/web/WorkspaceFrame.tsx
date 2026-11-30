@@ -32,7 +32,7 @@ export function WorkspaceFrame({ state, leading, overlays, children }: {
 }) {
   const appearance = useWebAppearance();
   const preview = usePreviewAppearance();
-  const enabled = !isNative && !state.nativeChrome;
+  const enabled = !isNative || Boolean(state.nativeChrome);
   const runtime = useAppearanceRuntime({
     requested: appearance?.value.interfaceTheme ?? "classic",
     revision: appearance?.themeRevision,

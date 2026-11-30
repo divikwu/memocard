@@ -55,14 +55,28 @@
   --web-palette-800: var(--color-blue-800);
   --web-palette-950: var(--color-blue-950);
 }
+[data-web-neutral="slate"][data-ui-theme="light"] { --color-background-body: var(--color-slate-100); }
+[data-web-neutral="slate"][data-ui-theme="light"],
+[data-web-neutral="slate"]:not([data-ui-theme]),
+:root[data-web-neutral="slate"] .ui-theme:not(.ui-appearance-scope, .ui-appearance-scope *, [data-ui-theme="dark"]) {
+  --color-background-control: color-mix(in oklab, var(--color-slate-200) 50%, transparent);
+}
 [data-web-neutral="slate"],
 :root[data-web-neutral="slate"] .ui-theme:not(.ui-appearance-scope, .ui-appearance-scope *) {
   --color-background-body: var(--color-slate-100);
   --color-background-sidebar: color-mix(in srgb, var(--color-slate-100) 97%, var(--color-black));
   --color-background-muted: var(--color-slate-100);
-  --color-background-control: color-mix(in oklab, var(--color-slate-200) 50%, transparent);
+  --color-skeleton: var(--color-slate-100);
+  --color-background-inverted: var(--color-slate-900);
+  --color-track: color-mix(in oklab, var(--color-slate-200) 90%, transparent);
+}
+:root[data-web-neutral="slate"],
+.ui-appearance-scope[data-web-neutral="slate"],
+[data-web-neutral="slate"],
+:root[data-web-neutral="slate"] .ui-theme:not(.ui-appearance-scope, .ui-appearance-scope *) {
+  --color-border-emphasized: var(--color-slate-500);
   --color-text-primary: var(--color-slate-950);
-  --color-text-secondary: var(--color-slate-500);
+  --color-text-secondary: color-mix(in srgb, var(--color-slate-500) 65%, var(--color-slate-600));
   --color-text-control-secondary: var(--color-slate-600);
   --color-text-disabled: var(--color-slate-400);
   --color-icon-primary: var(--color-slate-950);
@@ -73,10 +87,6 @@
   --color-accent-muted: var(--color-slate-100);
   --color-icon-accent: var(--color-slate-950);
   --color-on-accent: var(--color-slate-50);
-  --color-border-emphasized: var(--color-slate-500);
-  --color-skeleton: var(--color-slate-100);
-  --color-background-inverted: var(--color-slate-900);
-  --color-track: color-mix(in oklab, var(--color-slate-200) 90%, transparent);
 }
 [data-web-neutral="slate"][data-ui-theme="dark"],
 :root[data-web-neutral="slate"][data-ui-theme="dark"] .ui-theme:not(.ui-appearance-scope, .ui-appearance-scope *) {

@@ -460,11 +460,11 @@ for (const size of ["14", "16"]) for (const rootSize of [16, 20]) {
         expect(parseFloat(inline.lineHeight)).toBe((lines[index] - 4) * scale);
         expect(parseFloat(inline.paddingBlockStart)).toBe(2 * scale);
         expect(parseFloat(inline.paddingInlineStart)).toBe(4 * scale);
-        expect(inline.borderRadius).toBe("4px");
+        expect(inline.borderRadius).toBe(`${4 * scale}px`);
         expect(parseFloat(code.fontSize)).toBe((small ? 12 : 14) * scale);
         expect(parseFloat(code.lineHeight)).toBe((small ? 18 : 20) * scale);
         expect(code.padding).toBe(`${12 * scale}px`);
-        expect(code.borderRadius).toBe("4px");
+        expect(code.borderRadius).toBe(`${4 * scale}px`);
         expect(parseFloat(table.fontSize)).toBe(14 * scale);
         expect(header.fontSize).toBe(table.fontSize);
         expect(cell.fontSize).toBe(table.fontSize);
@@ -497,7 +497,7 @@ for (const size of ["14", "16"]) for (const rootSize of [16, 20]) {
         expect(getComputedStyle(root.querySelector("ol")!).paddingInlineStart).toBe(`${(editing ? 26 : 24) * scale}px`);
         expect(check.width).toBe(`${16 * scale}px`);
         expect(check.borderTopWidth).toBe("1px");
-        expect(check.borderRadius).toBe("4px");
+        expect(check.borderRadius).toBe(`${4 * scale}px`);
         expect(getComputedStyle(root.querySelector("hr")!).borderBlockStartWidth).toBe("1px");
         expect(parseFloat(getComputedStyle(root.querySelector("figcaption")!).lineHeight)).toBe(20 * scale);
       }
@@ -506,7 +506,7 @@ for (const size of ["14", "16"]) for (const rootSize of [16, 20]) {
       expect(a.width).toBe(24 * scale);
       expect(a.height).toBe(24 * scale);
       expect(a.left - icon.closest("aside")!.getBoundingClientRect().left).toBe(12 * scale);
-      expect(getComputedStyle(icon).borderRadius).toBe("4px");
+      expect(getComputedStyle(icon).borderRadius).toBe(`${4 * scale}px`);
       expect(a.top + a.height / 2).toBeCloseTo(b.top + b.height / 2, 1);
       expect(editor.state.doc.eq(original)).toBe(true);
     }

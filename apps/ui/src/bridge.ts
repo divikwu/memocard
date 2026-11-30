@@ -25,6 +25,21 @@ export class BridgeFailure extends Error {
   }
 }
 
+function readReply<T>(reply: unknown): T {
+  if (!reply || typeof reply !== "object" || !("ok" in reply) || typeof reply.ok !== "boolean") {
+    throw new BridgeFailure("INVALID_RESPONSE", "无法识别 App 的响应，请重新打开应用。");
+  }
+  const response = reply as BridgeResponse<T>;
+  if (!response.ok) {
+    if (!response.error || typeof response.error.code !== "string" || typeof response.error.message !== "string") {
+      throw new BridgeFailure("INVALID_RESPONSE", "App 返回了不完整的错误信息。");
+    }
+    throw new BridgeFailure(response.error.code, response.error.message, response.error.retryable === true);
+  }
+  if (!("data" in reply)) throw new BridgeFailure("INVALID_RESPONSE", "App 未返回操作结果。");
+  return response.data;
+}
+
 export function createBridge(transport?: Transport, timeoutMs = 15_000) {
   return async function request<T>(operation: string, params: Record<string, unknown> = {}): Promise<T> {
     if (!transport) throw new BridgeFailure("NATIVE_REQUIRED", "请通过 MemoCard 本机服务或 Mac App 打开本机 Web，连接笔记文件夹。");
@@ -38,18 +53,7 @@ export function createBridge(transport?: Transport, timeoutMs = 15_000) {
           timer = setTimeout(() => reject(new BridgeFailure("TIMEOUT", "操作暂未完成。内容仍保留在编辑器中，请稍后重试。", true)), timeoutMs);
         }),
       ]);
-      if (!reply || typeof reply !== "object" || !("ok" in reply) || typeof reply.ok !== "boolean") {
-        throw new BridgeFailure("INVALID_RESPONSE", "无法识别 App 的响应，请重新打开应用。");
-      }
-      const response = reply as BridgeResponse<T>;
-      if (!response.ok) {
-        if (!response.error || typeof response.error.code !== "string" || typeof response.error.message !== "string") {
-          throw new BridgeFailure("INVALID_RESPONSE", "App 返回了不完整的错误信息。");
-        }
-        throw new BridgeFailure(response.error.code, response.error.message, response.error.retryable === true);
-      }
-      if (!("data" in reply)) throw new BridgeFailure("INVALID_RESPONSE", "App 未返回操作结果。");
-      return response.data;
+      return readReply<T>(reply);
     } catch (error) {
       if (error instanceof BridgeFailure) throw error;
       throw new BridgeFailure("BRIDGE_UNAVAILABLE", "与 App 的连接暂时中断，请保留内容并重试。", true);
@@ -74,9 +78,10 @@ export function createBrowserFileTransport(transport: Transport = browserTranspo
       return { ok: true, data: {} };
     }
     if (message.operation === "pickImage") {
-      const file = await pickWebImage();
-      if (!file) return { ok: true, data: null };
-      return transport({ ...message, operation: "importAttachment", params: { ...message.params, name: file.name, base64: await imageBase64(file) } });
+      return pickWebImages(message.params.multiple === true, async file => {
+        const payload = /\.dng$/i.test(file.name) ? { file } : { base64: await imageBase64(file) };
+        return transport({ ...message, operation: "importAttachment", params: { ...message.params, name: file.name, ...payload } });
+      });
     }
     return transport(message);
   };
@@ -90,15 +95,18 @@ export function createWebTransport(fetcher: typeof fetch = fetch): Transport {
   let session: Promise<void> | undefined;
   let interrupted = false;
 
-  async function post(path: string, value: unknown): Promise<unknown> {
+  async function post(path: string, value: unknown, raw?: File): Promise<unknown> {
     let response: Response;
     try {
-      response = await fetcher(path, { method: "POST", credentials: "same-origin", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) });
+      response = await fetcher(path, { method: "POST", credentials: "same-origin", cache: "no-store", headers: raw ? {
+        "Content-Type": "application/octet-stream", "X-MemoCard-Import": encodeURIComponent(JSON.stringify(value)),
+      } : { "Content-Type": "application/json" }, body: raw ?? JSON.stringify(value) });
     } catch {
       interrupted = true;
       throw new BridgeFailure("BRIDGE_UNAVAILABLE", "正在等待本机服务恢复，编辑中的内容仍保留在此页面。");
     }
     if (response.status === 401 || response.status === 403) throw new BridgeFailure("WEB_UNAUTHORIZED", "此页面的本机 Web 授权已失效。请重新打开本机 Web；编辑中的内容仍保留在此页面。");
+    if (raw && response.status === 413) throw new BridgeFailure("INVALID_ARGUMENT", "本机 Web 单张 DNG 不能超过 512 MiB。");
     if (!response.ok) throw new BridgeFailure("WEB_UNAVAILABLE", "本机 Web 暂时无法完成操作，请重试。", true);
     try { return await response.json(); }
     catch { throw new BridgeFailure("INVALID_RESPONSE", "无法识别本机 Web 的响应，请从 MemoCard 本机宿主重新打开。"); }
@@ -118,10 +126,11 @@ export function createWebTransport(fetcher: typeof fetch = fetch): Transport {
       return { ok: true, data: {} };
     }
     if (message.operation === "pickImage") {
-      const file = await pickWebImage();
-      if (!file) return { ok: true, data: null };
-      const params = { ...message.params, name: file.name, base64: await imageBase64(file) };
-      return post("/api/bridge", { ...message, operation: "importAttachment", params });
+      return pickWebImages(message.params.multiple === true, async file => {
+        if (/\.dng$/i.test(file.name)) return post("/api/dng", message.params, file);
+        const params = { ...message.params, name: file.name, base64: await imageBase64(file) };
+        return post("/api/bridge", { ...message, operation: "importAttachment", params });
+      });
     }
     const response = await post("/api/bridge", message);
     if (interrupted && message.operation === "getStatus" && (response as Partial<BridgeResponse> | null)?.ok === true) {
@@ -132,15 +141,25 @@ export function createWebTransport(fetcher: typeof fetch = fetch): Transport {
   };
 }
 
-function pickWebImage(): Promise<File | null> {
-  return new Promise((resolve) => {
+async function pickWebImages(multiple: boolean, importFile: (file: File) => Promise<unknown>) {
+  const files = await new Promise<File[]>((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
-    input.accept = ".png,.jpg,.jpeg,.webp,.gif,.heic,.heif";
-    input.addEventListener("change", () => resolve(input.files?.[0] ?? null), { once: true });
-    input.addEventListener("cancel", () => resolve(null), { once: true });
+    input.multiple = multiple;
+    input.accept = ".png,.jpg,.jpeg,.webp,.gif,.heic,.heif,.dng";
+    input.addEventListener("change", () => resolve(Array.from(input.files ?? [])), { once: true });
+    input.addEventListener("cancel", () => resolve([]), { once: true });
     input.click();
   });
+  if (!multiple) return files[0] ? importFile(files[0]) : { ok: true, data: null };
+
+  const attachments: Attachment[] = [];
+  const errors: string[] = [];
+  for (const file of files) {
+    try { attachments.push(readReply<Attachment>(await importFile(file))); }
+    catch (error) { errors.push(file.name + "：" + (error instanceof Error ? error.message : "导入失败")); }
+  }
+  return { ok: true, data: { attachments, errors } };
 }
 
 export async function imageBase64(file: File): Promise<string> {
