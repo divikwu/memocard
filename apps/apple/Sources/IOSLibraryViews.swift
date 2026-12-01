@@ -10,8 +10,242 @@ private struct SelectedFilterBounds: PreferenceKey {
     }
 }
 
+private extension CGRect {
+    func interpolated(from source: CGRect, remaining: CGFloat) -> CGRect {
+        CGRect(x: minX + (source.minX - minX) * remaining,
+               y: minY + (source.minY - minY) * remaining,
+               width: width + (source.width - width) * remaining,
+               height: height + (source.height - height) * remaining)
+    }
+}
+
+@MainActor
+final class IOSCollectionScrollPosition: ObservableObject {
+    fileprivate private(set) var query: IOSCollectionQuery?
+    private weak var scrollView: UIScrollView?
+    private(set) var distanceFromTop: CGFloat = 0
+    private(set) var waterfallAnchor: IOSWaterfallAnchor?
+    var requestsCardTransition: Bool { atOrigin }
+
+    // Layout frames stay independent of the visual transform used during a tab switch.
+    fileprivate var visibleFrames: [String: CGRect] = [:]
+    fileprivate private(set) var origins: [String: CGRect] = [:]
+    @Published fileprivate private(set) var atOrigin = false
+    private static let duration = 0.30
+    private var firstFrame: CADisplayLink?
+    private var startedAt: CFTimeInterval?
+
+    func prepareArrival(from frames: [String: CGRect]?) {
+        firstFrame?.invalidate()
+        firstFrame = nil
+        startedAt = nil
+        origins = frames ?? [:]
+        atOrigin = frames != nil
+    }
+
+    func departureFrames() -> [String: CGRect] {
+        if atOrigin && visibleFrames.isEmpty { return origins }
+        var frames = visibleFrames
+        // On interruption, resume at the same point on the rendered curve.
+        let elapsed = startedAt.map { CACurrentMediaTime() - $0 } ?? 0
+        let remaining = 1 - UnitCurve.easeInOut.value(at: min(1, max(0, elapsed / Self.duration)))
+        for (id, target) in visibleFrames {
+            if let source = origins[id] {
+                frames[id] = target.interpolated(from: source, remaining: remaining)
+            }
+        }
+        return frames
+    }
+
+    private func animateArrival() {
+        guard atOrigin, firstFrame == nil else { return }
+        // Give the restored viewport one layout pass to establish the starting frames.
+        let link = CADisplayLink(target: self, selector: #selector(startArrival(_:)))
+        firstFrame = link
+        link.add(to: .main, forMode: .common)
+    }
+
+    @objc private func startArrival(_ link: CADisplayLink) {
+        link.invalidate()
+        firstFrame = nil
+        let start = CACurrentMediaTime()
+        startedAt = start
+        withAnimation(.timingCurve(.easeInOut, duration: Self.duration)) {
+            atOrigin = false
+        } completion: { [weak self] in
+            guard let self, startedAt == start else { return }
+            prepareArrival(from: nil)
+        }
+    }
+
+    func select(_ query: IOSCollectionQuery) {
+        guard self.query != query else { return }
+        stopDeceleration()
+        self.query = query
+        visibleFrames.removeAll()
+        prepareArrival(from: nil)
+        scrollView = nil
+        distanceFromTop = 0
+        waterfallAnchor = nil
+    }
+
+    func capture() {
+        guard let scrollView else { return }
+        stopDeceleration()
+        distanceFromTop = max(0, scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
+        waterfallAnchor = (scrollView as? IOSWaterfallCollectionView)?.readingAnchor()
+        self.scrollView = nil
+        visibleFrames.removeAll()
+    }
+
+    private func stopDeceleration() {
+        guard let scrollView, scrollView.isDecelerating else { return }
+        if #available(iOS 17.4, *) {
+            scrollView.stopScrollingAndZooming()
+        } else {
+            scrollView.isScrollEnabled = false
+            scrollView.isScrollEnabled = true
+        }
+    }
+
+    func bindWaterfall(_ scroll: IOSWaterfallCollectionView) {
+        scrollView = scroll
+    }
+
+    func attach(_ scroll: UIScrollView) {
+        guard scroll !== scrollView, scroll.bounds.height > 0, scroll.contentSize.height > 0 else { return }
+        scrollView = scroll
+        defer { animateArrival() }
+        let top = -scroll.adjustedContentInset.top
+        let bottom = scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
+        let y = min(max(top, bottom), top + distanceFromTop)
+        if scroll.contentOffset.y != y { scroll.contentOffset.y = y }
+    }
+}
+
+private extension EnvironmentValues {
+    @Entry var cardContentCorrection = CGSize(width: 1, height: 1)
+}
+
+private struct IOSCollectionCardResize: AnimatableModifier {
+    var scale: CGSize
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(scale.width, scale.height) }
+        set { scale = CGSize(width: newValue.first, height: newValue.second) }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.cardContentCorrection, CGSize(width: 1 / scale.width, height: 1 / scale.height))
+            .scaleEffect(scale, anchor: .topLeading)
+    }
+}
+
+private struct IOSCollectionCardMotion: ViewModifier {
+    private struct Placement: Equatable {
+        let query: IOSCollectionQuery?
+        let frame: CGRect?
+    }
+    let id: String
+    let query: IOSCollectionQuery?
+    @ObservedObject var position: IOSCollectionScrollPosition
+    @State private var layoutSize: CGSize = .zero
+
+    nonisolated private static func visibleFrame(_ geometry: GeometryProxy) -> CGRect? {
+        guard let viewport = geometry.bounds(of: .scrollView(axis: .vertical)),
+              !CGRect(origin: .zero, size: geometry.size).intersection(viewport).isEmpty else { return nil }
+        return geometry.frame(in: .global)
+    }
+
+    func body(content: Content) -> some View {
+        let atOrigin = position.atOrigin && position.query == query
+        let origin = position.query == query ? position.origins[id] : nil
+        let scale: CGSize
+        if atOrigin, let origin, origin.width > 0, origin.height > 0, layoutSize.width > 0, layoutSize.height > 0 {
+            scale = CGSize(width: origin.width / layoutSize.width, height: origin.height / layoutSize.height)
+        } else {
+            scale = CGSize(width: 1, height: 1)
+        }
+        return content
+            .modifier(IOSCollectionCardResize(scale: scale))
+            .visualEffect { effect, geometry in
+                let target = atOrigin ? Self.visibleFrame(geometry) : nil
+                var offset = CGSize.zero
+                if let origin, let target {
+                    offset = CGSize(width: origin.minX - target.minX, height: origin.minY - target.minY)
+                }
+                return effect.offset(offset)
+                    .opacity(target != nil && origin == nil ? 0.65 : 1)
+            }
+            .zIndex(origin == nil ? 0 : 1)
+            .onGeometryChange(for: Placement.self) { geometry in
+                Placement(query: query, frame: Self.visibleFrame(geometry))
+            } action: { placement in
+                guard position.query == placement.query else { return }
+                let frame = placement.frame
+                position.visibleFrames[id] = frame
+                let size = frame?.size ?? .zero
+                if size != layoutSize { layoutSize = size }
+            }
+            .onDisappear {
+                if position.query == query { position.visibleFrames[id] = nil }
+            }
+    }
+}
+
+private struct IOSCollectionScrollMarker: UIViewRepresentable {
+    let position: IOSCollectionScrollPosition
+
+    final class Marker: UIView {
+        var position: IOSCollectionScrollPosition?
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            var ancestor = superview
+            while let view = ancestor {
+                if let scroll = view as? UIScrollView {
+                    position?.attach(scroll)
+                    return
+                }
+                ancestor = view.superview
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> Marker {
+        let marker = Marker()
+        marker.isUserInteractionEnabled = false
+        return marker
+    }
+
+    func updateUIView(_ marker: Marker, context: Context) {
+        marker.position = position
+        marker.setNeedsLayout()
+    }
+}
+
+private struct IOSCollectionHeaderVisibility: ViewModifier {
+    let selected: Bool
+    let departureOffset: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.20)) { view in
+                view.opacity(selected ? 1 : 0)
+            }
+            .offset(y: selected ? 0 : departureOffset)
+            .layoutPriority(selected ? 1 : 0)
+            .allowsHitTesting(selected)
+            .accessibilityHidden(!selected)
+    }
+}
+
 struct IOSLibraryView: View {
     static let pageMargin: CGFloat = 12
+    private static let homeHeaderTop: CGFloat = 10
+    static let twoColumnSpacing: CGFloat = 6
+    private static let useUIKitWaterfall = ProcessInfo.processInfo.arguments.contains("-memocard-uikit-waterfall")
     @ObservedObject var host: NativeHost
     let noteTransition: Namespace.ID
     @ScaledMetric(relativeTo: .subheadline) private var filterHeight: CGFloat = 40
@@ -34,61 +268,8 @@ struct IOSLibraryView: View {
                 Color.clear
             } else {
                 GeometryReader { geometry in
-                    let list = host.layout == "list"
-                    let home = host.page == .home
-                    let compact = geometry.size.width < 768
-                    let opening = host.isOpeningVault
-                    let showSkeleton = opening || host.showCollectionSkeleton
-                    let listWidth = geometry.size.width - 2 * Self.pageMargin
-                    ScrollView {
-                        VStack(spacing: compact && (home || list) ? 12 : 16) {
-                            if home {
-                                IOSHomeMascot()
-                                if opening {
-                                    Capsule().fill(Color(uiColor: IOSSemanticColors.fillSubtle))
-                                        .frame(height: IOSSegments.height).accessibilityHidden(true)
-                                } else if host.vault != nil {
-                                    IOSSegments(
-                                        titles: ["最近更新", "已固定"],
-                                        selection: Binding(
-                                            get: { host.homePinned ? 1 : 0 },
-                                            set: {
-                                                host.homePinned = $0 == 1
-                                                host.reloadCollectionSelection()
-                                            })
-                                    ).frame(height: IOSSegments.height)
-                                }
-                            } else if host.vault != nil {
-                                collectionFilters
-                            }
-                            if showSkeleton {
-                                noteCollection(list: list, width: listWidth, skeleton: true)
-                                    .accessibilityElement(children: .ignore)
-                                    .accessibilityLabel(opening ? "正在打开笔记库…" : "正在加载笔记…")
-                            } else if host.vault == nil {
-                                IOSOpenFolderGuide(appearance: host.appearance, pickVault: host.pickVault)
-                            } else if !host.collectionMatchesSelection && !host.loading {
-                                Button("重新加载笔记") { host.reloadCollectionSelection() }
-                            } else if host.result.notes.isEmpty {
-                                emptyCollection.allowsHitTesting(host.collectionMatchesSelection)
-                                    .accessibilityHidden(!host.collectionMatchesSelection)
-                            } else {
-                                noteCollection(list: list, width: listWidth, skeleton: false)
-                                    .allowsHitTesting(host.collectionMatchesSelection)
-                                    .accessibilityHidden(!host.collectionMatchesSelection)
-                            }
-                            if !showSkeleton, host.collectionMatchesSelection, host.result.nextCursor != nil {
-                                Button("加载更多") { Task { await host.loadNotes(more: true) } }.disabled(host.loading)
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, Self.pageMargin)
-                        .padding(.top, home ? 18 : 8)
-                        .padding(.bottom, 24)
-                    }
-                    .scrollDisabled(opening)
-                    .refreshable { await host.refreshData() }
-                    .id(host.page)
+                    collectionViewport(width: geometry.size.width, home: host.page == .home)
+                        .id(host.vault?.binding)
                 }
             }
         }
@@ -99,6 +280,118 @@ struct IOSLibraryView: View {
             Text(host.problem ?? "")
         }
     }
+    @ViewBuilder private func collectionViewport(width: CGFloat, home: Bool) -> some View {
+        if Self.useUIKitWaterfall, host.vault != nil, host.adaptiveGridHeight, host.gridColumns == 2, host.layout != "list" {
+            let skeleton = host.isOpeningVault || host.showCollectionSkeleton
+            let pending = !host.collectionMatchesSelection && !(host.loading && !host.result.notes.isEmpty)
+            let hasCards = !skeleton && !pending && !host.result.notes.isEmpty
+            let spacing: CGFloat = width < 768 ? 12 : 16
+            let headerHeight = home ? Self.homeHeaderTop + IOSHomeMascot.height + spacing + IOSSegments.height : max(40, filterHeight)
+            IOSWaterfallCollection(host: host, noteTransition: noteTransition, width: width, headerHeight: headerHeight, hasCards: hasCards,
+                                   hasFooter: !hasCards || (host.collectionMatchesSelection && host.result.nextCursor != nil)) {
+                if home {
+                    homeHeader(opening: host.isOpeningVault, spacing: spacing)
+                        .padding(.top, Self.homeHeaderTop)
+                } else {
+                    collectionFilters
+                }
+            } footer: {
+                if hasCards {
+                    loadMore
+                } else {
+                    collectionStatus(list: false, width: width - 2 * Self.pageMargin, skeleton: skeleton)
+                }
+            }
+        } else {
+            swiftUIViewport(width: width, home: home)
+        }
+    }
+
+    private func swiftUIViewport(width: CGFloat, home: Bool) -> some View {
+        let list = host.layout == "list"
+        let compact = width < 768
+        let opening = host.isOpeningVault
+        let showSkeleton = opening || host.showCollectionSkeleton
+        let listWidth = width - 2 * Self.pageMargin
+        let spacing: CGFloat = compact && (home || list) ? 12 : 16
+        return ScrollView {
+            VStack(spacing: spacing) {
+                if home || host.vault != nil {
+                    ZStack(alignment: .top) {
+                        homeHeader(opening: opening, spacing: compact ? 12 : 16)
+                            .padding(.top, Self.homeHeaderTop)
+                            .modifier(IOSCollectionHeaderVisibility(selected: home, departureOffset: host.departingHeaderOffset))
+                        if host.vault != nil {
+                            collectionFilters
+                                .modifier(IOSCollectionHeaderVisibility(selected: !home, departureOffset: host.departingHeaderOffset))
+                        }
+                    }
+                    .zIndex(1)
+                }
+                if showSkeleton || host.vault == nil || host.result.notes.isEmpty || (!host.collectionMatchesSelection && !host.loading) {
+                    collectionStatus(list: list, width: listWidth, skeleton: showSkeleton)
+                } else {
+                    noteCollection(list: list, width: listWidth, skeleton: false)
+                        .allowsHitTesting(host.collectionMatchesSelection)
+                        .accessibilityHidden(!host.collectionMatchesSelection)
+                }
+                if !showSkeleton, host.collectionMatchesSelection, host.result.nextCursor != nil {
+                    loadMore
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, Self.pageMargin)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
+            .background {
+                if host.vault != nil && host.collectionMatchesSelection {
+                    IOSCollectionScrollMarker(position: host.collectionScroll)
+                        .id(host.collectionQuery)
+                }
+            }
+        }
+        .scrollDisabled(opening)
+        .refreshable { await host.refreshData() }
+    }
+
+    private var loadMore: some View {
+        Button("加载更多") { Task { await host.loadNotes(more: true) } }.disabled(host.loading)
+    }
+
+    @ViewBuilder private func collectionStatus(list: Bool, width: CGFloat, skeleton: Bool) -> some View {
+        if skeleton {
+            noteCollection(list: list, width: width, skeleton: true)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(host.isOpeningVault ? "正在打开笔记库…" : "正在加载笔记…")
+        } else if host.vault == nil {
+            IOSOpenFolderGuide(appearance: host.appearance, pickVault: host.pickVault)
+        } else if !host.collectionMatchesSelection {
+            if !host.loading { Button("重新加载笔记") { host.reloadCollectionSelection() } }
+        } else {
+            emptyCollection
+        }
+    }
+
+    private func homeHeader(opening: Bool, spacing: CGFloat) -> some View {
+        VStack(spacing: spacing) {
+            IOSHomeMascot()
+            if opening {
+                Capsule().fill(Color(uiColor: IOSSemanticColors.fillSubtle))
+                    .frame(height: IOSSegments.height).accessibilityHidden(true)
+            } else if host.vault != nil {
+                IOSSegments(
+                    titles: ["最近更新", "已固定"],
+                    selection: Binding(
+                        get: { host.homePinned ? 1 : 0 },
+                        set: {
+                            host.homePinned = $0 == 1
+                            host.reloadCollectionSelection()
+                        })
+                ).frame(height: IOSSegments.height)
+            }
+        }
+    }
+
     @ViewBuilder private func noteCollection(list: Bool, width: CGFloat, skeleton: Bool) -> some View {
         let appearance = host.appearance
         if list {
@@ -126,9 +419,15 @@ struct IOSLibraryView: View {
             .padding(inset)
             .background(appearance.collection)
             .clipShape(RoundedRectangle(cornerRadius: appearance.corners.card, style: .circular))
+        } else if host.adaptiveGridHeight && host.gridColumns == 2 && !skeleton {
+            let columnWidth = (width - Self.twoColumnSpacing) / 2
+            IOSWaterfallLayout(columnWidth: columnWidth, spacing: Self.twoColumnSpacing) {
+                noteCards(adaptiveWidth: columnWidth)
+            }
         } else {
-            let count = max(2, min(4, Int(width / 260)))
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: count), spacing: 8) {
+            let count = host.gridColumns
+            let spacing = count == 2 ? Self.twoColumnSpacing : 8
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: spacing, alignment: .top), count: count), spacing: spacing) {
                 if skeleton {
                     ForEach(0..<(count * 3), id: \.self) { _ in
                         RoundedRectangle(cornerRadius: appearance.corners.card)
@@ -143,21 +442,26 @@ struct IOSLibraryView: View {
                             }
                     }
                 } else {
-                    ForEach(host.result.notes) { note in
-                        noteTransitionSource(note.id) {
-                            IOSNoteCard(host: host, note: note, imageRevision: host.revision)
-                        }
-                    }
+                    noteCards(adaptiveWidth: host.adaptiveGridHeight ? width : nil)
                 }
             }
         }
     }
 
+    private func noteCards(adaptiveWidth: CGFloat?) -> some View {
+        ForEach(host.result.notes) { note in
+            noteTransitionSource(note.id) {
+                IOSNoteCard(host: host, note: note, imageRevision: host.revision, adaptiveWidth: adaptiveWidth)
+            }
+        }
+    }
+
     @ViewBuilder private func noteTransitionSource<Content: View>(_ id: String, @ViewBuilder content: () -> Content) -> some View {
+        let card = content().modifier(IOSCollectionCardMotion(id: id, query: host.resultQuery, position: host.collectionScroll))
         if #available(iOS 18, *) {
-            content().matchedTransitionSource(id: id, in: noteTransition)
+            card.matchedTransitionSource(id: id, in: noteTransition)
         } else {
-            content()
+            card
         }
     }
 
@@ -175,7 +479,11 @@ struct IOSLibraryView: View {
             .accessibilityIdentifier("quick-filter-strip")
             .scrollClipDisabled()
             .scrollIndicators(.hidden)
-            .onChange(of: host.quickFilter, initial: true) { _, type in proxy.scrollTo(type ?? "all") }
+            .onChange(of: host.quickFilter, initial: true) { old, type in
+                withAnimation(old == type || reduceMotion ? nil : .snappy(duration: 0.32)) {
+                    proxy.scrollTo(type ?? "all")
+                }
+            }
         }
     }
 
@@ -260,6 +568,7 @@ struct IOSLibraryView: View {
 }
 
 private struct IOSHomeMascot: View {
+    static let height: CGFloat = 108
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var lastTap: ContinuousClock.Instant?
     @State private var tapCount = 0
@@ -289,7 +598,7 @@ private struct IOSHomeMascot: View {
                 Canvas { context, size in
                     context.draw(Image(pose(at: elapsed)), in: CGRect(origin: .zero, size: size))
                 }
-                .frame(width: 116, height: 108)
+                .frame(width: 116, height: Self.height)
                 .scaleEffect(x: reduceMotion ? 1 : scale.width, y: reduceMotion ? 1 : scale.height,
                              anchor: UnitPoint(x: 0.5, y: 0.78))
                 .transaction { $0.animation = nil }
@@ -506,6 +815,7 @@ private struct IOSNoteRow: View {
     let wide: Bool
     let width: CGFloat
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.cardContentCorrection) private var contentCorrection
     @ScaledMetric(relativeTo: .body) private var titleSize = IOSTypography.fontSize
 
     var body: some View {
@@ -545,6 +855,7 @@ private struct IOSNoteRow: View {
                     .allowsHitTesting(false)
             }
         }
+        .scaleEffect(contentCorrection, anchor: .leading)
         .padding(.horizontal, 8).padding(.vertical, showDetails ? 6 : 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(minHeight: showDetails ? 36 : 44)
@@ -566,13 +877,34 @@ private struct IOSListRowStyle: ButtonStyle {
     }
 }
 
-private struct IOSNoteCard: View {
-    private struct ContentIdentity: Equatable {
-        let hash: String
-        let preview: IOSNote.Preview?
-        let indexed: IOSCardContent?
+private struct IOSWaterfallLayout: Layout {
+    let columnWidth: CGFloat
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: 2 * columnWidth + spacing, height: arrange(subviews, placingAt: nil))
     }
 
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        _ = arrange(subviews, placingAt: bounds.origin)
+    }
+
+    private func arrange(_ subviews: Subviews, placingAt origin: CGPoint?) -> CGFloat {
+        let proposal = ProposedViewSize(width: columnWidth, height: nil)
+        var nextY: [CGFloat] = [0, 0]
+        for card in subviews {
+            let column = nextY[0] <= nextY[1] ? 0 : 1
+            if let origin {
+                let x = origin.x + CGFloat(column) * (columnWidth + spacing)
+                card.place(at: CGPoint(x: x, y: origin.y + nextY[column]), anchor: .topLeading, proposal: proposal)
+            }
+            nextY[column] += card.sizeThatFits(proposal).height + spacing
+        }
+        return max(0, max(nextY[0], nextY[1]) - spacing)
+    }
+}
+
+struct IOSNoteCard: View {
     private struct ImageSource: Hashable {
         let binding: UUID
         let notePath: String
@@ -592,76 +924,68 @@ private struct IOSNoteCard: View {
     let host: NativeHost
     let note: IOSNote
     let imageRevision: Int
+    let adaptiveWidth: CGFloat?
+    var waterfallState: IOSWaterfallCardState?
+    @Environment(\.cardContentCorrection) private var contentCorrection
     @ScaledMetric(relativeTo: .subheadline) private var summarySize: CGFloat = 14
+    @ScaledMetric(relativeTo: .subheadline) private var summaryLineSpacing: CGFloat = 2
     @ScaledMetric(relativeTo: .headline) private var titleSize: CGFloat = 17
-    @State private var content: IOSCardContent
-    @State private var slide = 0
-    @State private var isVisible = false
-    @State private var thumbnails: [ImageSource: (revision: Int, image: UIImage)] = [:]
-
-    init(host: NativeHost, note: IOSNote, imageRevision: Int) {
-        self.host = host
-        self.note = note
-        self.imageRevision = imageRevision
-        _content = State(initialValue: note.indexedCardContent ?? IOSCardContent())
+    private var content: IOSCardContent { note.indexedCardContent ?? IOSCardContent() }
+    @State private var localSlide = 0
+    private var slide: Int { waterfallState?.slide ?? localSlide }
+    private var pageSelection: Binding<Int> {
+        if let waterfallState {
+            return Binding(get: { waterfallState.slide }, set: { waterfallState.slide = $0 })
+        }
+        return $localSlide
     }
+    @State private var isVisible = false
+    @State private var thumbnails: [ImageRequest: UIImage] = [:]
+    @State private var measuredCover: (request: ImageRequest, size: CGSize)?
 
     var body: some View {
         let usesGallery = content.imageLed && content.images.count > 1
-        let current = imageRequest(at: usesGallery ? slide : 0)
-        let neighbors = usesGallery ? [slide + 1, slide - 1].compactMap { imageRequest(at: $0) } : []
-        let foreground = isVisible ? current : nil
+        let cover = imageRequest(at: 0)
+        let current = usesGallery ? imageRequest(at: slide) : cover
+        // The adaptive frame still uses the cover after it leaves the neighboring pages.
+        let retainedPages = [slide + 1, slide - 1] + (adaptiveWidth != nil && slide > 1 ? [0] : [])
+        let neighbors = usesGallery ? retainedPages.compactMap { imageRequest(at: $0) } : []
+        let foreground = (waterfallState?.visible ?? isVisible) ? current : nil
         let prefetch: PrefetchRequest? = if let foreground, !neighbors.isEmpty,
-                                           thumbnails[foreground.source]?.revision == foreground.revision,
-                                           neighbors.contains(where: { thumbnails[$0.source]?.revision != $0.revision }) {
+                                           thumbnails[foreground] != nil,
+                                           neighbors.contains(where: { thumbnails[$0] == nil }) {
             PrefetchRequest(current: foreground, neighbors: neighbors)
         } else { nil }
-        Color.clear.aspectRatio(1, contentMode: .fit)
-            .overlay {
-                if usesGallery {
-                    gallery
-                } else {
-                    Button(action: open) {
-                        if let cover = content.images.first {
-                            if content.imageLed {
-                                image(cover)
-                            } else {
-                                VStack(spacing: 0) {
-                                    image(cover).clipShape(RoundedRectangle(cornerRadius: host.appearance.corners.card))
-                                    cardText(includesSummary: false).layoutPriority(1)
-                                }
-                            }
-                        } else {
-                            cardText(includesSummary: true)
-                        }
-                    }
-                    .accessibilityLabel("打开 \(note.displayTitle)")
-                }
+        Group {
+            if adaptiveWidth != nil {
+                cardContent(usesGallery: usesGallery, imageHeight: adaptiveImageHeight(for: cover))
+                    .frame(maxHeight: maximumCardHeight, alignment: .top)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Color.clear.aspectRatio(1, contentMode: .fit)
+                    .overlay { cardContent(usesGallery: usesGallery, imageHeight: nil) }
             }
+        }
             .buttonStyle(.plain)
             .background(host.appearance.card)
             .clipShape(RoundedRectangle(cornerRadius: host.appearance.corners.card))
             .onDisappear { isVisible = false }
             .onGeometryChange(for: Bool.self) { geometry in
-                guard let viewport = geometry.bounds(of: .scrollView(axis: .vertical)) else { return false }
+                guard waterfallState == nil, let viewport = geometry.bounds(of: .scrollView(axis: .vertical)) else { return false }
                 return !CGRect(origin: .zero, size: geometry.size).intersection(viewport).isEmpty
             } action: { visible in
                 isVisible = visible
             }
-            .task(id: ContentIdentity(hash: note.contentHash, preview: note.cardPreview, indexed: note.indexedCardContent)) {
-                let value: IOSCardContent
-                if let indexed = note.indexedCardContent { value = indexed }
-                else { value = await Task.detached(priority: .utility) { IOSCardContent.read(note) }.value }
-                if !Task.isCancelled {
-                    if value.images != content.images || value.imageLed != content.imageLed { slide = 0 }
-                    content = value
-                }
-            }
+            .onChange(of: content.images) { pageSelection.wrappedValue = 0 }
             .task(id: foreground, priority: .userInitiated) {
-                guard let foreground, !Task.isCancelled else { return }
-                let visibleSources = Set([foreground.source] + neighbors.map(\.source))
-                thumbnails = thumbnails.filter { visibleSources.contains($0.key) }
-                guard thumbnails[foreground.source]?.revision != foreground.revision else { return }
+                guard !Task.isCancelled else { return }
+                guard let foreground else {
+                    if !thumbnails.isEmpty { thumbnails.removeAll() }
+                    return
+                }
+                let visibleRequests = Set([foreground] + neighbors)
+                thumbnails = thumbnails.filter { visibleRequests.contains($0.key) }
+                guard thumbnails[foreground] == nil else { return }
                 await loadImage(foreground, priority: .userInitiated)
             }
             .task(id: prefetch, priority: .utility) {
@@ -673,27 +997,69 @@ private struct IOSNoteCard: View {
                 }
                 for neighbor in prefetch.neighbors {
                     guard !Task.isCancelled else { return }
-                    if thumbnails[neighbor.source]?.revision != neighbor.revision {
+                    if thumbnails[neighbor] == nil {
                         await loadImage(neighbor, priority: .utility)
                     }
                 }
             }
     }
 
+    private var minimumCardHeight: CGFloat? { host.gridColumns == 2 ? adaptiveWidth : nil }
+    private var maximumCardHeight: CGFloat? { minimumCardHeight.map { $0 * 16 / 9 } }
+
+    private func adaptiveImageHeight(for request: ImageRequest?) -> CGFloat? {
+        guard let width = adaptiveWidth else { return nil }
+        guard let request else { return width }
+        let measured = measuredCover?.request == request ? measuredCover?.size : nil
+        guard let size = measured ?? thumbnail(for: request.source)?.size, size.width > 0 else { return width }
+        let height = width * size.height / size.width
+        guard let maximumCardHeight else { return height }
+        return min(maximumCardHeight, max(width, height))
+    }
+
+    @ViewBuilder private func cardContent(usesGallery: Bool, imageHeight: CGFloat?) -> some View {
+        if usesGallery {
+            gallery.frame(height: imageHeight)
+        } else {
+            Button(action: open) {
+                if let cover = content.images.first {
+                    if content.imageLed {
+                        image(cover).frame(height: imageHeight)
+                    } else {
+                        VStack(spacing: 0) {
+                            image(cover)
+                                .frame(minHeight: minimumCardHeight ?? imageHeight,
+                                       idealHeight: imageHeight, maxHeight: imageHeight)
+                                .clipShape(RoundedRectangle(cornerRadius: host.appearance.corners.card))
+                            cardText(includesSummary: false).layoutPriority(1)
+                        }
+                    }
+                } else {
+                    cardText(includesSummary: true)
+                }
+            }
+            .accessibilityLabel("打开 \(note.displayTitle)")
+        }
+    }
+
     private func cardText(includesSummary: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(note.displayTitle)
                 .font(Font(IOSTypography.noteFont(host.appearance["headingFont"], size: titleSize, bold: true)))
-                .foregroundStyle(host.appearance.primaryText).lineLimit(3)
+                .foregroundStyle(host.appearance.primaryText).lineLimit(adaptiveWidth == nil ? 3 : nil)
                 .layoutPriority(1)
             if includesSummary && !content.text.isEmpty {
                 Text(content.text)
                     .font(Font(IOSTypography.noteFont(host.appearance["bodyFont"], size: summarySize)))
-                    .foregroundStyle(host.appearance.secondaryText).lineLimit(3)
+                    .lineSpacing(summaryLineSpacing)
+                    .foregroundStyle(host.appearance.secondaryText.opacity(0.84))
+                    .lineLimit(adaptiveWidth == nil ? 3 : nil)
             }
         }
+        .scaleEffect(contentCorrection, anchor: .topLeading)
         .padding(12)
-        .frame(maxWidth: .infinity, maxHeight: includesSummary ? .infinity : nil, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: includesSummary ? minimumCardHeight : nil,
+               maxHeight: includesSummary && adaptiveWidth == nil ? .infinity : nil, alignment: .topLeading)
         .contentShape(Rectangle())
     }
 
@@ -702,9 +1068,9 @@ private struct IOSNoteCard: View {
         let firstVisible = max(0, min(slide - visibleCount / 2, content.images.count - visibleCount))
         let fallback = [slide, slide - 1, slide + 1].lazy.compactMap { index -> UIImage? in
             guard let request = imageRequest(at: index) else { return nil }
-            return thumbnails[request.source]?.image
+            return thumbnail(for: request.source)
         }.first
-        return TabView(selection: $slide) {
+        return TabView(selection: pageSelection) {
             ForEach(Array(content.images.enumerated()), id: \.element) { index, raw in
                 Button(action: open) { image(raw, galleryFallback: fallback, inGallery: true) }
                     .accessibilityLabel("打开 \(note.displayTitle)")
@@ -713,6 +1079,10 @@ private struct IOSNoteCard: View {
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
+        .background {
+            if let fallback { cardImage(fallback) }
+        }
+        .clipped()
         .overlay(alignment: .bottom) {
             HStack(spacing: 4) {
                 ForEach(0..<visibleCount, id: \.self) { offset in
@@ -726,6 +1096,7 @@ private struct IOSNoteCard: View {
             .background {
                 Capsule().fill(.ultraThinMaterial).opacity(0.65)
             }
+            .scaleEffect(contentCorrection, anchor: .bottom)
             .padding(.bottom, 6)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -739,26 +1110,31 @@ private struct IOSNoteCard: View {
         return ImageRequest(source: source, revision: imageRevision)
     }
 
+    private func thumbnail(for source: ImageSource) -> UIImage? {
+        thumbnails[ImageRequest(source: source, revision: imageRevision)]
+            ?? host.vault?.cachedCardImage(path: source.notePath, target: source.target, revision: imageRevision)
+    }
+
     private func loadImage(_ request: ImageRequest, priority: TaskPriority) async {
         let source = request.source
         guard !Task.isCancelled, let vault = host.vault, vault.binding == source.binding else { return }
-        let link = MarkdownTarget.link(source.target)
-        let image = try? await vault.core.cardThumbnail(target: link.target, sourcePath: source.notePath, wiki: link.wiki,
-                                                        maxPixels: 600, expectedBinding: source.binding, priority: priority)
+        let image = await vault.cardImage(path: source.notePath, target: source.target, revision: request.revision, priority: priority)
         guard !Task.isCancelled, host.vault === vault, let image else { return }
-        thumbnails[source] = (request.revision, UIImage(cgImage: image))
+        if adaptiveWidth != nil, request == imageRequest(at: 0),
+           measuredCover?.request != request || measuredCover?.size != image.size {
+            measuredCover = (request, image.size)
+        }
+        thumbnails[request] = image
     }
 
     private func image(_ raw: String, galleryFallback: UIImage? = nil, inGallery: Bool = false) -> some View {
         let thumbnail = host.vault.flatMap { vault in
-            thumbnails[ImageSource(binding: vault.binding, notePath: note.relativePath, target: raw)]?.image
+            self.thumbnail(for: ImageSource(binding: vault.binding, notePath: note.relativePath, target: raw))
         }
-        return GeometryReader { geometry in
+        return Group {
             if let displayed = thumbnail ?? galleryFallback {
-                Image(uiImage: displayed).resizable().scaledToFill()
-                    .frame(width: geometry.size.width, height: geometry.size.height)
+                cardImage(displayed)
                     .blur(radius: thumbnail == nil ? 12 : 0, opaque: thumbnail == nil)
-                    .clipped()
             } else if inGallery && !host.appearance.minimal {
                 Color(uiColor: IOSSemanticColors.fillSubtle)
             } else {
@@ -766,6 +1142,17 @@ private struct IOSNoteCard: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+    }
+
+    private func cardImage(_ image: UIImage) -> some View {
+        GeometryReader { geometry in
+            // Crop at the displayed aspect ratio before the card's outer transform.
+            Image(uiImage: image).resizable().scaledToFill()
+                .frame(width: geometry.size.width / contentCorrection.width,
+                       height: geometry.size.height / contentCorrection.height)
+                .clipped()
+                .scaleEffect(contentCorrection, anchor: .topLeading)
+        }
     }
 }
 

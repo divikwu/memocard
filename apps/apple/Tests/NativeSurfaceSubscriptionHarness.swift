@@ -96,6 +96,7 @@ enum NativeSurfaceSubscriptionProbe {
         }
         print("NATIVE_SURFACE_PROBE_STAGE publishers-complete")
         #if !SURFACE_SUBSCRIPTION_BASELINE
+        verifyCollectionUpdates()
         let fieldChanges = await verifyFieldsAndLifecycle()
         print("NATIVE_SURFACE_PROBE_STAGE fields-complete count=\(fieldChanges)")
         await verifyPresentation()
@@ -134,6 +135,29 @@ enum NativeSurfaceSubscriptionProbe {
     }
 
     #if !SURFACE_SUBSCRIPTION_BASELINE
+    private static func verifyCollectionUpdates() {
+        let layout = WaterfallLayout()
+        let view = UICollectionView(frame: CGRect(x: 0, y: 0, width: 390, height: 800), collectionViewLayout: layout)
+        let ids = (0..<20).map(String.init)
+        layout.update(ids: ids, changed: [], home: false, headerHeight: 60, footer: false, reset: true)
+        layout.prepare()
+        precondition(layout.cards(in: view.bounds).count > 2)
+        layout.update(ids: ["17", "1"], changed: [], home: false, headerHeight: 60, footer: false, reset: false)
+        precondition(layout.cards(in: view.bounds).map(\.indexPath.item) == [0, 1])
+        layout.update(ids: [], changed: [], home: false, headerHeight: 60, footer: false, reset: false)
+        precondition(layout.cards(in: view.bounds).isEmpty)
+        layout.update(ids: ids, changed: [], home: false, headerHeight: 60, footer: false, reset: false)
+        precondition(layout.frame(for: "17") != nil)
+
+        let note = IOSNote(id: "image-note", body: "![cover](cover.jpg)\n\nSome text", relativePath: "note.md",
+                           contentHash: "hash", createdAt: "", updatedAt: "", title: "Cover", tags: [],
+                           cardPreview: nil, contentTypeOverride: "image")
+        let summary = note.cardSummary
+        precondition(summary.body.isEmpty && summary.cardPreview == nil && summary.contentHash == note.contentHash)
+        precondition(summary.indexedCardContent == IOSCardContent.read(note) && summary.indexedCardContent?.images == ["cover.jpg"])
+        precondition(summary.cardSummary.indexedCardContent == summary.indexedCardContent)
+    }
+
     private static func verifyFieldsAndLifecycle() async -> Int {
         let host = NativeHost(previewSurfaces: [:])
         let slot = host.nativeSurfaceStore.state(for: "probe")
@@ -584,7 +608,15 @@ enum NativeSurfaceSubscriptionProbe {
         let model = NativeMainChromePreviewModel()
         precondition(model.surface.titleMenu?.first(where: { $0.selected == true })?.id == "list")
         model.host.nativeAction(model.surface, "cards")
-        precondition(model.layout == "cards" && model.surface.titleMenu?.first(where: { $0.selected == true })?.id == "cards")
+        precondition(model.layout == "cards" && model.host.layout == "cards"
+                     && model.surface.titleMenu?.first(where: { $0.selected == true })?.id == "cards")
+        let defaults = UserDefaults.standard
+        let savedColumns = defaults.integer(forKey: "ios.collection.gridColumns")
+        let savedAdaptive = defaults.bool(forKey: "ios.collection.adaptiveGridHeight")
+        model.host.gridColumns = savedColumns == 1 ? 2 : 1
+        model.host.adaptiveGridHeight = !savedAdaptive
+        precondition(defaults.integer(forKey: "ios.collection.gridColumns") == savedColumns
+                     && defaults.bool(forKey: "ios.collection.adaptiveGridHeight") == savedAdaptive)
         checks += 1
         model.openNote()
         precondition(model.isDetail && model.surface.leading?.id == "back" && model.surface.titleMenu == nil && model.layout == "cards")

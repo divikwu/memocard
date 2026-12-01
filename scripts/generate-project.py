@@ -60,7 +60,7 @@ def configs(name, target=None):
     return add(name+'configlist','XCConfigurationList',buildConfigurations=configs,defaultConfigurationIsVisible='0',defaultConfigurationName='Release')
 
 ios_names=['MemoCardApp.swift','VaultPresenter.swift','NativeChrome.swift','NativeSettingsPage.swift','NativeCollectionFilters.swift','NativeSurfaceState.swift','NativeSidebar.swift','NativeDesignedPanel.swift','NativeSurfacePreview.swift','DesignTokens.generated.swift','SidebarPreviewPalette.generated.swift',
-    'IOSNoteBlocks.swift','IOSBlockEditor.swift','IOSBlockText.swift','IOSMarkdown.swift','IOSVault.swift','IOSWorkspace.swift','IOSPanels.swift','IOSCaptureTagInput.swift','IOSLibraryViews.swift','IOSEditor.swift','IOSProperties.swift','IOSPropertyOptions.swift','IOSTags.swift','IOSAppearance.swift']
+    'IOSNoteBlocks.swift','IOSBlockEditor.swift','IOSBlockText.swift','IOSMarkdown.swift','IOSVault.swift','IOSWorkspace.swift','IOSPanels.swift','IOSCaptureTagInput.swift','IOSLibraryViews.swift','IOSWaterfallCollection.swift','IOSEditor.swift','IOSProperties.swift','IOSPropertyOptions.swift','IOSTags.swift','IOSAppearance.swift']
 service_shared_names=['LocalReadServer.swift','MCPAuthorization.swift']
 source_refs={n:add('src'+n,'PBXFileReference',lastKnownFileType='sourcecode.swift',path=n,sourceTree='<group>') for n in ios_names+service_shared_names}
 sources=add('Sources','PBXGroup',path='Sources',sourceTree='<group>',children=list(source_refs.values()))

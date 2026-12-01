@@ -5055,7 +5055,7 @@
         },
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 997
+          "line": 1384
         },
         {
           "source": "apps/apple/Sources/IOSPropertyOptions.swift",
@@ -5069,7 +5069,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 895
+          "line": 1282
         }
       ]
     },
@@ -5161,7 +5161,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/NativeChrome.swift",
-          "line": 1267
+          "line": 1273
         }
       ]
     },
@@ -5195,7 +5195,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 691
+          "line": 1053
         }
       ]
     },
@@ -5205,11 +5205,11 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 518
+          "line": 828
         },
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 686
+          "line": 1048
         }
       ]
     },
@@ -5229,11 +5229,11 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 361
+          "line": 670
         },
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 412
+          "line": 721
         },
         {
           "source": "apps/apple/Sources/IOSTags.swift",
@@ -5315,7 +5315,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 194
+          "line": 502
         },
         {
           "source": "apps/apple/Sources/NativeCollectionFilters.swift",
@@ -5340,6 +5340,16 @@
         {
           "source": "apps/apple/Sources/NativeDesignedPanel.swift",
           "line": 490
+        }
+      ]
+    },
+    {
+      "property": "lineSpacing",
+      "value": "summaryLineSpacing",
+      "locations": [
+        {
+          "source": "apps/apple/Sources/IOSLibraryViews.swift",
+          "line": 1054
         }
       ]
     }

@@ -402,7 +402,7 @@ struct NativeDesignedPanel: View {
                     Menu {
                         ForEach(actions) { item in
                             Button { tagInput.endEditing(); send(item.id) } label: {
-                                Label(item.title, systemImage: item.id == "continue" ? "arrow.up.right" : item.id == "drafts" ? "folder" : "arrow.clockwise")
+                                Label(item.title, systemImage: item.icon ?? (item.id == "continue" ? "arrow.up.right" : item.id == "drafts" ? "folder" : "arrow.clockwise"))
                             }.disabled(item.disabled == true)
                         }
                     } label: { Image(systemName: "ellipsis").font(.system(size: 20)).frame(width: 44, height: 44) }

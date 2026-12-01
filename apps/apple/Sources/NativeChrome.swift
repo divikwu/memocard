@@ -427,7 +427,9 @@ private struct NativeMainChrome: View {
                                             }
                                             .accessibilityLabel("筛选笔记")
                                             .accessibilityValue(tagCount > 0 ? "已选 \(tagCount) 个标签" : "已选 \(host.quickFilter == nil ? 0 : 1) 项")
-                                            NativePageMenu(host: host, chrome: chrome, hitSize: 44) { EmptyView() }
+                                            NativePageMenu(host: host, chrome: chrome, hitSize: 44) {
+                                                NativeCollectionLayoutMenu(host: host, chrome: chrome)
+                                            }
                                         }
                                         .labelStyle(.iconOnly)
                                         .buttonStyle(.plain)
@@ -435,7 +437,11 @@ private struct NativeMainChrome: View {
                                     }
                                     .frame(width: 88, height: 44)
                                 } else {
-                                    NativePageMenu(host: host, chrome: chrome) { EmptyView() }
+                                    NativePageMenu(host: host, chrome: chrome) {
+                                        if host.page == .home || host.page == .notes {
+                                            NativeCollectionLayoutMenu(host: host, chrome: chrome)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1283,6 +1289,40 @@ private struct NativeToolbarButtonPair<Content: View>: UIViewRepresentable {
     func updateUIView(_ view: UIView, context: Context) { (view as? UIContentView)?.configuration = configuration }
 }
 
+private struct NativeCollectionLayoutMenu: View {
+    @ObservedObject var host: NativeHost
+    let chrome: NativeSurface
+
+    var body: some View {
+        Section("布局") {
+            Picker("布局", selection: Binding(get: { host.layout }, set: { host.nativeAction(chrome, $0) })) {
+                Label("网格", systemImage: "square.grid.2x2").tag("cards")
+                Label("列表", systemImage: "list.bullet").tag("list")
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        }
+        if host.layout == "cards" {
+            Menu("网格列数") {
+                Picker("网格列数", selection: $host.gridColumns) {
+                    Text("1").tag(1)
+                    Text("2").tag(2)
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+            Menu("尺寸") {
+                Picker("尺寸", selection: $host.adaptiveGridHeight) {
+                    Text("固定高度").tag(false)
+                    Text("自适应高度").tag(true)
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+        }
+    }
+}
+
 struct NativePageMenu<Content: View>: View {
     let host: NativeHost
     let chrome: NativeSurface
@@ -1300,6 +1340,7 @@ struct NativePageMenu<Content: View>: View {
                 .frame(minWidth: hitSize, minHeight: hitSize).contentShape(Rectangle())
         }
         .tint(host.appearance.primaryIcon)
+        .menuOrder(.fixed)
         .accessibilityLabel("页面操作")
     }
 }

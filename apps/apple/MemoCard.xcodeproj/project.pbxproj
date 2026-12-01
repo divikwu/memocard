@@ -125,6 +125,12 @@
 			"path" = "IOSLibraryViews.swift";
 			"sourceTree" = "<group>";
 		};
+		"CFB7DF76FC7AB27D8F182A71" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "IOSWaterfallCollection.swift";
+			"sourceTree" = "<group>";
+		};
 		"E76F848A7915B3AF74D18E4B" = {
 			"isa" = "PBXFileReference";
 			"lastKnownFileType" = "sourcecode.swift";
@@ -192,6 +198,7 @@
 				"0F89F7DF6750C8D0C3FE10E1",
 				"EF9DAFA91FB9DD2DE53F6E0C",
 				"9B411E35E0B54BBCF01AAAC6",
+				"CFB7DF76FC7AB27D8F182A71",
 				"E76F848A7915B3AF74D18E4B",
 				"8A9247500DD3F423C37BC011",
 				"21F964A5DD88010900C83DCC",
@@ -380,6 +387,10 @@
 			"isa" = "PBXBuildFile";
 			"fileRef" = "9B411E35E0B54BBCF01AAAC6";
 		};
+		"1CE1A3C5FABD3797B38185BE" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "CFB7DF76FC7AB27D8F182A71";
+		};
 		"ED003A66FE1DB6ED7941AEB4" = {
 			"isa" = "PBXBuildFile";
 			"fileRef" = "E76F848A7915B3AF74D18E4B";
@@ -451,6 +462,7 @@
 				"B9620E2D0AAC85202949261E",
 				"A024D294B2CD6901B6FF340E",
 				"547B5579E7A417BF15EFA8FF",
+				"1CE1A3C5FABD3797B38185BE",
 				"ED003A66FE1DB6ED7941AEB4",
 				"6E6369EE7EA7FE313FA11528",
 				"27DD9987372DCF234170E8DD",

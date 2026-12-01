@@ -28,13 +28,20 @@ def select_device():
     runtimes = json.loads(phase("list-runtimes", ["xcrun", "simctl", "list", "runtimes", "--json"], 180, capture=True))["runtimes"]
     devices = json.loads(phase("list-devices", ["xcrun", "simctl", "list", "devices", "available", "--json"], 30, capture=True))["devices"]
     runtimes = sorted((runtime for runtime in runtimes if runtime.get("isAvailable") and ".iOS-" in runtime["identifier"]), key=lambda runtime: tuple(map(int, runtime["version"].split("."))), reverse=True)
+    phone_types = {kind["identifier"] for runtime in runtimes for kind in runtime.get("supportedDeviceTypes", []) if kind.get("productFamily") == "iPhone"}
+
+    def is_phone(device):
+        if phone_types and device.get("deviceTypeIdentifier"):
+            return device["deviceTypeIdentifier"] in phone_types
+        return device["name"].startswith("iPhone")
+
     for runtime in runtimes:
-        booted = next((device for device in devices.get(runtime["identifier"], []) if device["name"].startswith("iPhone") and device["state"] == "Booted"), None)
+        booted = next((device for device in devices.get(runtime["identifier"], []) if is_phone(device) and device["state"] == "Booted"), None)
         if booted:
             return booted["udid"], False
     for runtime in runtimes:
         phones = [device for device in runtime.get("supportedDeviceTypes", []) if device.get("productFamily") == "iPhone"]
-        existing = [device for device in devices.get(runtime["identifier"], []) if device["name"].startswith("iPhone")]
+        existing = [device for device in devices.get(runtime["identifier"], []) if is_phone(device)]
         if existing:
             existing.sort(key=lambda device: device["state"] != "Booted")
             return existing[0]["udid"], False

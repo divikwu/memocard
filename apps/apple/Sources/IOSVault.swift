@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 import MemoCardCore
 
 struct IOSNote: Codable, Identifiable {
@@ -13,6 +13,12 @@ struct IOSNote: Codable, Identifiable {
         let text: String?
     }
     var displayTitle: String { title?.isEmpty == false ? title! : "新内容" }
+
+    var cardSummary: Self {
+        Self(id: id, body: "", relativePath: relativePath, contentHash: contentHash, createdAt: createdAt,
+             updatedAt: updatedAt, title: title, tags: tags, cardPreview: nil, contentTypeOverride: contentTypeOverride,
+             indexedCardContent: indexedCardContent ?? IOSCardContent.read(self))
+    }
 }
 
 struct IOSPage: Decodable {
@@ -54,12 +60,7 @@ struct IOSHomeIndex: Codable {
     }
 
     static func encode(scope: String, status: IOSStatus, page: IOSPage) -> Data? {
-        let notes = page.notes.map { note in
-            IOSNote(id: note.id, body: "", relativePath: note.relativePath, contentHash: note.contentHash,
-                    createdAt: note.createdAt, updatedAt: note.updatedAt, title: note.title, tags: note.tags,
-                    cardPreview: nil, contentTypeOverride: nil, indexedCardContent: IOSCardContent.read(note))
-        }
-        return try? JSONEncoder().encode(Self(scope: scope, status: status, notes: notes))
+        try? JSONEncoder().encode(Self(scope: scope, status: status, notes: page.notes.map(\.cardSummary)))
     }
 }
 
@@ -116,6 +117,11 @@ final class IOSVault {
     let core: VaultStore
     let binding = UUID()
     let url: URL
+    private let cardImages: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 32 * 1024 * 1024
+        return cache
+    }()
     @MainActor var homeIndexScope: String?
     @MainActor var startupReconciliation: Task<IOSStatus, Error>?
     @MainActor var changedDuringStartupReconciliation = false
@@ -150,11 +156,38 @@ final class IOSVault {
             operation: operation, params: JSONSerialization.data(withJSONObject: params), expectedBinding: binding)
         return try JSONDecoder().decode(T.self, from: data)
     }
-    func notePage(_ filters: [String: Any]) async throws -> IOSPage {
+    func notePage(_ filters: [String: Any], prepareCards: Bool = true) async throws -> IOSPage {
         var params = filters
         params["limit"] = 50
         params["includeCardPreview"] = true
-        return try await read("queryNotes", params)
+        var page: IOSPage = try await read("queryNotes", params)
+        if prepareCards {
+            for index in page.notes.indices {
+                try Task.checkCancellation()
+                page.notes[index] = page.notes[index].cardSummary
+            }
+        }
+        return page
+    }
+
+    private func cardImageKey(path: String, target: String, revision: Int) -> NSString {
+        "\(revision)\u{0}\(path)\u{0}\(target)" as NSString
+    }
+
+    func cachedCardImage(path: String, target: String, revision: Int) -> UIImage? {
+        cardImages.object(forKey: cardImageKey(path: path, target: target, revision: revision))
+    }
+
+    func cardImage(path: String, target: String, revision: Int, priority: TaskPriority) async -> UIImage? {
+        if let cached = cachedCardImage(path: path, target: target, revision: revision) { return cached }
+        let link = MarkdownTarget.link(target)
+        guard let image = try? await core.cardThumbnail(target: link.target, sourcePath: path, wiki: link.wiki,
+                                                       maxPixels: 600, expectedBinding: binding, priority: priority),
+              !Task.isCancelled else { return nil }
+        let decoded = UIImage(cgImage: image)
+        cardImages.setObject(decoded, forKey: cardImageKey(path: path, target: target, revision: revision),
+                             cost: image.bytesPerRow * image.height)
+        return decoded
     }
 
     func directoryDetails() async throws -> (tags: [IOSTag], preferences: IOSTagPreferences, pins: IOSPins) {
