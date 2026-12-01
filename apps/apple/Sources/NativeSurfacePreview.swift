@@ -40,6 +40,7 @@ final class NativeMainChromePreviewModel: ObservableObject {
 
     private func publish() {
         let busy = scenario == .busy
+        if host.layout != layout { host.layout = layout }
         host.nativeSurfaceStore.update(NativeSurface(id: "chrome", instance: "preview-main-chrome-\(generation)", kind: "chrome", title: isDetail ? "笔记" : "主页", busy: busy,
             theme: dark ? "dark" : "light", palette: dark ? SidebarPreviewPalette.dark : SidebarPreviewPalette.light,
             leading: NativeAction(id: isDetail ? "back" : "navigation", title: isDetail ? "返回" : "导航", icon: isDetail ? "chevron.left" : "sidebar.left"),

@@ -102,7 +102,7 @@ struct IOSProductText: ViewModifier {
     }
 }
 
-struct IOSAppearance {
+struct IOSAppearance: Equatable {
     static let typography = ["measure", "flow"]
     private static let choices: [(String, String, [(String, String)])] = [
         ("interfaceTheme", "界面主题", [("minimal", "轻简"), ("classic", "经典")]),

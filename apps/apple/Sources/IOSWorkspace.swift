@@ -26,7 +26,7 @@ enum IOSSearchScope: String, CaseIterable {
     }
 }
 
-enum IOSCollectionQuery: Equatable {
+enum IOSCollectionQuery: Hashable {
     case home(pinned: Bool)
     case notes(tags: [String], filter: String?)
 
@@ -71,6 +71,7 @@ final class NativeHost: ObservableObject {
         var previewAction: ((NativeSurface, String, String?) -> Void)?
         init(previewSurfaces: [String: NativeSurface]) {
             isPreview = true
+            layoutDefaults = nil
             for item in previewSurfaces.values { nativeSurfaceStore.update(item) }
         }
     #endif
@@ -79,13 +80,25 @@ final class NativeHost: ObservableObject {
     @Published var status: IOSStatus?
     private(set) var overflowPage: LibraryPage = .tags
     @Published var page: LibraryPage = .home
-    @Published var result = IOSPage()
+    private(set) var collectionResultVersion = 0
+    @Published var result = IOSPage() {
+        didSet { collectionResultVersion &+= 1 }
+    }
     private(set) var resultQuery: IOSCollectionQuery?
     private var recentPages: [(query: IOSCollectionQuery, page: IOSPage)] = []
     @Published private var collectionSkeletonSince: ContinuousClock.Instant?
     var showCollectionSkeleton: Bool { collectionSkeletonSince != nil }
 
-    private var collectionQuery: IOSCollectionQuery? {
+    private var homeScroll = IOSCollectionScrollPosition()
+    private var notesScroll = IOSCollectionScrollPosition()
+    var collectionScroll: IOSCollectionScrollPosition { page == .home ? homeScroll : notesScroll }
+    var departingHeaderOffset: CGFloat {
+        // Keep the outgoing header at its screen position when the other tab restores its scroll.
+        let previous = page == .home ? notesScroll : homeScroll
+        return collectionScroll.distanceFromTop - previous.distanceFromTop
+    }
+
+    var collectionQuery: IOSCollectionQuery? {
         switch page {
         case .home: .home(pinned: homePinned)
         case .notes: .notes(tags: selectedTags.sorted(), filter: quickFilter)
@@ -113,7 +126,14 @@ final class NativeHost: ObservableObject {
     private var creatingVault = false
     let pickerTypes: [UTType] = [.folder]
     @Published var appearance = IOSAppearance()
+    private var layoutDefaults: UserDefaults? = .standard
     @Published var layout = UserDefaults.standard.string(forKey: "ios.collection.layout") ?? "cards"
+    @Published var gridColumns = UserDefaults.standard.integer(forKey: "ios.collection.gridColumns") == 1 ? 1 : 2 {
+        didSet { layoutDefaults?.set(gridColumns, forKey: "ios.collection.gridColumns") }
+    }
+    @Published var adaptiveGridHeight = UserDefaults.standard.bool(forKey: "ios.collection.adaptiveGridHeight") {
+        didSet { layoutDefaults?.set(adaptiveGridHeight, forKey: "ios.collection.adaptiveGridHeight") }
+    }
     @Published var revision = 0
     var tagChangeAttempts: [String: Set<String>] = [:]
     var changingTag = false
@@ -136,6 +156,7 @@ final class NativeHost: ObservableObject {
     private var searchRequest = UUID()
     private var pendingSearch: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
+    private var allNotesWarmup: Task<IOSPage, Error>?
     private var homeIndexWrite: Task<Void, Never>?
     private var refreshID = UUID()
     var bookmarks: [IOSBookmark] {
@@ -251,6 +272,7 @@ final class NativeHost: ObservableObject {
         pins = details.pins
         showRecentHomePage(firstPage)
         revision += 1
+        warmAllNotes(in: candidate)
         persistHomeIndex(in: candidate, status: info, page: firstPage)
         if changedDuringOpen { refresh(debounce: true) }
         try await restorePendingCapture(in: candidate)
@@ -296,10 +318,14 @@ final class NativeHost: ObservableObject {
     private func resetLibraryViews() {
         refreshTask?.cancel()
         homeIndexWrite?.cancel()
+        allNotesWarmup?.cancel()
+        allNotesWarmup = nil
         vault?.startupReconciliation?.cancel()
         pendingSearch?.cancel()
         listRequest = UUID()
         resultQuery = nil
+        homeScroll = IOSCollectionScrollPosition()
+        notesScroll = IOSCollectionScrollPosition()
         recentPages.removeAll()
         collectionSkeletonSince = nil
         editRequest = UUID()
@@ -378,13 +404,20 @@ final class NativeHost: ObservableObject {
             preferences = details.preferences
             pins = details.pins
             revision += 1
-            recentPages.removeAll()
+            allNotesWarmup?.cancel()
+            allNotesWarmup = nil
+            // Startup collection reads already wait for this reconciliation.
+            let reuseStartupPages = reconciled != nil && !vault.changedDuringStartupReconciliation
+            if !reuseStartupPages { recentPages.removeAll() }
             if collectionQuery == .home(pinned: false) { showRecentHomePage(firstPage) }
             else {
-                rememberFirstPage(firstPage, for: .home(pinned: false))
-                await loadNotes()
+                rememberPage(firstPage, for: .home(pinned: false))
+                if !reuseStartupPages || (!collectionMatchesSelection && !loading) {
+                    await loadNotes()
+                }
             }
             guard self.vault === vault, refreshID == request, !Task.isCancelled else { return }
+            warmAllNotes(in: vault)
             persistHomeIndex(in: vault, status: info, page: firstPage)
             if startup != nil { try await restorePendingCapture(in: vault) }
             if overlay == "search" { await loadSearch() }
@@ -396,10 +429,11 @@ final class NativeHost: ObservableObject {
 
     private func showRecentHomePage(_ page: IOSPage) {
         let query = IOSCollectionQuery.home(pinned: false)
+        homeScroll.select(query)
         listRequest = UUID()
         loading = false
         collectionSkeletonSince = nil
-        rememberFirstPage(page, for: query)
+        rememberPage(page, for: query)
         resultQuery = query
         result = page
     }
@@ -421,20 +455,66 @@ final class NativeHost: ObservableObject {
             try? data.write(to: url, options: .atomic)
         }
     }
-    private func rememberFirstPage(_ page: IOSPage, for query: IOSCollectionQuery) {
+    private func warmAllNotes(in vault: IOSVault) {
+        let query = IOSCollectionQuery.notes(tags: [], filter: nil)
+        guard collectionQuery != query, !recentPages.contains(where: { $0.query == query }) else { return }
+        let generation = revision
+        allNotesWarmup = Task(priority: .utility) {
+            defer {
+                if self.vault === vault && revision == generation { allNotesWarmup = nil }
+            }
+            let page = try await vault.notePage(query.parameters)
+            try Task.checkCancellation()
+            if self.vault === vault && revision == generation {
+                rememberPage(page, for: query)
+                if layout != "list" {
+                    Task(priority: .utility) {
+                        for note in page.notes.prefix(3 * gridColumns) {
+                            guard self.vault === vault, revision == generation else { return }
+                            if let cover = note.indexedCardContent?.images.first {
+                                _ = await vault.cardImage(path: note.relativePath, target: cover, revision: generation, priority: .utility)
+                            }
+                        }
+                    }
+                }
+            }
+            return page
+        }
+    }
+
+    private func rememberPage(_ page: IOSPage, for query: IOSCollectionQuery) {
         recentPages.removeAll { $0.query == query }
         recentPages.append((query, page))
         if recentPages.count > 8 { recentPages.removeFirst() }
     }
 
-    func reloadCollectionSelection() {
+    func removeDeletedNoteFromLists(_ id: String) {
+        allNotesWarmup?.cancel()
+        allNotesWarmup = nil
+        listRequest = UUID()
+        loading = false
+        collectionSkeletonSince = nil
+        recentPages.removeAll()
+        result.notes.removeAll { $0.id == id }
+        searchPage.notes.removeAll { $0.id == id }
+    }
+
+    func reloadCollectionSelection(keepingResults: Bool = false) {
         let selection = UUID()
         listRequest = selection
         collectionSkeletonSince = nil
         if let query = collectionQuery, vault != nil {
-            if resultQuery != query, let cached = recentPages.first(where: { $0.query == query }) {
+            collectionScroll.select(query)
+            if let cached = recentPages.first(where: { $0.query == query }) {
                 resultQuery = query
                 result = cached.page
+                loading = false
+                render()
+                return
+            }
+            if !keepingResults {
+                resultQuery = nil
+                result = IOSPage()
             }
             loading = true
             Task {
@@ -457,7 +537,7 @@ final class NativeHost: ObservableObject {
         let request = UUID()
         listRequest = request
         loading = true
-        let skeletonDelay = resultQuery == query ? nil : Task {
+        let skeletonDelay = resultQuery == query || !result.notes.isEmpty ? nil : Task {
             try await Task.sleep(for: .milliseconds(200))
             if listRequest == request, collectionQuery == query, collectionSkeletonSince == nil {
                 collectionSkeletonSince = .now
@@ -471,21 +551,29 @@ final class NativeHost: ObservableObject {
             }
         }
         do {
-            var next = try await vault.notePage(params)
+            var next: IOSPage
+            if !more, query == .notes(tags: [], filter: nil), let warmup = allNotesWarmup {
+                next = try await warmup.value
+            } else {
+                next = try await vault.notePage(params)
+            }
             skeletonDelay?.cancel()
             if listRequest == request, let shownAt = collectionSkeletonSince {
-                try? await Task.sleep(until: shownAt.advanced(by: .milliseconds(180)), clock: .continuous)
+                try await Task.sleep(until: shownAt.advanced(by: .milliseconds(180)), clock: .continuous)
             }
+            try Task.checkCancellation()
             guard self.vault === vault, request == listRequest, collectionQuery == query else { return }
             if more { next.notes = result.notes + next.notes }
-            else { rememberFirstPage(next, for: query) }
+            rememberPage(next, for: query)
             resultQuery = query
             result = next
             render()
+        } catch is CancellationError {
+            return
         } catch let e as VaultError where more && e.code == "STALE_CURSOR" {
-            if listRequest == request { await loadNotes() }
+            if !Task.isCancelled, listRequest == request { await loadNotes() }
         } catch {
-            if self.vault === vault, listRequest == request, collectionQuery == query {
+            if !Task.isCancelled, self.vault === vault, listRequest == request, collectionQuery == query {
                 problem = error.localizedDescription
             }
         }
@@ -534,7 +622,7 @@ final class NativeHost: ObservableObject {
         searchLoading = true
         render()
         do {
-            var next = try await vault.notePage(params)
+            var next = try await vault.notePage(params, prepareCards: false)
             guard self.vault === vault, overlay == "search", request == searchRequest, searchQuery == query else { return }
             if more { next.notes = searchPage.notes + next.notes }
             searchPage = next
@@ -552,15 +640,22 @@ final class NativeHost: ObservableObject {
     func run(_ work: @escaping @MainActor () async throws -> Void) {
         Task { do { try await work() } catch { problem = error.localizedDescription } }
     }
-    func navigate(_ next: LibraryPage, tag: String? = nil) {
-        present(nil)
+    func navigate(_ next: LibraryPage, tag: String? = nil, keepNotesFilters: Bool = false) {
+        let changingPage = page != next
+        let switchingTabs = changingPage && collectionQuery != nil && (next == .home || next == .notes)
+        let origins = switchingTabs && tag == nil && vault != nil && collectionMatchesSelection && !UIAccessibility.isReduceMotionEnabled
+            ? collectionScroll.departureFrames() : nil
+        if changingPage, collectionQuery != nil { collectionScroll.capture() }
+        if overlay == nil { editRequest = UUID() }
+        else { present(nil) }
         if [.tags, .calendar, .settings].contains(next) { overflowPage = next }
         page = next
-        if next == .notes {
+        if next == .notes && !keepNotesFilters {
             selectedTags = tag.map { [$0] } ?? []
             quickFilter = nil
         }
         reloadCollectionSelection()
+        if changingPage, collectionQuery != nil { collectionScroll.prepareArrival(from: origins) }
     }
     func present(_ id: String?) {
         editRequest = UUID()

@@ -18,7 +18,6 @@ extension NativeHost {
         ]
         let quickCapture = NativeAction(id: "capture", title: capture?.nonempty == true ? "继续未完成的记录…" : "记下此刻的想法…",
                                         icon: "plus", badge: capture?.nonempty == true ? 1 : nil, disabled: !available)
-        let newNote = NativeAction(id: "new", title: "新建笔记", icon: "square.and.pencil", disabled: !available)
         let refresh = NativeAction(id: "refresh", title: "刷新笔记库", icon: "arrow.clockwise", disabled: !available)
         let drafts = NativeAction(id: "drafts", title: "草稿", icon: "doc.badge.clock", disabled: !available)
         let settings = NativeAction(id: "settings", title: "设置", icon: "gearshape")
@@ -33,17 +32,19 @@ extension NativeHost {
         } else if [.home, .notes, .tags].contains(page) {
             sections.append(NativeSection(id: "library-menu", actions: [
                 NativeAction(id: "vault", title: "切换笔记库", icon: "arrow.left.arrow.right"),
-                refresh, settings,
+                refresh, settings, drafts,
                 NativeAction(id: "trash", title: "垃圾箱", icon: "trash", disabled: !available),
             ]))
-            let isTagDirectory = page == .tags
-            let nextLayout = layout == "cards"
-                ? NativeAction(id: "list", title: "以列表形式查看", icon: "list.bullet")
-                : NativeAction(id: "cards", title: isTagDirectory ? "以标签形式显示" : "以网格形式查看", icon: isTagDirectory ? "tag" : "square.grid.2x2")
-            menu = isTagDirectory ? [nextLayout] : [nextLayout, newNote, drafts]
+            if page == .tags {
+                menu = [layout == "cards"
+                    ? NativeAction(id: "list", title: "以列表形式查看", icon: "list.bullet")
+                    : NativeAction(id: "cards", title: "以标签形式显示", icon: "tag")]
+            } else {
+                menu = []
+            }
         } else {
             menu = [
-                newNote, refresh, NativeAction(id: "vault", title: "笔记库", icon: "folder"), drafts,
+                refresh, NativeAction(id: "vault", title: "笔记库", icon: "folder"),
                 NativeAction(id: "trash", title: "回收站", icon: "trash", disabled: !available), settings,
             ]
         }
@@ -142,8 +143,11 @@ extension NativeHost {
     func selectNoteType(_ id: String) {
         let next = id == "all" ? nil : id
         guard next != quickFilter else { return }
+        let animate = page == .notes && overlay == nil && !UIAccessibility.isReduceMotionEnabled
+        let origins = animate ? collectionScroll.departureFrames() : nil
         quickFilter = next
-        reloadCollectionSelection()
+        reloadCollectionSelection(keepingResults: page == .notes)
+        if let origins { collectionScroll.prepareArrival(from: origins) }
     }
 
     var filterSurface: NativeSurface {
@@ -248,7 +252,8 @@ extension NativeHost {
                         + images.map { NativeAction(id: "remove-image:" + $0.path, title: "移除图片", imagePath: $0.path) }),
                 NativeSection(
                     id: "more",
-                    actions: [NativeAction(id: "continue", title: "切换为页面"), NativeAction(id: "drafts", title: "保留草稿")]),
+                    actions: [NativeAction(id: "continue", title: "切换为页面"), NativeAction(id: "drafts", title: "保留草稿")]
+                        + (capture?.nonempty == true ? [NativeAction(id: "new", title: "另建笔记", icon: "square.and.pencil")] : [])),
             ],
             primary: NativeAction(id: "record", title: "记录", disabled: busy || capture?.canRecord != true))
     }
@@ -352,7 +357,7 @@ extension NativeHost {
             }
             present("capture")
         case "home": navigate(.home)
-        case "notes": navigate(.notes)
+        case "notes": navigate(.notes, keepNotesFilters: surface.id == "chrome")
         case "tags": navigate(.tags)
         case "calendar": navigate(.calendar)
         case "settings": navigate(.settings)
@@ -363,7 +368,6 @@ extension NativeHost {
             layout = action
             UserDefaults.standard.set(action, forKey: "ios.collection.layout")
             render()
-        case "new": run { try await self.edit() }
         case "save":
             run {
                 try await self.editor?.flush()
@@ -384,6 +388,8 @@ extension NativeHost {
                 try await editor.flush()
                 guard let hash = editor.hash else { return }
                 _ = try await editor.vault.object("deleteNote", ["id": editor.id, "baseHash": hash])
+                guard self.vault === editor.vault else { return }
+                self.removeDeletedNoteFromLists(editor.id)
                 if self.editor === editor { self.exitEditor() }
             }
         default:
@@ -402,7 +408,7 @@ extension NativeHost {
     private func captureAction(_ action: String, _ value: String?, session: IOSEditSession) {
         switch action {
         case "text": session.body = value ?? ""
-        case "close", "drafts", "continue", "record":
+        case "close", "drafts", "continue", "record", "new":
             busy = true
             render()
             run {
@@ -416,7 +422,13 @@ extension NativeHost {
                 } else {
                     try await session.protect()
                 }
+                if action == "new" {
+                    guard self.capture === session, self.vault === session.vault else { return }
+                    try await self.edit()
+                    return
+                }
                 if action == "continue" {
+                    if self.page == .notes, session.inheritedTags.isEmpty { session.inheritedTags = self.selectedTags }
                     session.integrateAttachments()
                     session.autoCommit = true
                     self.editor = session

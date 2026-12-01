@@ -16,6 +16,20 @@ spec.loader.exec_module(probe)
 
 
 class EnvironmentTests(unittest.TestCase):
+    def test_discovery_prefers_a_running_renamed_iphone(self):
+        runtime = "com.apple.iOS-27"
+        runtimes = {"runtimes": [{"isAvailable": True, "identifier": runtime, "version": "27.0",
+                                 "supportedDeviceTypes": [{"productFamily": "iPhone", "identifier": "phone"}]}]}
+        devices = {"devices": {runtime: [
+            {"name": "iPhone QA", "udid": "tablet", "deviceTypeIdentifier": "ipad", "state": "Booted"},
+            {"name": "iPhone", "udid": "cold", "deviceTypeIdentifier": "phone", "state": "Shutdown"},
+            {"name": "MemoCard QA", "udid": "running", "deviceTypeIdentifier": "phone", "state": "Booted"},
+        ]}}
+        with patch.object(probe, "args", SimpleNamespace(device="auto"), create=True), patch.object(
+            probe, "phase", side_effect=[json.dumps(runtimes), json.dumps(devices)]
+        ):
+            self.assertEqual(probe.select_device(), ("running", False))
+
     def test_single_boot_spans_build_install_assertions_and_cleanup(self):
         # Exercise the orchestration, without invoking Xcode or a real simulator.
         for failed_phase in (None, "bootstatus", "build", "install"):
