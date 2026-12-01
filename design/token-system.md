@@ -12,7 +12,7 @@
 | 笔记内容风格 | [preferences.ts](../apps/ui/src/features/typography/preferences.ts)、[TypographyProvider](../apps/ui/src/features/typography/TypographyProvider.tsx)、[web-typography.css](../apps/ui/ui/web/web-typography.css) | 字号、行宽、行高和段距；字体跟随 UI 外观 |
 | 标签及 Callout | [tag.css](../apps/ui/ui/business/tag.css)、[note-content.css](../apps/ui/ui/business/note-content.css) | 复用主题色系，局部角色和保存标识由业务组件拥有 |
 | 原生可移植尺寸 | [sidebar.tokens.json](tokens/sidebar.tokens.json) | 只生成 Swift 常量和[基准对照表](TOKENS.generated.md)，不生成 Web CSS / TS |
-| 原生颜色、圆角、安全区 | [ios-palette](../apps/ui/src/lib/ios-palette.ts)、[ios-theme](../apps/ui/src/lib/ios-theme.ts)、[原生适配器](../apps/ui/ui/native/IOSAppChrome.tsx)、[WebView](../apps/apple/Sources/WebView.swift) | 浏览器解析颜色和圆角后传递；SwiftUI / UIKit 拥有系统表面和安全区 |
+| 原生颜色、圆角、安全区 | [ios-palette](../apps/ui/src/lib/ios-palette.ts)、[ios-theme](../apps/ui/src/lib/ios-theme.ts)、[原生适配器](../apps/ui/ui/native/IOSAppChrome.tsx) | 浏览器解析颜色和圆角后传递；SwiftUI / UIKit 拥有系统表面和安全区 |
 
 ## 定义层级与覆盖类别
 
@@ -84,7 +84,7 @@ z-index 决定实际的前后顺序，阴影等级表达感知高度；嵌套菜
 
 产品与 Storybook 的新圆角选项统一为默认 8px 与 None 0px，以 16px 根字号为基准；其他已保存值继续生效，只作为当前「已有设置」显示。派生角色在主题 CSS 中维护，兼容旧设备值不代表仍有一套旧主题。间距基础为 `.25rem`，标准控件高度由 `--size-element-*` 拥有。CSS 长度、Swift 逻辑点与物理设备像素不能直接混同。
 
-原生适配器从实际主题根读取颜色与 `--radius-element`，转换成既有 `NativeSurface.palette / rowRadius` 字段；不在 Swift 重写 CSS 颜色解析。`WebView.swift` 写入 `--ios-top` / `--ios-bottom`，当前原生内容 CSS 使用这些系统值。系统字体、材质、布局和手势继续由平台负责。
+原生表面预览适配器从主题根解析颜色和圆角，用于浏览器中的布局验证。生产 iOS 的系统字体、材质、布局和安全区由 SwiftUI 与 UIKit 管理。
 
 ## 修改与验证
 

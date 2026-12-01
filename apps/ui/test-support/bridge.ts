@@ -1,6 +1,5 @@
 // Runtime imports are replaced before the real bridge can initialize or connect.
 export type { RegisteredVault, Environment, Draft, DraftList, DraftIssue, Attachment, StorageMode } from "../src/bridge";
-export const isNative = false;
 export let isBrowserVault = false;
 export let isLocalWeb = false;
 export let isConnectedClient = false;

@@ -2,15 +2,17 @@
 
 此文档用于 M1 开发验证。源码和生成工程已提供；真机安装是否通过，以 IMPLEMENTATION_STATUS.md 的证据为准。
 
-## Mac
+## Mac 上的本机 Web
 
-1. Xcode Settings → Accounts 登录自己的 Apple ID，确认可使用的 Development Team。
-2. 在仓库根目录运行 `pnpm install --frozen-lockfile`。
-3. 运行 `MEMOCARD_TEAM_ID=你的团队ID pnpm build:mac`。
-4. 打开 `build/apple/Build/Products/Debug/MemoCard.app`。
-5. 在应用内选择专用空测试目录创建库。目录授权无法恢复时重新选择同一个文件夹，不删除数据。
+在仓库根目录运行 `pnpm install --frozen-lockfile`，再执行 `pnpm build:service && pnpm install:service`。运行 `memocard serve` 或从菜单栏选择「打开 Web」，通过系统目录选择器连接专用测试库。签名和目录授权见 [菜单栏服务](LOCAL_SERVICE.md)。
 
-构建未做公证，也未用于公开分发。相同 bundle ID 为 `dev.divikwu.memocard`；同一账号重编译时保持 bundle ID 和签名身份一致。
+### 从旧 Mac 桌面 App 切换
+
+1. 打开现有旧 App，在草稿列表恢复待处理草稿，将需要迁移的内容保存到原笔记库。草稿和目录授权存于各自的宿主容器，菜单栏服务使用自己的本机记录。
+2. 从菜单栏服务打开同一个笔记库，核对笔记与附件。
+3. 若 Codex 使用旧 App 导出的 `connection.json`，在服务菜单选择「启用 MCP 读写…」，将连接指向新导出的 `service-connection.json`，并验证读取与版本检查。详见 [MCP 接入](mcp.md)。
+
+原文链接由菜单栏服务打开对应笔记。如果系统仍把链接交给旧 App，可以在完成草稿迁移后移除旧 App，再启动菜单栏服务。
 
 ## iPhone 真机
 
@@ -24,12 +26,12 @@ xcrun devicectl device install app --device 你的设备UDID build/apple/Build/P
 xcrun devicectl device process launch --device 你的设备UDID dev.divikwu.memocard
 ```
 
-也可以运行一次 `pnpm build:ios` 生成界面资源后，打开 `apps/apple/MemoCard.xcodeproj`，选择 MemoCardiOS scheme、自己的 Team 和真实 iPhone，再 Run。Xcode 可能需要用户亲自完成账号或信任操作。
+也可以运行一次 `pnpm build:ios` 生成 Xcode 工程后，打开 `apps/apple/MemoCard.xcodeproj`，选择 MemoCardiOS scheme、自己的 Team 和真实 iPhone，再 Run。Xcode 可能需要用户亲自完成账号或信任操作。
 
 首次开发安装如被 iOS 阻止启动，在手机「设置 → 通用 → VPN 与设备管理 → 开发者 App」按系统提示信任自己的开发者身份，再打开 App。应用已启用 `UIFileSharingEnabled` 与原位打开文档；放入 App `Documents` 的专用体验库可通过「我的 iPhone → 记忆卡」找到。在 App 点击「选择已有文件夹」，选择该体验库并点「打开」。此位置是手机本地目录，与模拟器副本之间没有自动同步。
 
 4. 在 Mac 创建 iCloud Drive 专用测试笔记库，等待 `.memocard/vault.json`、`notes`、`assets` 出现。iPhone 使用“选择已有文件夹”；元文件未下载时不要创建替代库。
-5. iPhone 新建中文笔记并通过系统相册附加图片，Mac 确认内容与图片后编辑，再在 iPhone 确认更新。记录设备系统、构建版本、实际等待与异常；模拟器不算通过。
+5. iPhone 新建中文笔记并通过系统相册附加图片，在 Mac 的本机 Web 确认内容与图片后编辑，再在 iPhone 确认更新。记录设备系统、构建版本、实际等待与异常；模拟器不算通过。
 
 ## 免费账号到期
 
@@ -43,8 +45,8 @@ Apple Personal Team 设备配置通常约 7 天到期，需用同一账号、Tea
 
 ## 故障与恢复边界
 
-- 页面空白：确认使用构建脚本打包 Web 资源、完整签名 entitlements；不要用关闭 Sandbox 的方式掩盖问题。
+- 本机 Web 页面空白时，确认使用服务构建脚本打包 Web 资源，并检查菜单栏服务的签名。
 - 无法读取目录：在应用内重新授权；保留本机草稿，不从缓存重建被外部删除的文件。
-- MCP 不可用：保持 Mac App 运行，检查设置显示已开启；Node 每次调用读取最新 `connection.json`，不要复制旧令牌。
+- MCP 不可用：保持菜单栏服务运行，检查菜单中的 MCP 状态；Node 每次调用读取最新 `service-connection.json`，不要复制旧令牌。
 - 文件尚未下载、重复 ID 或格式损坏：M1 只报告状态并保留原文件，完整处理入口在 M2/M3。
 - 当前没有导出/恢复功能。计划中的完整备份、恢复到空目录及校验验收仍未实现，不能把 Finder 复制成功视作已完成备份关卡。

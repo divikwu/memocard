@@ -95,10 +95,10 @@ jobs:
         env:
           CI_PLAN: ${{ needs.changes.outputs.plan }}
       - name: Bind Web resources to this revision
-        if: join(fromJSON(needs.changes.outputs.plan).platforms, ',') != ''
+        if: contains(fromJSON(needs.changes.outputs.plan).platforms, 'service')
         run: node scripts/verified-web.mjs create apps/ui/dist build/verified-web
       - uses: actions/upload-artifact@v7
-        if: join(fromJSON(needs.changes.outputs.plan).platforms, ',') != ''
+        if: contains(fromJSON(needs.changes.outputs.plan).platforms, 'service')
         with:
           name: verified-web-${{ github.sha }}-${{ github.run_id }}
           overwrite: true
@@ -120,9 +120,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: xcodebuild -version
       - name: Verify generated Xcode project
-        run: |
-          python3 scripts/generate-project.py
-          git diff --exit-code -- apps/apple/MemoCard.xcodeproj/project.pbxproj
+        run: python3 scripts/generate-project.py --check
       - name: Test native surfaces in Simulator
         run: |
           mkdir -p build/verification
@@ -165,7 +163,7 @@ jobs:
         run: pnpm test:service
       - name: Test native sidebar index
         run: pnpm test:sidebar-native
-  # Each matrix entry has its own checkout, Web resources and DerivedData.
+  # Each matrix entry has its own checkout and DerivedData. Only Service embeds Web.
   native-build:
     needs: [changes, release-web]
     if: join(fromJSON(needs.changes.outputs.plan).platforms, ',') != ''
@@ -188,10 +186,12 @@ jobs:
           node-version: 24
       - run: xcodebuild -version
       - uses: actions/download-artifact@v8
+        if: matrix.platform == 'service'
         with:
           name: verified-web-${{ github.sha }}-${{ github.run_id }}
           path: build/verified-web
       - name: Verify and restore this revision's Web resources
+        if: matrix.platform == 'service'
         run: node scripts/verified-web.mjs restore build/verified-web apps/ui/dist
       - name: Build app
         env:

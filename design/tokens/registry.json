@@ -646,8 +646,7 @@
       "description": "Native safe-area, system controls and platform text metrics.",
       "sources": [
         "apps/apple/Sources/NativeChrome.swift",
-        "apps/apple/Sources/NativeSidebar.swift",
-        "apps/apple/Sources/WebView.swift"
+        "apps/apple/Sources/NativeSidebar.swift"
       ],
       "consumers": [
         "design/component-ownership.md"
@@ -851,22 +850,6 @@
         "--ui-preview-heading": {
           "type": "fontFamily",
           "unit": null
-        }
-      }
-    },
-    {
-      "source": "apps/apple/Sources/WebView.swift",
-      "format": "swift-javascript",
-      "defaults": "apps/ui/ui/native/native-chrome.css",
-      "contract": "platform.system",
-      "tokens": {
-        "--ios-top": {
-          "type": "dimension",
-          "unit": "px"
-        },
-        "--ios-bottom": {
-          "type": "dimension",
-          "unit": "px"
         }
       }
     }

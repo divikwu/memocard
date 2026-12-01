@@ -4,7 +4,7 @@ Web、H5、macOS WebView 和本机服务使用 `apps/ui/src/main.tsx` 及其构�
 
 | 表面 | 当前实现 | 共享契约 | 平台职责与验证 |
 | --- | --- | --- | --- |
-| 桌面 Web / 本机 Web / macOS 导航与页面 | `ui/components`、`ui/business`、`ui/web` | 主题、导航、草稿、保存、查询和文件桥接 | DOM、键盘、焦点、悬停和响应式；Storybook、产品浏览器及 macOS App |
+| 桌面 Web / 本机 Web 导航与页面 | `ui/components`、`ui/business`、`ui/web` | 主题、导航、草稿、保存、查询和文件桥接 | DOM、键盘、焦点、悬停和响应式；Storybook 与产品浏览器 |
 | H5 | 同一组 Web 视图 | 同一业务控制器与本机偏好 | Sheet、触摸关闭、软键盘与 safe area；窄屏浏览器和真实设备 |
 | iOS 自定义侧栏 | [NativeSidebar](../apps/apple/Sources/NativeSidebar.swift) 与 UIKit 推移容器 | 原生尺寸基准、Hugeicons 与操作标识 | 系统字体缩放、命中区、安全区和手势；Xcode Preview、Simulator、真机 |
 | iOS 导航、菜单、草稿、确认框 | [NativeChrome](../apps/apple/Sources/NativeChrome.swift)、[IOSWorkspace](../apps/apple/Sources/IOSWorkspace.swift) | Swift 笔记库会话和原生页面状态 | SwiftUI / UIKit 控件、材质、焦点、确认和系统选择器 |

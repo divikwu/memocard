@@ -3,7 +3,7 @@ import { TagColorProvider } from './TagColorProvider';
 import { renamedTag } from "./rename-tag";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Note, NoteFilterCounts, NotePage, NotePins, NoteQuickFilter, VaultStatus } from "@memocard/contracts";
-import { errorMessage, isBrowserVault, isConnectedClient, isLocalWeb, isNative, reconnectVault, request, type Draft, type DraftList, type DraftIssue, type Environment, type RegisteredVault, type SelectVaultResult } from "./bridge";
+import { errorMessage, isBrowserVault, isConnectedClient, isLocalWeb, reconnectVault, request, type Draft, type DraftList, type DraftIssue, type Environment, type RegisteredVault, type SelectVaultResult } from "./bridge";
 import type { EditorHandle, EditorProps } from "./editor-core";
 import type { NoteDeleteProps, NoteDeleteTarget } from "./hooks/use-note-delete";
 import type { QuickCaptureHandle, QuickCaptureMemory, QuickCaptureProps } from "./hooks/use-quick-capture";
@@ -53,7 +53,6 @@ export type AppViewState = {
   onNavigate: (view: View, tag?: string | null, filter?: NoteQuickFilter | null) => Promise<void>;
   onBack: () => void; onNew: () => Promise<void>; onSearch: () => void;
   onRefresh: () => void; onRefreshBackground: () => void; onRetryDetail: () => void;
-  onToggleMCP: (enabled?: boolean) => Promise<void>; onOpenLocalWeb: () => Promise<void>;
   drafts: {
     open: boolean; onOpenChange: (open: boolean) => void; records: Draft[]; issues: DraftIssue[];
     busy: boolean; error: unknown; onRefresh: () => Promise<void>; onResume: (draft: Draft) => Promise<void>;
@@ -169,7 +168,6 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
   const routeNoteRequest = useRef<{ id: string; generation: number; promise: Promise<Note & { vaultBinding?: string }> } | null>(null);
   const editingRef = useRef<Draft | null>(null);
   const openingLink = useRef<string | null>(null);
-  const readySent = useRef(false);
   const selectingVault = useRef(false);
   const leaveEditor = useCallback(async () => {
     if (editingRef.current && (!editorHandle.current || !(await editorHandle.current.flush()))) return false;
@@ -480,10 +478,6 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
 
   useEffect(() => {
     const unsubscribe = subscribeToOpenNotes(window, (id) => { setSearchPresentation("closed"); void openNote(id, true); });
-    if (isNative && !readySent.current) {
-      readySent.current = true;
-      void request("uiReady").catch((cause: unknown) => setError(cause));
-    }
     return unsubscribe;
   }, [openNote]);
 
@@ -531,20 +525,6 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
     }
   }
 
-  async function toggleMCP(enabled = !environment?.mcpWritesEnabled) {
-    setWorking(true); setError("");
-    try { await request("setMCPEnabled", { enabled }); await refresh(); }
-    catch (cause) { setError(cause); }
-    finally { setWorking(false); }
-  }
-
-  async function openLocalWeb() {
-    setWorking(true); setError("");
-    try { await request("openWeb"); }
-    catch (cause) { setError(cause); }
-    finally { setWorking(false); }
-  }
-
   function changeHomeTab(tab: "recent" | "pinned") {
     if (tab === homeTab) return;
     generation.current++; loadedPages.current = 1; returnScroll.current = 0;
@@ -566,7 +546,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
           const updated = await request<NotePins>("setNotePinned", { id, pinned: desired, baseHash: current.contentHash, vaultId, ...(isBrowserVault ? { vaultBinding: editing.vaultBinding ?? environment?.vaultBinding } : {}) });
           if (epoch === pinEpoch.current && loadedVaultId.current === vaultId && !selectingVault.current) {
             setNotePins({ ...updated, vaultId });
-            if (isNative || isIOSNative) setNotice(desired ? "已固定到主页" : "已取消固定");
+            if (isIOSNative) setNotice(desired ? "已固定到主页" : "已取消固定");
             if (refreshCount.current > 0) pendingRefresh.current = true; else void refresh(true);
           }
           break;
@@ -865,7 +845,6 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
     canDeleteNote: canWrite && !pinWorking && !working, searchMounted: Boolean(searchOpen || (isMobile && searchNoteReturn.current && searchNoteReturn.current === status?.vaultId)), onTogglePin: () => void togglePinned(),
     onNavigate: navigate, onBack: backFromDetail,
     onNew: newNote, onSearch: searchNotes, onRefresh: refreshCurrentView, onRefreshBackground: () => void refresh(true),
-    onToggleMCP: toggleMCP, onOpenLocalWeb: openLocalWeb,
     onRetryDetail: () => { routeNoteRequest.current = null; if (pendingNoteId) void openNote(pendingNoteId); },
     drafts: { open: recoveryOpen, onOpenChange: changeRecoveryOpen, records: drafts, issues: draftIssues, busy: reminderWorking,
       error: recoveryError, onRefresh: refreshDrafts, onResume: resumeDraft, onDismiss: dismissDraftReminder,

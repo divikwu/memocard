@@ -121,10 +121,19 @@ public final class LocalWebServer: @unchecked Sendable {
         }
     }
 
-    public func makeLaunchURL(revokingSessions: Bool = false, vaultScope: VaultScope? = nil) async throws -> URL {
+    public func makeLaunchURL(revokingSessions: Bool = false, vaultScope: VaultScope? = nil,
+                              note: (id: UUID, scope: VaultScope)? = nil) async throws -> URL {
         try await withCheckedThrowingContinuation { continuation in
             queue.async { [self] in
                 guard let origin, listener != nil else { continuation.resume(throwing: failure("APP_NOT_RUNNING")); return }
+                let launchScope = revokingSessions ? vaultScope : self.vaultScope
+                if let note, note.scope != launchScope {
+                    let error = NSError(domain: "VAULT_CHANGED", code: 1, userInfo: [
+                        NSLocalizedDescriptionKey: "笔记库已切换，请切回原笔记库后再打开笔记。",
+                    ])
+                    continuation.resume(throwing: error)
+                    return
+                }
                 bootstraps = bootstraps.filter { $0.value > Date() }
                 // A newly requested launch supersedes unused launch links.
                 bootstraps.removeAll()
@@ -134,7 +143,8 @@ public final class LocalWebServer: @unchecked Sendable {
                 }
                 let token = Self.randomToken()
                 bootstraps[token] = Date().addingTimeInterval(120)
-                continuation.resume(returning: URL(string: origin + "/#/connect?token=" + token)!)
+                let noteParameter = note.map { "&note=" + $0.id.uuidString.lowercased() } ?? ""
+                continuation.resume(returning: URL(string: origin + "/#/connect?token=" + token + noteParameter)!)
             }
         }
     }
@@ -353,7 +363,7 @@ public final class LocalWebServer: @unchecked Sendable {
         Task { [self] in
             var bytes = try? Data(contentsOf: url, options: .mappedIfSafe)
             if relative == "index.html", let data = bytes, var html = String(data: data, encoding: .utf8) {
-                // Vite HTML-escapes CSP values. Remove the native-only meta policy;
+                // Vite HTML-escapes CSP values. Remove the standalone Web meta policy;
                 // the HTTP response supplies the complete browser policy instead.
                 html = html.replacingOccurrences(of: #"(?i)<meta\b(?=[^>]*\bhttp-equiv\s*=\s*["']content-security-policy["'])[^>]*>"#, with: "", options: .regularExpression)
                 html = html.replacingOccurrences(of: "<head>", with: "<head><meta name=\"memocard-local-web\" content=\"1\">")

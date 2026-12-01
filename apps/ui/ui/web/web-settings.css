@@ -3,8 +3,6 @@
 .web-setting-row > .web-setting-description { max-width: 100%; }
 .web-setting-description { min-width: 0; font-size: var(--font-size-sm); }
 .web-setting-description > :not(:first-child) { margin-top: var(--spacing-1); color: var(--color-text-secondary); text-wrap: pretty; }
-.web-setting-block { display: grid; justify-items: start; gap: calc(var(--spacing-1) * 4); padding-block: calc(var(--spacing-1) * 4); }
-.web-setting-block > .flex { width: 100%; }
 .web-appearance-fields label { font-size: var(--font-size-sm); }
 .web-appearance-fields [data-slot=select-trigger] { width: 100%; }
 .web-file-status { margin-inline: calc(-1 * var(--web-settings-card-inset)); }
@@ -116,7 +114,6 @@
 
 .web-font-status { display: grid; justify-items: start; gap: calc(var(--spacing-1) * 2); padding-block: calc(var(--spacing-1) * 4); font-size: var(--font-size-sm); line-height: var(--text-body-leading); color: var(--color-text-secondary); }
 .web-appearance-fields > [role=status] { padding-block: calc(var(--spacing-1) * 4); }
-.web-settings-working { display: flex; align-items: center; gap: calc(var(--spacing-1) * 2); color: var(--color-text-secondary); font-size: var(--font-size-xs); }
 
 .web-setting-choice-group { display: flex; flex-direction: column; row-gap: calc(var(--spacing-1) * 2); min-inline-size: 0; padding-block: calc(var(--spacing-1) * 2); }
 .web-setting-choice { border-radius: inherit; }

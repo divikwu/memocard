@@ -58,7 +58,14 @@ final class ServiceHost {
     func waitUntilRestored() async { await restoreTask?.value }
 
     func openWeb() async throws {
-        let url = try await launchURL()
+        try openBrowser(try await launchURL())
+    }
+
+    func openNote(_ link: URL) async throws {
+        if let url = try await noteLaunchURL(for: link) { try openBrowser(url) }
+    }
+
+    private func openBrowser(_ url: URL) throws {
         guard NSWorkspace.shared.open(url) else { throw fault("STORE_UNAVAILABLE", "无法打开浏览器，请重试") }
         stateChanged?()
     }
@@ -187,6 +194,22 @@ final class ServiceHost {
         try await startWeb()
         guard let webServer else { throw fault("STORE_UNAVAILABLE", "本机 Web 尚未启动") }
         return try await webServer.makeLaunchURL()
+    }
+
+    func noteLaunchURL(for link: URL) async throws -> URL? {
+        guard let parts = URLComponents(url: link, resolvingAgainstBaseURL: false),
+              parts.scheme == "memocard", parts.host == "note", parts.user == nil,
+              parts.password == nil, parts.port == nil, parts.fragment == nil,
+              let noteID = UUID(uuidString: String(parts.path.dropFirst())),
+              parts.queryItems?.count == 1, let vault = parts.queryItems?.first,
+              vault.name == "vault", let value = vault.value, let linkedVault = UUID(uuidString: value)
+        else { return nil }
+
+        try await startWeb()
+        guard let webServer, !selectingVault, let vaultID, UUID(uuidString: vaultID) == linkedVault else {
+            throw fault("VAULT_CHANGED", "请在菜单栏切换到链接对应的笔记库，再打开这篇笔记。")
+        }
+        return try await webServer.makeLaunchURL(note: (noteID, .init(id: vaultID, binding: vaultGeneration)))
     }
 
     private let webOperations: Set<String> = [

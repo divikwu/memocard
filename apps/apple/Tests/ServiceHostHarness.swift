@@ -77,6 +77,10 @@ final class ServiceHostController {
                 guard let vault = host.registeredVaults.first(where: { $0.name == command["name"] }) else { throw NSError(domain: "BAD_FIXTURE", code: 1) }
                 try await host.chooseRegisteredVault(id: vault.id)
             case "web-launch": data = ["url": try await host.regressionWebLaunch().absoluteString]
+            case "note-launch":
+                if let link = command["url"].flatMap(URL.init(string:)), let url = try await host.noteLaunchURL(for: link) {
+                    data = ["url": url.absoluteString]
+                }
             case "hold-picker": holdPicker = true
             case "release-picker":
                 let pending = picker; picker = nil; holdPicker = false
@@ -143,33 +147,6 @@ final class ServiceHostController {
                 let data = try await core.perform(operation: "getStatus", params: Data("{\"background\":true}".utf8))
                 signal("web-startup-status", data: ["ok": true, "data": try JSONSerialization.jsonObject(with: data), "sourceReads": await core.sourceReadCount])
                 await gate.release()
-            case "native-background":
-                let isolated = UserDefaults(suiteName: suite + ".native")!
-                isolated.removePersistentDomain(forName: suite + ".native")
-                let native = NativeHost(defaults: isolated, localDataURL: root.appendingPathComponent("native-local"))
-                _ = await native.handle(["version": 1, "requestId": "start", "operation": "getEnvironment", "params": [:]])
-                try await native.store.open(url: root.appendingPathComponent("Vault A"), create: false)
-                signal("native-status", data: await native.handle(["version": 1, "requestId": "status", "operation": "getStatus", "params": ["background": true]]))
-                try await native.store.close()
-                isolated.removePersistentDomain(forName: suite + ".native")
-            case "native-startup":
-                let isolated = UserDefaults(suiteName: suite + ".native-startup")!
-                isolated.removePersistentDomain(forName: suite + ".native-startup")
-                let vault = root.appendingPathComponent("Vault A")
-                try Data("Not read before startup returns".utf8).write(to: vault.appendingPathComponent("Startup.md"))
-                isolated.set(try vault.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil), forKey: "vaultBookmark")
-                let gate = HostIndexingGate()
-                let native = NativeHost(defaults: isolated, localDataURL: root.appendingPathComponent("native-startup-local"))
-                native.vaultOpenCheckpoint = { core in
-                    await core.setIndexingCheckpoint { phase in if phase == "reading" { await gate.wait() } }
-                }
-                _ = await native.handle(["version": 1, "requestId": "start", "operation": "getEnvironment", "params": [:]])
-                let response = await native.handle(["version": 1, "requestId": "status", "operation": "getStatus", "params": ["background": true]])
-                let core = try native.store
-                signal("native-startup-status", data: response.merging(["sourceReads": await core.sourceReadCount]) { _, next in next })
-                await gate.release()
-                await core.close()
-                isolated.removePersistentDomain(forName: suite + ".native-startup")
             case "disable": host.disableMCP()
             case "cleanup": defaults.removePersistentDomain(forName: suite)
             default: throw NSError(domain: "BAD_COMMAND", code: 1)

@@ -8,7 +8,7 @@ import { errorMessage } from '../src/error-messages';
 import { App } from '../src/App';
 
 const fixture=vi.hoisted(()=>({request:vi.fn(),browser:false}));
-vi.mock('../src/bridge',async()=>({errorMessage:(await import('../src/error-messages')).errorMessage,request:fixture.request,isConnectedClient:true,isNative:false,get isBrowserVault(){return fixture.browser;},get isLocalWeb(){return !fixture.browser;},reconnectVault:vi.fn()}));
+vi.mock('../src/bridge',async()=>({errorMessage:(await import('../src/error-messages')).errorMessage,request:fixture.request,isConnectedClient:true,get isBrowserVault(){return fixture.browser;},get isLocalWeb(){return !fixture.browser;},reconnectVault:vi.fn()}));
 vi.mock('../src/client-mode',()=>({get isBrowserVault(){return fixture.browser;},get isLocalWeb(){return !fixture.browser;}}));
 vi.mock('../src/browser-runtime',()=>({getBrowserVaultBinding:()=> 'preview',readBrowserAsset:()=>Promise.reject(new Error('模拟附件不可用'))}));
 beforeAll(async()=>{await Promise.all([import('../ui/business/Editor'),import('../ui/business/NoteCollection')]);},30000);
@@ -239,7 +239,9 @@ it('does not reuse the previous list snapshot after a tag filter times out',asyn
   const mock=await show('refresh-timeout');
   await screen.findByRole('list',{name:'笔记列表'});
   fireEvent.click(screen.getByRole('button',{name:'筛选笔记'}));
-  fireEvent.click(await screen.findByRole('button',{name:'筛选标签 验收'}));
+  await act(async()=>{await vi.dynamicImportSettled();});
+  const filters=within(await screen.findByRole('dialog',{name:'筛选笔记'}));
+  fireEvent.click(await filters.findByRole('button',{name:'筛选标签 验收'}));
   fireEvent.click(screen.getByRole('button',{name:'完成'}));
   await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
   expect(await screen.findByRole('heading',{name:'笔记加载超时'})).toBeTruthy();

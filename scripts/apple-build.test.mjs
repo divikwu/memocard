@@ -68,6 +68,36 @@ if (command === 'swift') {
   };
 }
 
+test('project verification rejects missing, changed, and retired schemes without rewriting them', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'memocard-project-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const generator = join(root, 'scripts/generate-project.py');
+  await mkdir(dirname(generator));
+  await copyFile(new URL('./generate-project.py', import.meta.url), generator);
+  const run = (...args) => spawnSync('python3', [generator, ...args], { encoding: 'utf8' });
+  const schemes = join(root, 'apps/apple/MemoCard.xcodeproj/xcshareddata/xcschemes');
+  const ios = join(schemes, 'MemoCardiOS.xcscheme');
+  const service = join(schemes, 'MemoCardService.xcscheme');
+  const retired = join(schemes, 'MemoCardMac.xcscheme');
+  assert.equal(run().status, 0);
+  assert.equal(run('--check').status, 0);
+
+  await writeFile(ios, 'stale iOS scheme');
+  await rm(service);
+  await writeFile(retired, 'retired Mac scheme');
+  const stale = run('--check');
+  assert.equal(stale.status, 1);
+  for (const scheme of ['MemoCardiOS', 'MemoCardService', 'MemoCardMac']) {
+    assert.ok(stale.stderr.includes(scheme + '.xcscheme'), stale.stderr);
+  }
+  assert.equal(await readFile(ios, 'utf8'), 'stale iOS scheme');
+  await assert.rejects(readFile(service), { code: 'ENOENT' });
+  assert.equal(await readFile(retired, 'utf8'), 'retired Mac scheme');
+
+  assert.equal(run().status, 0);
+  assert.equal(run('--check').status, 0);
+});
+
 test('service Release signing excludes injected debug entitlements without overriding its permissions', async t => {
   const f = await fixture(t, 'build-service.sh');
   await f.bundle('verified Web bundle');
@@ -116,10 +146,15 @@ test('iOS builds using only native sources and resources', async t => {
   }
 });
 
-for (const [name, script, args] of [
-  ['macOS', 'build-apple.sh', ['mac']],
-  ['service', 'build-service.sh', []],
-]) {
+test('the iOS builder rejects the retired desktop target before building', async t => {
+  const f = await fixture(t, 'build-apple.sh');
+  const result = f.run(['mac']);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /Usage: build-apple\.sh/);
+  await assert.rejects(f.commands(), { code: 'ENOENT' });
+});
+
+for (const [name, script, args] of [['service', 'build-service.sh', []]]) {
   test(`${name} builds fresh Web resources by default`, async t => {
     const f = await fixture(t, script);
     await f.bundle('stale Web bundle');

@@ -3,7 +3,7 @@
 完整验证按依赖拆分；`release` 仍是最终门禁，任一适用任务失败、取消或意外跳过都不能通过。
 
 ```text
-changes ─┬─ release-web (Ubuntu) ── native-build [mac | ios | service]
+changes ─┬─ release-web (Ubuntu) ── native-build [ios | service]
          ├─ release-native (macOS: Swift / 协议 / 服务 / 索引)
          └─ native-surfaces (独立 macOS: 工程漂移 / Simulator)
 changes ─── design (Ubuntu: Storybook / UI)
@@ -12,9 +12,9 @@ changes ─── design (Ubuntu: Storybook / UI)
 
 - `verify:web`：清单、token、UI primitive、CI/构建脚本回归、Web/MCP 类型/lint/单测/构建与 bundle 预算；依赖审计在 Web CI job 执行。
 - `verify:native`：Swift 核心、真实 TCP 和 HTTP 契约；原生 CI job 另执行服务与侧栏索引；工程漂移和真实 Simulator 探针在独立 runner 执行，避免运行中的模拟器与 TCP/HTTP 边界测试争用同一机器资源。
-- `pnpm verify` 组合 Web 与原生核心；`pnpm verify:release` 本地始终保留完整检查与三种构建。
-- 三种原生构建分别使用独立 runner，每个 checkout 仅准备一次 Web 资源和工程。Debug macOS、Debug iOS Simulator、Release Service/CLI 的配置及签名检查保持不变；不在共享资源目录或 DerivedData 上并发写入。
-- Web job 成功后发布当前 run 和提交 SHA 专属产物，包含完整文件列表及 SHA256。每个构建在恢复资源前验证 checkout、提交和全部文件；缺失、增加、损坏、符号链接或错提交均失败，不能回退到未经验证的本机旧 bundle。
+- `pnpm verify` 组合 Web 与原生核心；`pnpm verify:release` 本地始终保留完整检查与 iOS、菜单栏服务构建。
+- iOS Simulator 和 Release Service/CLI 各用独立 runner。服务构建验证并恢复当前提交的 Web 产物及签名，iOS 使用原生源代码和独立 DerivedData。
+- Web job 成功后发布当前 run 和提交 SHA 专属产物，包含完整文件列表及 SHA256。服务构建在恢复资源前验证 checkout、提交和全部文件；缺失、增加、损坏、符号链接或错提交均失败，不能回退到未经验证的本机旧 bundle。
 - 产物名称不包含 run attempt，以支持仅重跑失败的原生任务；重跑全部任务会覆盖同一 run 的产物。Web 产物保留 1 天，过期后需要重新运行 Web job，不能跳过校验。
 - 独立探针 job 在工程漂移检查后立即运行探针，不安装 Node 依赖或执行其他单测，尽早暴露冷启动失败。不再单独启动、关闭预检设备；探针内部在编译前检查 runtime 并启动一次，持续使用同一设备至安装和断言结束。独立 `--prepare-only` 仍保留本地清理；命令期限、失败诊断、60 秒断言预算和探针卸载/自建设备清理不变。
 - `changes` 始终执行 CI 路由、Web 产物和环境控制脚本单测。设计任务与 Web 验证同时启用时，UI 单测在 Web 任务中执行一次。仅改 Storybook 时，由设计任务执行 UI 单测。修改浏览器和预览夹具实现时，同时运行设计交互检查与 UI 包单测。
@@ -27,22 +27,22 @@ PR 使用从合并基点到当前分支的累计差异。推送到 `main` 时，
 | --- | --- | --- |
 | 允许列表中的文档、图片 | 文档和设计清单检查及对应单测 | 无 |
 | Storybook 配置或故事 | 设计与 UI，含浏览器交互 | 无 |
-| Web 生产代码（`apps/ui/src`、`apps/ui/ui/business`、`apps/ui/ui/web` 的 TS、TSX、CSS） | 设计与 Web | macOS、iOS、服务均嵌入 Web 资源 |
+| Web 生产代码（`apps/ui/src`、`apps/ui/ui/business`、`apps/ui/ui/web` 的 TS、TSX、CSS） | 设计与 Web | 服务 |
 | 上述目录的 `.test.ts`、`.test.tsx` | UI 包类型、lint 和单测 | 无 |
 | `apps/ui/test-support`、`apps/ui/ui-state-fixtures` 及 Storybook 用的 `web/workspace-fixture.ts` | 夹具实现跑设计与 Storybook 交互、预览构建和 UI 包单测；仅改夹具单测时跑 UI 包类型、lint 和单测 | 无 |
 | `scripts/test-default-ui.mjs` | 当次生产 Web 构建、包体检查和 Chromium / WebKit 冒烟测试 | 无 |
 | macOS 服务、隧道、`local-service/Sources` | 原生核心、网络、服务及侧栏测试 | 服务 |
-| `native-core/Sources` 的 Swift 源码 | 原生测试和 iOS 模拟器 | macOS、iOS、服务 |
+| `native-core/Sources` 的 Swift 源码 | 原生测试和 iOS 模拟器 | iOS、服务 |
 | 两个 Swift 包的 XCTest，或已登记的服务测试及其宿主夹具 | 原生测试 | 无 |
 | 共享配置、生成的 token、工作流、其他路径、无法解析的差异 | 全量 | 全部 |
 
-混合改动取所需任务和平台的并集。重命名同时检查旧路径和新路径。具体允许列表见 [ci-scope.mjs](../scripts/ci-scope.mjs)。仅原生代码需要打包时，Web 任务重新构建该提交的 UI 并检查包体预算，复用同一份经过哈希校验的产物供所选平台打包。`release` 核对每项任务的成功或跳过状态，缺失、取消或意外跳过都会失败。
+混合改动取所需任务和平台的并集。重命名同时检查旧路径和新路径。具体允许列表见 [ci-scope.mjs](../scripts/ci-scope.mjs)。菜单栏服务需要构建时，Web 任务构建该提交的 UI 并检查包体预算，服务打包使用经过哈希校验的 Web 产物。`release` 核对每项任务的成功或跳过状态，缺失、取消或意外跳过都会失败。
 
 ## 提交前在本地验证
 
 `pnpm verify:changed --plan` 打印暂存改动对应的命令，`pnpm verify:changed` 顺序执行，遇到失败即停止。选择范围使用 Git 暂存区，包括删除和重命名前后的路径。命令读取当前工作树，因此同一文件里未暂存的编辑也会影响测试结果。没有暂存改动时直接退出。
 
-本地与 CI 共用路径分类和 Web、设计命令。需要打包时，各原生目标复用本次构建的 Web 资源。GitHub 继续负责按提交校验跨 runner 的产物以及汇总门禁。单独使用 `pnpm verify`、`pnpm verify:native` 或 `pnpm verify:release` 仍执行原有范围的检查。
+本地与 CI 共用路径分类和 Web、设计命令。服务打包复用本次构建的 Web 资源。GitHub 继续负责按提交校验跨 runner 的产物以及汇总门禁。单独使用 `pnpm verify`、`pnpm verify:native` 或 `pnpm verify:release` 仍执行原有范围的检查。
 
 ## 改造前基线
 
@@ -60,4 +60,4 @@ PR 使用从合并基点到当前分支的累计差异。推送到 `main` 时，
 
 该次预检 boot 102.787s、随后 shutdown 57.872s；探针再次 boot 34.417s。探针构建 53.225s，App 内断言 19.304s；安装、启动和卸载另计。这些数据不能推断 App FPS 或真机性能。
 
-改造后比较整个 run 的墙钟耗时、各 job 执行/排队时间、Simulator 阶段以及全部 runner 分钟；并行缩短关键路径但增加机器数量，冷启动或配额排队可能抵消收益。一次运行仅是样本，不承诺固定加速比例。验收必须包含完整 CI、三种构建、签名和门禁回归，不以局部单测替代。
+改造后比较整个 run 的墙钟耗时、各 job 执行/排队时间、Simulator 阶段以及全部 runner 分钟；并行缩短关键路径但增加机器数量，冷启动或配额排队可能抵消收益。一次运行仅是样本，不承诺固定加速比例。验收必须包含完整 CI、当前原生构建、签名和门禁回归，不以局部单测替代。

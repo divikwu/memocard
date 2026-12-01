@@ -11,7 +11,7 @@ export function isDocumentation(path) {
     || /^apps\/ui\/(ui\/stories|\.storybook)\/.+\.(tsx?|css|html|mdx?)$/s.test(path);
 }
 
-const platforms = ['mac', 'ios', 'service'];
+const platforms = ['ios', 'service'];
 const full = { design: 'ui', web: true, unit: false, smoke: false, native: true, surfaces: true, platforms };
 
 export function classifyDiff(raw) {
@@ -40,7 +40,7 @@ export function classifyDiff(raw) {
       } else {
         plan.design = 'ui';
         plan.web = true;
-        platforms.forEach(platform => builds.add(platform));
+        builds.add('service');
       }
     } else if (/^packages\/native-core\/Sources\/.+\.swift$/.test(path)) {
       plan.native = true;

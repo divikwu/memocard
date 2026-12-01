@@ -3,7 +3,6 @@ import ComputerIcon from "@hugeicons/core-free-icons/ComputerIcon";
 import Moon02Icon from "@hugeicons/core-free-icons/Moon02Icon";
 import Sun03Icon from "@hugeicons/core-free-icons/Sun03Icon";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { isNative } from "../../src/bridge";
 import type { AppViewState } from "../../src/App";
 import { Button } from "../components/button";
 import { Card, CardContent } from "../components/card";
@@ -14,7 +13,6 @@ import { usePreviewFontStatus } from "../preview-mode";
 import { getPreviewRadius, PREVIEW_RADII } from "../preview-appearance";
 import { getPreviewFont } from "../preview-fonts";
 import { ChevronDownIcon } from "../icons";
-import { Spinner } from "../components/spinner";
 import { useWebAppearance, WEB_NEUTRALS, WEB_PALETTES } from "./WebAppearance";
 import { WebSettingSelect } from "./WebSettingSelect";
 import { SettingsLoading } from "./WorkspaceLoading";
@@ -86,8 +84,7 @@ export function WebSettings({ state: s }: { state: AppViewState }) {
   const bodyFont = useRef<HTMLButtonElement>(null);
   const typography = useTypography();
   const field = (name: string) => `${id}-${name}`;
-  const showVaultDrawer = !s.nativeChrome && !isNative && !s.unsupportedBrowser;
-  const sharedAppearance = !isNative || Boolean(s.nativeChrome);
+  const showVaultDrawer = !s.nativeChrome && !s.unsupportedBrowser;
   const [vaultPanelOpen, setVaultPanelOpen] = useState<boolean | null>(null);
   const vaultTrigger = useRef<HTMLButtonElement>(null);
   const vaultAction = s.status?.connected ? "切换" : "打开";
@@ -121,10 +118,8 @@ export function WebSettings({ state: s }: { state: AppViewState }) {
       appearance.resetAppearance();
       if (typography.value.size !== defaultTypography.size) typography.save({ ...typography.value, size: defaultTypography.size });
     }}>恢复默认</Button></div><Card className="gap-0 py-0 shadow-flat"><CardContent className="web-setting-card-content web-appearance-fields">
-      {sharedAppearance && <WebSettingSelect id={field("interface-theme")} label="界面主题" value={appearance.value.interfaceTheme} onValueChange={interfaceTheme => workspaceAppearance ? workspaceAppearance.select(interfaceTheme) : appearance.onChange({ ...appearance.value, interfaceTheme })} options={themeOptions} />}
-      {sharedAppearance
-        ? <SettingsChoices label="颜色模式" options={modeOptions} selected={appearance.value.theme} onChange={theme => appearance.onChange({ ...appearance.value, theme })} />
-        : <WebSettingSelect id={field("theme")} label="主题" value={appearance.value.theme} onValueChange={theme => appearance.onChange({ ...appearance.value, theme })} options={modeOptions} />}
+      <WebSettingSelect id={field("interface-theme")} label="界面主题" value={appearance.value.interfaceTheme} onValueChange={interfaceTheme => workspaceAppearance ? workspaceAppearance.select(interfaceTheme) : appearance.onChange({ ...appearance.value, interfaceTheme })} options={themeOptions} />
+      <SettingsChoices label="颜色模式" options={modeOptions} selected={appearance.value.theme} onChange={theme => appearance.onChange({ ...appearance.value, theme })} />
       <SettingsChoices label="标题字体" options={fontOptions} selected={fontPreset(appearance.value.headingFont === "inherit" ? appearance.value.bodyFont : appearance.value.headingFont)}
         onChange={headingFont => appearance.onChange({ ...appearance.value, headingFont })} />
       <SettingsChoices label="正文字体" options={fontOptions} selected={fontPreset(appearance.value.bodyFont)} selectedRef={bodyFont}
@@ -144,7 +139,5 @@ export function WebSettings({ state: s }: { state: AppViewState }) {
     </CardContent></Card></section>}
     {showVaultDrawer && vaultPanelOpen !== null && <Suspense fallback={null}><WebMoreDrawer navigation={workspaceNavigation(s)} open={vaultPanelOpen} swipeDirection={s.isMobile ? "left" : "right"} onOpenChange={setVaultPanelOpen} finalFocus={vaultTrigger} /></Suspense>}
     <WebTypographySettings />
-    {s.capabilities.has("openWeb") && <section aria-labelledby={field("web-heading")}><h2 id={field("web-heading")}>本机 Web</h2><Card className="gap-0 py-0 shadow-flat"><CardContent className="web-setting-card-content"><div className="web-setting-block"><div className="web-setting-description"><p className="font-medium">浏览器访问</p><p>通过 MemoCard 菜单栏服务，在浏览器中打开统一的多笔记库界面。</p></div><Button disabled={s.working} onClick={() => void s.onOpenLocalWeb()}>在浏览器中打开</Button></div></CardContent></Card></section>}
-    {s.environment?.platform === "mac" && s.capabilities.has("setMCPEnabled") && <section aria-labelledby={field("mcp-heading")}><h2 id={field("mcp-heading")}>MCP 本机读写</h2><Card className="gap-0 py-0 shadow-flat"><CardContent className="web-setting-card-content"><div className="web-setting-block"><div className="flex items-start justify-between gap-4"><div className="web-setting-description"><Label htmlFor={field("mcp")}>允许本机工具读写</Label><p>{s.environment.mcpEnabled && !s.environment.mcpWritesEnabled ? "当前仅读取。" : "写入时检查内容版本。"}</p></div><Switch id={field("mcp")} checked={s.environment.mcpWritesEnabled === true} onCheckedChange={() => void s.onToggleMCP()} disabled={!s.status?.connected || s.working} /></div>{s.environment.mcpEnabled && !s.environment.mcpWritesEnabled && <Button variant="outline" disabled={s.working} onClick={() => void s.onToggleMCP(false)}>关闭旧版读取</Button>}<p className="text-sm text-secondary">保持主客户端运行。可新建、修改、移入回收站和恢复笔记，不开放永久删除。</p>{s.working && <p role="status" className="web-settings-working"><Spinner aria-hidden="true" />正在更新连接…</p>}</div></CardContent></Card></section>}
   </div></div>;
 }

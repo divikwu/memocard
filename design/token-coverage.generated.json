@@ -13700,22 +13700,6 @@
       "source": "apps/ui/ui/preview-mode.tsx",
       "defaults": "apps/ui/ui/preview-appearance.ts",
       "contract": "typography.ui-preferences"
-    },
-    {
-      "name": "--ios-top",
-      "type": "dimension",
-      "unit": "px",
-      "source": "apps/apple/Sources/WebView.swift",
-      "defaults": "apps/ui/ui/native/native-chrome.css",
-      "contract": "platform.system"
-    },
-    {
-      "name": "--ios-bottom",
-      "type": "dimension",
-      "unit": "px",
-      "source": "apps/apple/Sources/WebView.swift",
-      "defaults": "apps/ui/ui/native/native-chrome.css",
-      "contract": "platform.system"
     }
   ],
   "portable": [
@@ -14157,8 +14141,7 @@
       "description": "Native safe-area, system controls and platform text metrics.",
       "sources": [
         "apps/apple/Sources/NativeChrome.swift",
-        "apps/apple/Sources/NativeSidebar.swift",
-        "apps/apple/Sources/WebView.swift"
+        "apps/apple/Sources/NativeSidebar.swift"
       ],
       "consumers": [
         "design/component-ownership.md"

@@ -25,7 +25,7 @@
 | 组件局部布局与交互 | `ui/components`、`ui/business`、`ui/web` | 各组件维护自身局部变量、焦点、Portal 与响应式职责 |
 | 原生侧栏基准 | `tokens/sidebar.tokens.json` | 只生成原生 Swift 常量与基准对照表；Web 直接消费现行主题 |
 | 原生颜色与圆角 | `src/lib/ios-palette.ts`、`ios-theme.ts`、`ui/native/IOSAppChrome.tsx` | 从当前主题解析实际值，保留既有 surface payload 键 |
-| 系统控件、安全区与原生度量 | SwiftUI / UIKit、`WebView.swift` | 系统拥有布局和行为；Web 消费 `--ios-top` / `--ios-bottom` 输出 |
+| 系统控件、安全区与原生度量 | SwiftUI / UIKit | iOS 系统拥有布局、手势和安全区 |
 
 `tokens/registry.json` 登记九类定义、显式覆盖、运行时输出、组件与平台所有权。颜色与外观覆盖必须声明来源；生成器检查未知引用、别名环、重复定义、无来源覆盖和生产可达性。完整逐文件消费索引来自唯一生产图，包含 `src` 与 `ui`，不会把测试、故事和状态预览当作产品消费者。
 

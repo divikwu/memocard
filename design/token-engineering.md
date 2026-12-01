@@ -275,7 +275,7 @@ Typography Docs 保留 `#foundation-typography` 与全部旧故事 ID，只显�
 
 ## 原生安全区与主题同步
 
-[WebView.swift](../apps/apple/Sources/WebView.swift) 从 `scrollInsets` 写入 `--ios-top` / `--ios-bottom`，单位为 px；[ios-app-chrome.css](../apps/ui/src/components/ios-app-chrome.css) 消费时以 `0px` 回退。安全区随容器和系统状态变化，不设置静态的全局尺寸基准，也不借文档整理改变最低系统要求。
+iOS 生产界面的安全区由 SwiftUI 和 UIKit 管理。Web 中的原生表面预览使用浏览器文档滚动。
 
 原生自定义颜色继续使用浏览器计算结果，经 [readIOSPalette](../apps/ui/src/lib/ios-palette.ts) 和既有 RGBA bridge 输出。Swift 不维护一套平行的 Web 主题。输出键、消费者及测试边界见 [Token 消费映射](token-consumption.md)。
 

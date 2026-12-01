@@ -45,8 +45,8 @@ function run(args) {
   console.log(checks.map(check => 'pnpm ' + check).join('\n'));
   if (args[0] === '--plan') return;
   for (const check of checks) {
-    // All selected native builds follow a successful Web build in this invocation.
-    const env = check.startsWith('build:') ? { ...process.env, MEMOCARD_USE_PREBUILT_UI: '1' } : process.env;
+    // The service embeds Web resources already checked in this invocation.
+    const env = check === 'build:service' ? { ...process.env, MEMOCARD_USE_PREBUILT_UI: '1' } : process.env;
     execFileSync('pnpm', check.split(' '), { stdio: 'inherit', env });
   }
 }
