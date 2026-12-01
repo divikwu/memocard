@@ -1,7 +1,7 @@
 import { isBrowserVault } from './client-mode';
 
 // Finish loading before the browser UI mounts, preserving synchronous picker activation.
-// Native and local-web clients do not need the directory-backed storage implementation.
+// Local Web uses the menu bar service for directory-backed storage.
 const runtime = isBrowserVault ? await import('./browser-vault') : undefined;
 
 export const browserTransport = runtime?.browserTransport;

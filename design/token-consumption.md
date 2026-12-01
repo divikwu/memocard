@@ -1,6 +1,6 @@
 # Token 消费映射
 
-当前产品只有一套 UI。Web、H5、macOS WebView 与 iOS 内嵌正文使用 [当前主题](../apps/ui/ui/theme.css)；iOS 导航和系统表面继续由 SwiftUI / UIKit 负责。登记完整不等于全部状态或真机已验收。
+Web 和 H5 使用 [当前主题](../apps/ui/ui/theme.css)。iOS 的界面、正文排版和系统表面由 SwiftUI、UIKit 与 TextKit 实现。登记完整不等于全部状态或真机已验收。
 
 ## 可移植尺寸
 
@@ -79,6 +79,5 @@ z-index 管理前后顺序，阴影等级表达感知高度；嵌套菜单与弹
 | [TypographyProvider](../apps/ui/src/features/typography/TypographyProvider.tsx)、[web-typography.css](../apps/ui/ui/web/web-typography.css) | 字号、行宽、行高与段距；字体跟随 UI 外观 | 只改变笔记阅读/编辑内容 |
 | [note-properties.css](../apps/ui/ui/business/note-properties.css)、[TagColorStyles](../apps/ui/src/TagColorStyles.core.tsx) | 按 vault 标签颜色、正文标签和属性标签 | 保留现有本机偏好和颜色标识 |
 | [ios-palette.ts](../apps/ui/src/lib/ios-palette.ts)、[ios-theme.ts](../apps/ui/src/lib/ios-theme.ts) | 从当前语义 role 解析 RGBA 与实际圆角 | 保留原生 payload 键；系统控件仍由平台负责 |
-| [WebView.swift](../apps/apple/Sources/WebView.swift)、[native-chrome.css](../apps/ui/ui/native/native-chrome.css) | `--ios-top` / `--ios-bottom` 安全区输出 | 不用固定 Web 数值取代系统安全区 |
 
 完整定义、类型、所有权和实际生产依赖图消费索引见 [registry.json](tokens/registry.json) 与 [生成覆盖清单](token-coverage.generated.md)。`active` 表示定义/消费职责有效，不表示每个颜色、交互状态、字体组合或设备都通过验收。

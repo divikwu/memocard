@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 const bridge = vi.hoisted(() => { window.__memocardNativeChrome = true; return { request: vi.fn() }; });
 vi.mock("../../src/bridge", () => ({
-  request: bridge.request, reconnectVault: vi.fn(), isNative: true, isBrowserVault: false, isLocalWeb: false, isConnectedClient: true,
+  request: bridge.request, reconnectVault: vi.fn(), isBrowserVault: false, isLocalWeb: false, isConnectedClient: true,
   errorMessage: (cause: unknown) => cause instanceof Error ? cause.message : "操作未完成",
 }));
 import { App } from "../../src/App";
@@ -40,7 +40,7 @@ afterEach(async () => { cleanup(); await act(async () => {}); vi.restoreAllMocks
 async function mount() {
   const fixture = await createWorkspaceFixture();
   bridge.request.mockImplementation(async (operation: string, params: Record<string, unknown> = {}) => {
-    if (["updateNativeSurface", "uiReady"].includes(operation)) return {};
+    if (operation === "updateNativeSurface") return {};
     const result = await fixture.request(operation, params);
     return operation === "getEnvironment" ? { ...(result as object), platform: "ios", storage: "native" } : result;
   });
@@ -74,7 +74,6 @@ it("mounts the native chrome from the default App and routes native navigation, 
   expect(document.querySelector(".web-app[data-native-chrome=true]")).not.toBeNull();
   expect(document.querySelector(".web-app-header")).toBeNull();
   expect(screen.queryByRole("button", { name: "搜索全部笔记" })).toBeNull();
-  expect(bridge.request).toHaveBeenCalledWith("uiReady");
   send("chrome", "navigation"); send("navigation", "tag:设计");
   await screen.findByRole("button", { name: "打开 让设计语言走进真实页面" });
   await waitFor(() => expect(surface("chrome")?.title).toBe("# 设计"));

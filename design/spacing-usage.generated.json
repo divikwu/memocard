@@ -335,8 +335,7 @@
         "apps/ui/ui/components/calendar.tsx",
         "apps/ui/ui/components/dialog.tsx",
         "apps/ui/ui/components/empty.tsx",
-        "apps/ui/ui/components/popover.tsx",
-        "apps/ui/ui/web/WebSettings.tsx"
+        "apps/ui/ui/components/popover.tsx"
       ]
     },
     {

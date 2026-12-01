@@ -32,11 +32,10 @@ function fallbackAppearance(mobile: boolean): AppliedAppearance {
   return { themeId: "classic", layoutId: mobile ? "drawer" : "sidebar", themeFallback: null, layoutFallback: null, adapter: sidebarLayout };
 }
 
-export function useAppearanceRuntime({ requested, revision, mobile, enabled, commit }: {
+export function useAppearanceRuntime({ requested, revision, mobile, commit }: {
   requested: string;
   revision?: number;
   mobile: boolean;
-  enabled: boolean;
   commit: (id: string) => void;
 }): AppearanceRuntime {
   const catalog = useAppearanceCatalog();
@@ -52,7 +51,6 @@ export function useAppearanceRuntime({ requested, revision, mobile, enabled, com
   const resources = useMemo(() => ({ catalog, cache: new Map<() => Promise<unknown>, Promise<unknown>>() }), [catalog]);
   useEffect(() => {
     let current = true;
-    if (!enabled) return;
     const requestedResolution = resolveAppearance(catalog, intent.id, mobile);
     const resolution = requestedResolution.themeFallback ? { ...resolveAppearance(catalog, latestApplied.current?.themeId ?? "classic", mobile), themeFallback: requestedResolution.themeFallback } : requestedResolution;
     const load = <T,>(run: () => Promise<T>): Promise<T> => {
@@ -91,11 +89,9 @@ export function useAppearanceRuntime({ requested, revision, mobile, enabled, com
       setPending(false); setError(true);
     });
     return () => { current = false; };
-  }, [catalog, intent, mobile, enabled, resources]);
+  }, [catalog, intent, mobile, resources]);
   const fitsViewport = applied && catalog.layouts[applied.layoutId]?.viewport === (mobile ? "mobile" : "desktop");
-  const display = enabled
-    ? fitsViewport ? applied : initialAppearance(catalog, applied?.themeId ?? requested, mobile)
-    : fallbackAppearance(mobile);
+  const display = fitsViewport ? applied : initialAppearance(catalog, applied?.themeId ?? requested, mobile);
   return { applied: display, pending, error,
     select: id => setIntent({ id, persist: true }), retry: () => setIntent(value => ({ ...value })) };
 }

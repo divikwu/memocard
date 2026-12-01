@@ -1,5 +1,5 @@
 import type { BridgeRequest, BridgeResponse, PropertyChange } from "@memocard/contracts";
-import { createId } from "./uuid";
+import { createId, parseId } from "./uuid";
 import { isBrowserVault, isLocalWeb } from "./client-mode";
 import { localWebReconnected } from "./web-connection";
 import { browserTransport } from "./browser-runtime";
@@ -8,15 +8,9 @@ import { externalUrl } from "./urls";
 export { isBrowserVault, isLocalWeb } from "./client-mode";
 
 type Transport = (request: BridgeRequest) => Promise<unknown>;
-const pickerOperations = new Set(["selectVault", "reauthorizeVault", "pickImage", "setMCPEnabled"]);
+const pickerOperations = new Set(["selectVault", "reauthorizeVault", "pickImage"]);
 // These writes can still commit after a UI timeout. Keep the queue waiting for the actual reply.
 const commitOperations = new Set(["saveDraft", "saveNote", "updateNoteProperty", "renamePropertyLabel", "setPropertyLayout", "setPropertyIcon", "deleteNote", "restoreNote", "permanentlyDeleteNote"]);
-
-declare global {
-  interface Window {
-    webkit?: { messageHandlers?: { memocard?: { postMessage: Transport } } };
-  }
-}
 
 export class BridgeFailure extends Error {
   constructor(public code: string, message: string, public retryable = false) {
@@ -42,7 +36,7 @@ function readReply<T>(reply: unknown): T {
 
 export function createBridge(transport?: Transport, timeoutMs = 15_000) {
   return async function request<T>(operation: string, params: Record<string, unknown> = {}): Promise<T> {
-    if (!transport) throw new BridgeFailure("NATIVE_REQUIRED", "请通过 MemoCard 本机服务或 Mac App 打开本机 Web，连接笔记文件夹。");
+    if (!transport) throw new BridgeFailure("NATIVE_REQUIRED", "请通过 MemoCard 本机服务打开本机 Web，连接笔记文件夹。");
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       // Invoke within the click's user activation, before any asynchronous initialization.
@@ -63,11 +57,9 @@ export function createBridge(transport?: Transport, timeoutMs = 15_000) {
   };
 }
 
-const handler = typeof window === "undefined" ? undefined : window.webkit?.messageHandlers?.memocard;
-export const isNative = Boolean(handler);
-export const isConnectedClient = isNative || isLocalWeb || isBrowserVault;
+export const isConnectedClient = isLocalWeb || isBrowserVault;
 // A browser file write must report its actual close result, not time out while it can still commit.
-export const request = createBridge(handler ? (message) => handler.postMessage(message) : isLocalWeb ? createWebTransport() : isBrowserVault ? createBrowserFileTransport() : undefined, isBrowserVault ? 0 : 15_000);
+export const request = createBridge(isLocalWeb ? createWebTransport() : isBrowserVault ? createBrowserFileTransport() : undefined, isBrowserVault ? 0 : 15_000);
 
 export function createBrowserFileTransport(transport: Transport = browserTransport!): Transport {
   return async (message) => {
@@ -89,7 +81,9 @@ export function createBrowserFileTransport(transport: Transport = browserTranspo
 
 export function createWebTransport(fetcher: typeof fetch = fetch): Transport {
   const connecting = window.location.hash.startsWith("#/connect?");
-  let token = connecting ? new URLSearchParams(window.location.hash.slice("#/connect?".length)).get("token") : null;
+  const launch = connecting ? new URLSearchParams(window.location.hash.slice("#/connect?".length)) : null;
+  let token = launch?.get("token") ?? null;
+  const noteId = parseId(launch?.get("note") ?? null);
   // The one-time credential must not remain in browser history or in copied links.
   if (connecting) window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}#/home`);
   let session: Promise<void> | undefined;
@@ -116,7 +110,9 @@ export function createWebTransport(fetcher: typeof fetch = fetch): Transport {
     if (token) {
       const credential = token;
       token = null;
-      session = post("/api/session", { token: credential }).then(() => undefined);
+      session = post("/api/session", { token: credential }).then(() => {
+        if (noteId && window.location.hash === "#/home") window.history.replaceState(null, "", `#/notes/${noteId}`);
+      });
     }
     await session;
     if (message.operation === "openExternal") {

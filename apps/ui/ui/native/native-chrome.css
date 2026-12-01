@@ -1,8 +1,8 @@
 .web-app[data-native-chrome] .web-app-shell { padding-top: 0; }
-.web-app[data-native-chrome] .web-app-scroll { padding-block: var(--ios-top, 0px) var(--ios-bottom, 0px); scroll-padding-block: var(--ios-top, 0px) var(--ios-bottom, 0px); }
+.web-app[data-native-chrome] .web-app-scroll { padding-block: 0; scroll-padding-block: 0; }
 .web-app[data-native-chrome] .ui-note-layout { display: none; }
 .web-app[data-native-chrome] .web-settings > .web-collection-heading { display: none; }
-/* Inline native controls and these two pages share the WKWebView scroll view. */
+/* The native-surface preview uses document scrolling for these two pages. */
 .web-app[data-native-chrome]:has(.web-app-scroll[data-document-scroll]) {
   display: block;
   height: auto;

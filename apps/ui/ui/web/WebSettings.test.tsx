@@ -15,7 +15,6 @@ function state() {
     sidebar: { canChooseVault: true, canCreateVault: true, onSelectVault: vi.fn() },
     drafts: { records: [] }, search: { available: false, open: false },
     capabilities: new Set<string>(), environment: null, working: false, editor: null, unsupportedBrowser: false,
-    onOpenLocalWeb: vi.fn(), onToggleMCP: vi.fn(),
   } as unknown as AppViewState;
 }
 
@@ -85,28 +84,4 @@ it.each([false, true])("opens Web vault actions with the default label (mobile=%
   expect((trigger as HTMLButtonElement).disabled).toBe(true);
   view.rerender(<WebSettings state={{ ...model, status: null }} />);
   expect(screen.getByRole("button", { name: "笔记库操作（打开）" }).textContent).toBe("打开");
-});
-
-it("keeps Mac MCP scope and the updating status while guarding actions during a pending update", async () => {
-  const user = userEvent.setup();
-  const model = state();
-  model.capabilities = new Set(["openWeb", "setMCPEnabled"]);
-  model.environment = { platform: "mac", mcpEnabled: true, mcpWritesEnabled: false } as AppViewState["environment"];
-  const view = render(<WebSettings state={model} />);
-  expect(screen.getByText("保持主客户端运行。可新建、修改、移入回收站和恢复笔记，不开放永久删除。")).toBeTruthy();
-  await user.click(screen.getByRole("switch", { name: "允许本机工具读写" }));
-  expect(model.onToggleMCP).toHaveBeenNthCalledWith(1);
-  await user.click(screen.getByRole("button", { name: "关闭旧版读取" }));
-  expect(model.onToggleMCP).toHaveBeenNthCalledWith(2, false);
-  await user.click(screen.getByRole("button", { name: "在浏览器中打开" }));
-  expect(model.onOpenLocalWeb).toHaveBeenCalledOnce();
-  view.rerender(<WebSettings state={{ ...model, working: true }} />);
-  expect(screen.getByRole("status").textContent).toBe("正在更新连接…");
-  expect(screen.getByRole("switch").getAttribute("aria-disabled")).toBe("true");
-  await user.click(screen.getByRole("switch"));
-  expect(model.onToggleMCP).toHaveBeenCalledTimes(2);
-  for (const name of ["关闭旧版读取", "在浏览器中打开"]) expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
-  view.rerender(<WebSettings state={{ ...model, capabilities: new Set() }} />);
-  expect(screen.queryByRole("switch")).toBeNull();
-  expect(screen.queryByRole("button", { name: "在浏览器中打开" })).toBeNull();
 });

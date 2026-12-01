@@ -1,6 +1,6 @@
 # 记忆卡 · MemoCard
 
-个人使用的 Mac / iPhone / 独立 Web Markdown 笔记应用，并提供独立菜单栏服务支持 Safari、Codex、Chrome 和 Edge 访问本机笔记库。正文与图片保存在用户授权的文件夹，目标是用 iCloud Drive 同步；菜单栏服务和 Mac App 均可独立提供本机 MCP 读写。
+个人使用的 iPhone、iPad 和 Web Markdown 笔记应用。Mac 上通过浏览器使用，独立菜单栏服务提供本机 Web 和 MCP 读写。正文与图片保存在用户授权的文件夹，可通过 iCloud Drive 同步。
 
 
 现已支持直接打开 Obsidian / 普通 Markdown 文件夹：无 YAML 的笔记、原目录、库内图片、正文标签和基础 Wikilink。仅改正文时保留原属性与注释。兼容范围和验收边界见 [Obsidian 共用说明](docs/OBSIDIAN_COMPATIBILITY.md)。新建库采用普通 Markdown，旧 MemoCard 库继续兼容。
@@ -9,7 +9,7 @@
 
 iPhone 和 iPad 使用 SwiftUI、UIKit / TextKit 与共享 Swift 文件核心。iPhone 底栏提供主页、所有笔记、搜索、目的地切换和独立的「＋」快速记录入口。iPad 使用推移侧栏。卡片、列表、标签、筛选、设置、Markdown 编辑与预览、草稿和回收站均由原生界面呈现。最低部署版本为 iOS 17。各端功能差异、保存语义及模拟器验证见 [iOS 原生客户端](docs/IOS_NATIVE_CHROME.md)。
 
-Web、H5 与 Mac 界面使用 **shadcn Luma / Base UI + Tailwind CSS 4**，保留 Sidebar-10 页面骨架。`apps/ui/src/main.tsx` 是唯一生产入口，`ui` 保存当前视图与控件，`src` 保存共享业务、文件/宿主桥接和编辑器内核；Web、H5、macOS WebView 与本机服务消费 `apps/ui/dist`。默认浅色、黑白强调色、Neutral、Noto Sans 与 8px 圆角；设置支持明暗/系统、8 种强调色、2 种中性色、字体与圆角、独立的正文风格。已有旧字体/圆角偏好兼容保留，常规新选项以当前设置页为准。迁移范围和验证限制见 [旧 UI 清理记录](design/ui-retirement-2026-10-25.md)。
+Web 与 H5 界面使用 **shadcn Luma / Base UI + Tailwind CSS 4**，保留 Sidebar-10 页面骨架。`apps/ui/src/main.tsx` 是唯一生产入口，`ui` 保存当前视图与控件，`src` 保存共享业务、文件/宿主桥接和编辑器内核；Web、H5 与本机服务消费 `apps/ui/dist`。默认浅色、黑白强调色、Neutral、Noto Sans 与 8px 圆角；设置支持明暗/系统、8 种强调色、2 种中性色、字体与圆角、独立的正文风格。已有旧字体/圆角偏好兼容保留，常规新选项以当前设置页为准。迁移范围和验证限制见 [旧 UI 清理记录](design/ui-retirement-2026-10-25.md)。
 
 唯一执行依据：[PROJECT_PLAN.md](PROJECT_PLAN.md)。当前证据与限制：[实施状态](docs/IMPLEMENTATION_STATUS.md)。
 
@@ -40,14 +40,13 @@ Web、H5 与 Mac 界面使用 **shadcn Luma / Base UI + Tailwind CSS 4**，保�
 ```sh
 pnpm install --frozen-lockfile
 pnpm verify
-MEMOCARD_TEAM_ID=你的开发团队ID pnpm build:mac
-open build/apple/Build/Products/Debug/MemoCard.app
 pnpm build:ios
+pnpm build:service
 ```
 
-`build:ios` 默认构建模拟器。真实设备与重新签名步骤见 [安装说明](docs/INSTALLATION.md)。`build:mac` 未设置团队时使用本机 ad-hoc 签名；稳定目录授权验证使用相同 Apple Development 签名身份。没有自动创建付费资源或公开分发。
+`build:ios` 默认构建模拟器。真实设备与重新签名步骤见 [安装说明](docs/INSTALLATION.md)。菜单栏服务的安装和签名见 [本地跨浏览器服务](docs/LOCAL_SERVICE.md)。
 
-`build:mac` / `build:ios` 先构建 React 静态资源，再复制进应用并生成 Xcode 工程。页面通过 `memocard-ui://app` 加载，应用运行不依赖 Vite。`scripts/generate-project.py` 只使用 Python 标准库，不依赖 xcodegen；工程变更应编辑该脚本后重新生成。
+`build:ios` 构建原生客户端。`build:service` 将 React 静态资源打包进菜单栏服务，运行时通过本机 HTTP 提供。`scripts/generate-project.py` 只使用 Python 标准库，不依赖 xcodegen；工程变更应编辑该脚本后重新生成。
 
 CI 根据 PR 的累计差异选择设计、Web、原生测试和需要构建的平台。推送到 `main` 时，只有前一个提交已通过同一工作流才使用增量验证。共享配置、无法识别的路径或无法确认的基线触发全量验证。`release` 汇总所有适用检查。提交前运行 `pnpm verify:changed`，可按暂存路径选择检查并验证当前工作树；加 `--plan` 可预览命令。完整发布检查仍使用 `pnpm verify:release`。详见 [CI 验证与耗时](docs/CI_VERIFICATION.md)。
 
@@ -55,7 +54,7 @@ Simulator 首次 runtime 枚举包含 CoreSimulator 初始化，限时 180 秒�
 
 ### 独立 Web
 
-桌面 Chrome / Edge 可直接选择、创建、切换本机文件夹，无需 Mac App。Markdown 与图片写入所选目录；草稿和目录授权保存在当前浏览器的 IndexedDB。启动下方开发服务器即可使用，生产构建 `apps/ui/dist` 可部署到 HTTPS 静态托管。本次没有公开发布网站；其他电脑需要同步好自己的本地文件夹后单独授权。详见 [独立 Web](docs/BROWSER_VAULT.md)。
+桌面 Chrome / Edge 可直接选择、创建、切换本机文件夹。Markdown 与图片写入所选目录；草稿和目录授权保存在当前浏览器的 IndexedDB。启动下方开发服务器即可使用，生产构建 `apps/ui/dist` 可部署到 HTTPS 静态托管。本次没有公开发布网站；其他电脑需要同步好自己的本地文件夹后单独授权。详见 [独立 Web](docs/BROWSER_VAULT.md)。
 
 ### 本地跨浏览器服务
 
@@ -63,7 +62,7 @@ Safari、Codex、Chrome 和 Edge 的推荐本机入口是独立菜单栏应用 `
 
 ### 本机 Web
 
-推荐通过 `MemoCardService.app` 或 `memocard serve` 打开本机 Web。浏览器只连接菜单栏服务提供的 listener，并使用服务维护的多 Vault 列表；Mac App 设置中的“在浏览器中打开”和兼容 URL `memocard://web` 会转交给该服务，不再创建另一套网页会话或端口。浏览器复用同一套界面和笔记文件，可以查看、新建、编辑、保存草稿和导入图片。Mac App 仍在原生界面中管理自己的目录授权和 MCP 读写。
+推荐通过 `MemoCardService.app` 或 `memocard serve` 打开本机 Web。浏览器通过菜单栏服务连接笔记库，可以查看、新建、编辑、保存草稿和导入图片。旧 Mac App 的草稿和 MCP 配置切换见 [安装说明](docs/INSTALLATION.md#从旧-mac-桌面-app-切换)。
 
 网页资源随宿主打包。服务更新重启后，同一笔记库可在原端口恢复会话，页面会自动重连并保留编辑内容。端口被占用或旧会话已撤销时，需要从菜单栏重新打开本机 Web。一次性启动链接仅用于当前授权。详细边界与验证见 [本机 Web](docs/LOCAL_WEB.md)。
 
@@ -81,13 +80,13 @@ pnpm --filter @memocard/ui dev
 
 ### 语义富文本编辑
 
-Web、H5 和 Mac 笔记编辑器使用 Tiptap / ProseMirror，与安全 Markdown 阅读视图共用内容语义和排版。标题、强调、列表、引用、表格、公式和本地图片在同一编辑区呈现，保留撤销/重做、草稿与 Markdown 版本保护；不再使用光标逐行切换源码标记的旧编辑器。`⌘ / Ctrl + Enter` 保存，`⌘ / Ctrl` + 单击安全外链可用系统浏览器打开。未支持的扩展语法保留原格式，不能据此承诺任意 Markdown 扩展都能结构化编辑。实现与阅读配置见[内容风格](docs/CONTENT_STYLE.md)。
+Web 和 H5 的笔记编辑器使用 Tiptap / ProseMirror，与安全 Markdown 阅读视图共用内容语义和排版。标题、强调、列表、引用、表格、公式和本地图片在同一编辑区呈现，保留撤销/重做、草稿与 Markdown 版本保护；不再使用光标逐行切换源码标记的旧编辑器。`⌘ / Ctrl + Enter` 保存，`⌘ / Ctrl` + 单击安全外链可用系统浏览器打开。未支持的扩展语法保留原格式，不能据此承诺任意 Markdown 扩展都能结构化编辑。实现与阅读配置见[内容风格](docs/CONTENT_STYLE.md)。
 
 正常粘贴富文本或 Markdown 时，完整的行内代码标签（如 `#project/memocard`）会自动取消代码格式并识别为标签，其他排版和代码保持原样；纯文本粘贴和代码块内粘贴保持字面内容。已有笔记中的代码不会自动转换。
 
 ```text
-apps/ui                 共享 React 界面；原生桥 / 本机 Web / 浏览器目录适配
-apps/apple              iOS 原生客户端、macOS WKWebView 宿主、目录授权与 Mac loopback 服务
+apps/ui                 共享 React 界面；本机 Web / 浏览器目录适配
+apps/apple              iOS 原生客户端、macOS 菜单栏服务与目录授权
 packages/native-core    Swift/Yams 文件核心与本机草稿
 packages/contracts      TypeScript 契约、协议说明与示例
 apps/mcp                官方 MCP SDK stdio 适配器
@@ -98,9 +97,9 @@ M1 扫描文件生成内存视图，没有伪装成已完成的 SQLite 索引。
 
 ## 测试笔记库与 MCP
 
-先在 Mac 应用点击“创建笔记库”，选择专用空目录。真机验证时在 iCloud Drive 中新建专用测试目录，再由 iPhone 选择同一库；不要导入真实个人笔记。
+先在本机 Web 点击“创建笔记库”，选择专用空目录。真机验证时在 iCloud Drive 中新建专用测试目录，再由 iPhone 选择同一库；不要导入真实个人笔记。
 
-推荐在 MemoCardService 菜单中选择目标笔记库，点击“启用 MCP 读写…”，导出到笔记库、Git 和 iCloud 之外的本机目录。Codex 使用 `service-connection.json`，只需保持菜单栏服务运行，主客户端可以退出。兼容的 Mac 设置仍可导出独立的 `connection.json`，两者授权不共享。配置包含敏感令牌，不提交、不分享。
+推荐在 MemoCardService 菜单中选择目标笔记库，点击“启用 MCP 读写…”，导出到笔记库、Git 和 iCloud 之外的本机目录。Codex 使用 `service-connection.json`，运行时由菜单栏服务保持连接。配置包含敏感令牌，不提交、不分享。
 
 ```sh
 pnpm --filter @memocard/mcp build
@@ -111,6 +110,6 @@ pnpm --filter @memocard/mcp smoke --connection-file /绝对路径/service-connec
 
 ## 数据与安全边界
 
-原生与本机 Web 文件操作在 Swift 中协调执行；独立 Web 使用浏览器目录授权直接写文件，Node 不直接写笔记。Mac 启用 App Sandbox，目录经系统选择器授权；MCP 连接配置为 `0600`，TCP 只绑定 `127.0.0.1`。本机 Web 使用独立 HTTP 服务和授权，不复用 MCP 令牌；MCP 仅开放读取、新建、带版本检查的修改、移入回收站与恢复，不开放永久删除。生产页面 CSP 仅允许本源连接及声明的本地资源；WKWebView 额外允许应用文档/附件 scheme，本机 Web 通过同源接口调用宿主，不向第三方数据端点请求。页面禁止 frame 和表单提交，Markdown 原始 HTML 不执行。
+原生与本机 Web 文件操作在 Swift 中协调执行；独立 Web 使用浏览器目录授权直接写文件，Node 不直接写笔记。菜单栏服务启用 App Sandbox，目录经系统选择器授权；MCP 连接配置为 `0600`，TCP 只绑定 `127.0.0.1`。本机 Web 使用独立 HTTP 服务和授权，不复用 MCP 令牌；MCP 仅开放读取、新建、带版本检查的修改、移入回收站与恢复，不开放永久删除。生产页面 CSP 仅允许本源连接及声明的本地资源；本机 Web 通过同源接口调用宿主，不向第三方数据端点请求。页面禁止 frame 和表单提交，Markdown 原始 HTML 不执行。
 
 笔记文件是事实来源。当前版本对不完整扫描采取保守处理：保留本机草稿，拒绝正式覆盖保存。笔记库备份/恢复尚未实现，请勿将此验证版作为唯一笔记副本。

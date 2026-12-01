@@ -24,6 +24,8 @@ UI 维护补充（2026-10-25）：当前只有 Luma / Base UI 一套视图和 St
 
 2026-09-29 用户追加授权：浏览器访问统一由 `MemoCardService.app` 提供。Mac App 不再创建第二个 loopback listener；设置页“在浏览器中打开”及兼容 URL `memocard://web` 只负责把 `memocard-service://open-web` 交给已安装的菜单栏服务。浏览器统一使用服务维护的多 Vault 列表、会话和端口生命周期；Mac App 原生界面、目录 bookmark 与只读 MCP 保持独立，本轮不增加 App Group 或跨进程状态同步。
 
+2026-12-01：退役混合实现的 Mac 桌面 App，由本机 Web 承接桌面工作流。待 Web 和 iOS 核心流程稳定后再启动原生 Mac 客户端。
+
 ## 1. 目标、范围与默认选择
 
 交付个人使用的 Mac + iPhone 笔记应用：Markdown 文件保存在用户选择的 iCloud Drive 文件夹，支持外部编辑、离线记录、搜索统计，并通过只读 MCP 供 Becoming 项目内脚本读取。
@@ -38,7 +40,7 @@ UI 维护补充（2026-10-25）：当前只有 Luma / Base UI 一套视图和 St
 | 外部编辑 | 支持其他编辑器修改、重命名和新增 Markdown 文件 |
 | Becoming | 项目内读取脚本；首版不增加页面或 AI 复盘入口 |
 | 视觉 | Sidebar-10 页面骨架，Luma / Base UI；默认浅色 / 黑白强调色 / Neutral / Noto Sans / 8px，保留设备级外观和兼容偏好 |
-| 安装 | 本机编译 Mac 应用；iPhone 通过免费 Xcode 账号验证 |
+| 安装 | Mac 构建并安装菜单栏服务；iPhone 通过 Xcode 验证 |
 | 后续功能 | AI 洞察、分享扩展、快捷记录、语音、公开分发另行规划 |
 
 完成标准：iPhone 创建带图片的笔记 → Mac 收到并可编辑 → 外部编辑后应用识别 → Becoming 经 MCP 搜索、读取并打开原文 → 导出后能恢复到新目录。
@@ -61,18 +63,18 @@ UI 维护补充（2026-10-25）：当前只有 Luma / Base UI 一套视图和 St
 - React、TypeScript、Vite、Tailwind、Luma/Base UI、Hugeicons 和 Recharts 按需引入；编辑使用 Tiptap / ProseMirror 共享内核，阅读使用安全 react-markdown 管线；原生侧栏沿用既有 Lucide 资源，Swift YAML 使用 Yams。SQLite 仍按下文里程碑规划，不将界面迁移视为数据库交付。
 - 开发环境 Node 24.18.0、pnpm 10.34.1、Xcode 27.0；独立锁文件，不升级 Becoming 依赖。最低 macOS 14、iOS 17，M1 核对实际设备。
 - 运行数据、授权、令牌、构建产物不提交 Git。
-- SwiftUI + WKWebView + 共享 React 页面；本机 Web 只由菜单栏服务加载同一份打包页面，经独立的鉴权 HTTP 接口调用 Swift 核心。Mac App 的浏览器入口委托菜单栏服务，不创建 HTTP listener。独立 Web 使用浏览器文件适配器直接读写已授权目录；原生与本机 Web 仍经过 Swift 核心，Node、Becoming 不直接写笔记。
-- Vite 相对资源路径；HTML/JS/CSS/字体/图标随应用打包，本地 scheme + hash 路由。停 Vite、断网后也可运行。
+- iOS 使用 SwiftUI、UIKit、TextKit 与共享 Swift 文件核心。Mac 上由菜单栏服务托管本机 Web，通过鉴权 HTTP 接口调用 Swift 核心。独立 Web 使用浏览器文件适配器读写已授权目录。
+- Vite 使用相对资源路径和 hash 路由。菜单栏服务随包提供 HTML、JavaScript、CSS、字体和图标。
 - 桥接请求 version/requestId/operation/params；响应成功 data 或 code/message/retryable 错误。写入带 baseHash；新草稿固定 UUID，重试沿用 ID。
 - 原生 notesChanged/statusChanged 通知前端，前台恢复再次核对。文件与索引不阻塞主线程；结构化传参，不拼接正文为 JS。
 - UI 可选库、CRUD、附件、删除恢复、统计、冲突和备份；MCP 只有只读子集。
-- 原生桥只接受应用自身主页面。Markdown 不执行 HTML/脚本；附件只在授权库内，拒绝越界与 symlink。外链交系统浏览器。
+- 本机 Web 校验会话、请求来源和访问范围。Markdown 不执行原始 HTML 或脚本，附件仅从授权笔记库读取。
 
 页面：全部笔记、标签与搜索、统计、回收站、设置；有异常才展示待处理入口。Mac 侧栏，iPhone 单列与独立编辑页。输入保存本机草稿，按钮或 Mac ⌘Enter 提交，文件成功后清草稿。当前编辑器以 Tiptap / ProseMirror 语义 DOM 在同一编辑区呈现标题、强调、列表、表格、公式和本地图片；保存通过共享 Markdown 解析/序列化和版本保护处理，未支持语法保留原格式。早期“光标段落显示源码标记”的 CodeMirror 体验属于历史要求，已由现行编辑器替代；不据此承诺任意 Markdown 扩展无损结构化编辑。系统图片选择器导入相对引用。创建时间倒序，编辑不移动位置。
 
-设置：笔记库、同步状态、重建索引、备份恢复、外观；Mac 另有 MCP 开关/配置导出。业务入口按实际已实现能力展示，未交付的计划不因 UI 迁移视为完成。现行外观支持浅色/深色/系统、8 种强调色、2 种中性色、标题/正文字体和常规 0/7.2/8/10/14px 圆角；默认采用 Luma 浅色/黑白/Neutral/Noto Sans/8px。旧合法字体与圆角兼容恢复，当前选项与字体资源以设置页及源码白名单为准。正文内容风格独立；首版无自由 HEX、背景图和逐组件改色。
+设置：笔记库、同步状态、重建索引、备份恢复、外观；MCP 开关和配置导出位于菜单栏服务。业务入口按实际已实现能力展示，未交付的计划不因 UI 迁移视为完成。现行外观支持浅色/深色/系统、8 种强调色、2 种中性色、标题/正文字体和常规 0/7.2/8/10/14px 圆角；默认采用 Luma 浅色/黑白/Neutral/Noto Sans/8px。旧合法字体与圆角兼容恢复，当前选项与字体资源以设置页及源码白名单为准。正文内容风格独立；首版无自由 HEX、背景图和逐组件改色。
 
-界面保留 Sidebar-10 页面骨架，使用 shadcn Luma / Base UI 与 Tailwind CSS 4；现行控件、业务视图和页面在 `apps/ui/ui`，共享控制器与文件/宿主桥接在 `apps/ui/src`。Web、H5、macOS WebView 和本机服务消费同一 Web 构建。iOS 由 SwiftUI / UIKit 客户端和共享 Swift 文件核心独立构建；Storybook 和状态预览使用隔离数据。这不将 M1 真机关卡或完整 M3 标记为通过。
+界面保留 Sidebar-10 页面骨架，使用 shadcn Luma / Base UI 与 Tailwind CSS 4；现行控件、业务视图和页面在 `apps/ui/ui`，共享控制器与文件/宿主桥接在 `apps/ui/src`。Web、H5 和本机服务消费同一 Web 构建。iOS 由 SwiftUI / UIKit 客户端和共享 Swift 文件核心独立构建；Storybook 和状态预览使用隔离数据。这不将 M1 真机关卡或完整 M3 标记为通过。
 
 ## 3. 文件契约、同步与可靠性
 

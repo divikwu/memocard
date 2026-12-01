@@ -37,12 +37,7 @@ function validateEntry(entry) {
     || !statuses.includes(entry.status) || entry.axes.some(axis => !axes.includes(axis))) throw new Error(`Invalid token metadata: ${entry.id}`);
 }
 
-export function inspectRuntimeTokens(code, expected, source, format) {
-  if (format === 'swift-javascript') {
-    const scripts = [...code.matchAll(/\.callAsyncJavaScript\(("(?:[^"\\]|\\.)*")/g)].map(([, literal]) => JSON.parse(literal));
-    if (!scripts.length) throw new Error(`Missing embedded JavaScript: ${source}`);
-    code = scripts.join('\n');
-  } else if (format !== undefined) throw new Error(`Unsupported runtime source format: ${format}`);
+export function inspectRuntimeTokens(code, expected, source) {
   const ts = createRequire(resolve(repository, 'apps/ui/package.json'))('typescript');
   const ast = ts.createSourceFile(source, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX), found = new Set();
   function visit(node) {
@@ -151,7 +146,7 @@ export async function buildTokenCatalog({ root = repository, registryPath = 'des
   for (const entry of registry.runtimeSources) {
     if (!ids.has(entry.contract)) throw new Error(`Unknown runtime contract: ${entry.contract}`);
     await access(resolve(root, entry.defaults));
-    inspectRuntimeTokens(await readFile(resolve(root, entry.source), 'utf8'), entry.tokens, entry.source, entry.format);
+    inspectRuntimeTokens(await readFile(resolve(root, entry.source), 'utf8'), entry.tokens, entry.source);
     for (const [name, metadata] of Object.entries(entry.tokens)) {
       if (runtimeNames.has(name)) throw new Error(`Multiple runtime writers: ${name}`);
       runtimeNames.add(name); runtime.push({ name, ...metadata, source: entry.source, defaults: entry.defaults, contract: entry.contract });
@@ -210,7 +205,7 @@ export async function buildTokenCatalog({ root = repository, registryPath = 'des
   const ownedSources = new Set(registry.owned.flatMap(entry => entry.sources).map(path => resolve(root, path)));
   for (const source of documents.keys()) if (!reached.has(resolve(root, source)) && !optionalPaths.has(resolve(root, source))) throw new Error(`Unreachable token CSS: ${source}`);
   for (const source of reached) if (!registered.has(source) && !ownedSources.has(source)) throw new Error(`Unowned production stylesheet: ${relative(root, source)}`);
-  for (const entry of registry.runtimeSources) if (!graph.has(entry.source) && !(entry.format === 'swift-javascript' && /^apps\/apple\/Sources\/[^/]+\.swift$/.test(entry.source))) throw new Error(`Unreachable runtime token writer: ${entry.source}`);
+  for (const entry of registry.runtimeSources) if (!graph.has(entry.source)) throw new Error(`Unreachable runtime token writer: ${entry.source}`);
   for (const directory of ['apps/ui/src', 'apps/ui/ui']) for (const path of await cssFiles(resolve(root, directory))) {
     if (reached.has(path) && !registered.has(path)) checkPublicPlacement(await readFile(path, 'utf8'), relative(root, path));
   }
@@ -240,7 +235,7 @@ export async function buildTokenCatalog({ root = repository, registryPath = 'des
   const lines = [
     '<!-- Generated from design/tokens/registry.json and owning sources. Run pnpm tokens:build; do not edit. -->',
     '# Token 覆盖清单', '',
-    `登记 ${records.length} 个静态公开 CSS 名称、${runtime.length} 项 Web/原生运行时输出、${portable.length} 个可移植尺寸和 ${registry.owned.length} 项组件/平台/上游契约；另逐项登记 Base UI 的上游运行时变量。运行时输出包含对既有 CSS 字体默认值的覆盖，不按新名称重复计数。覆盖全部 ${categories.length} 类；登记状态与浏览器验收范围分别记录。`, '',
+    `登记 ${records.length} 个静态公开 CSS 名称、${runtime.length} 项 Web 运行时输出、${portable.length} 个可移植尺寸和 ${registry.owned.length} 项组件/平台/上游契约；另逐项登记 Base UI 的上游运行时变量。运行时输出包含对既有 CSS 字体默认值的覆盖，不按新名称重复计数。覆盖全部 ${categories.length} 类；登记状态与浏览器验收范围分别记录。`, '',
     '默认表达式来自该名称在权威 CSS 源中的首个声明，不是解析后的颜色或最终组件值；覆盖数包括不同 selector / 主题轴，按原始 CSS 优先级运行。完整定义和所有覆盖请读取源码。', '',
     '## 公开 CSS 定义', '',
     '| 名称 | 类别与层级 | 类型与状态 | 默认表达式 | 后续声明数 | 权威来源 |',
@@ -250,8 +245,8 @@ export async function buildTokenCatalog({ root = repository, registryPath = 'des
     '这些模块提供完整默认值和工具类接口，按需导入，不计作生产依赖图的既有消费者。必须显式登记示例与浏览器验证；未登记来源仍受导入可达性检查。', '',
     '| 入口 | 渲染示例 | 浏览器验证 |', '| --- | --- | --- |',
     ...optional.map(entry => `| ${link(entry.source)} | ${link(entry.example)} | ${link(entry.verification)} |`), '',
-    '## 运行时输出（偏好与原生安全区）', '',
-    'Web 偏好默认选项、校验和存储由 preferences 拥有；数值转换与派生公式由输出源码拥有。与静态 CSS 同名的字体项为明确的偏好覆盖。原生安全区由 WebView 的 scrollInsets 写入，消费端 CSS 以 0px 回退。检查静态字符串键和 setProperty 的字面量参数，Swift 只提取 callAsyncJavaScript 的普通字符串，不解释任意动态代码。', '',
+    '## Web 偏好的运行时输出', '',
+    'Web 偏好的默认选项、校验和存储由 preferences 管理。数值转换与派生公式由输出源码定义。与静态 CSS 同名的字体项是明确的偏好覆盖。校验静态字符串键和 setProperty 的字面量参数。', '',
     '| 名称 | 类型与单位 | 契约 | 默认或回退来源 | 输出与派生 |', '| --- | --- | --- | --- | --- |',
     ...runtime.map(token => `| \`${token.name}\` | ${token.type} / ${Array.isArray(token.unit) ? token.unit.join(' / ') : token.unit ?? '无单位'} | ${token.contract} | ${link(token.defaults)} | ${link(token.source)} |`), '',
     '## 上游运行时变量', '',

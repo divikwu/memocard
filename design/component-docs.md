@@ -33,4 +33,4 @@ pnpm verify:design
 
 静态输出只有 `apps/ui/storybook-static`。浏览器项目由 [vitest.storybook.config.ts](../apps/ui/vitest.storybook.config.ts) 定义：`storybook-desktop`、`storybook-mobile` 和 `ui-quality`。桌面故事采用 1024×900，移动故事采用 390×844；质量检查涵盖窄屏、文字放大、减少动态和字体失败。以配置和实际日志为准，不保留已经删除的专用测试项目命令。
 
-Storybook、状态 Preview、生产浏览器流程和原生 Simulator 分开报告。内存写入不证明真实 vault 写入，浏览器测试不代替 WKWebView、系统 picker、IME、键盘、安全区或真机验收。历史模板迁移和旧页签测试记录只作为演进证据，现行维护从本页入口开始。
+Storybook、状态 Preview、生产浏览器流程和原生 Simulator 分开报告。内存写入不证明真实 vault 写入，系统 picker、IME、键盘、安全区与真机行为需在对应平台验证。历史模板迁移和旧页签测试记录只作为演进证据，现行维护从本页入口开始。

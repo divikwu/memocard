@@ -14,7 +14,7 @@ iOS 的返回、固定、页面菜单和原生确认由 [IOSAppChrome](../../app
 
 故事中的“完成并保存”通过 `EditorHandle.finish()` 调用实际保存；状态文字属于 fixture。完整打开 → 编辑 → 保存 → 返回 → 重新打开由 [Web & H5 页面故事](../../apps/ui/ui/stories/web-workspace.stories.tsx)和[WebApp 回归](../../apps/ui/ui/web/WebApp.test.tsx)覆盖，不把单组件回调冒充真实路由。
 
-Xcode 在 `MemoCardiOS` / iPhone Simulator 下使用 NativeChrome 的 Main Chrome Preview，核对集合、详情、busy 和主题/大字配置。Preview 注入只读正文与内存 surface，不创建真实 WKWebView、vault 或本机服务；不能视作 SwiftUI 编辑器或真实文件保存验收。
+Xcode 在 `MemoCardiOS` / iPhone Simulator 下使用 NativeChrome 的 Main Chrome Preview，核对集合、详情、busy 和主题/大字配置。Preview 注入只读正文与内存状态。SwiftUI 编辑器与真实文件保存另行验收。
 
 ## 验证
 

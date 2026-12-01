@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Generate the small two-target Xcode project using only Python's standard library."""
+"""Generate the MemoCard Xcode project and shared schemes."""
+import argparse
 import hashlib
 import json
 from pathlib import Path
+import sys
 
 root = Path(__file__).resolve().parents[1]
 objects = {}
@@ -50,20 +52,18 @@ def configs(name, target=None):
             settings.update(project_build_settings)
             if mode=='Debug': settings['ENABLE_TESTABILITY']='YES'
         if target:
-            mac=target in ['Mac','Service']
             service=target=='Service'
-            settings.update({'PRODUCT_NAME':'MemoCardService' if service else 'MemoCard','PRODUCT_BUNDLE_IDENTIFIER':'dev.divikwu.memocard.service' if service else 'dev.divikwu.memocard','GENERATE_INFOPLIST_FILE':'YES','INFOPLIST_FILE':'Config/ServiceInfo.plist' if service else 'Config/Info.plist','CODE_SIGN_STYLE':'Automatic','MARKETING_VERSION':'0.1.0','CURRENT_PROJECT_VERSION':'1','SDKROOT':'macosx' if mac else 'iphoneos','SUPPORTED_PLATFORMS':'macosx' if mac else 'iphoneos iphonesimulator','ENABLE_HARDENED_RUNTIME':'YES' if mac else 'NO','LD_RUNPATH_SEARCH_PATHS':['$(inherited)','@executable_path/../Frameworks' if mac else '@executable_path/Frameworks'],'SWIFT_EMIT_LOC_STRINGS':'YES','ASSETCATALOG_COMPILER_APPICON_NAME':'AppIconMac' if mac else 'AppIcon'})
-            if mac: settings.update({'CODE_SIGN_ENTITLEMENTS':'Config/Service.entitlements' if service else 'Config/Mac.entitlements','COMBINE_HIDPI_IMAGES':'YES'})
+            settings.update({'PRODUCT_NAME':'MemoCardService' if service else 'MemoCard','PRODUCT_BUNDLE_IDENTIFIER':'dev.divikwu.memocard.service' if service else 'dev.divikwu.memocard','GENERATE_INFOPLIST_FILE':'YES','INFOPLIST_FILE':'Config/ServiceInfo.plist' if service else 'Config/Info.plist','CODE_SIGN_STYLE':'Automatic','MARKETING_VERSION':'0.1.0','CURRENT_PROJECT_VERSION':'1','SDKROOT':'macosx' if service else 'iphoneos','SUPPORTED_PLATFORMS':'macosx' if service else 'iphoneos iphonesimulator','ENABLE_HARDENED_RUNTIME':'YES' if service else 'NO','LD_RUNPATH_SEARCH_PATHS':['$(inherited)','@executable_path/../Frameworks' if service else '@executable_path/Frameworks'],'SWIFT_EMIT_LOC_STRINGS':'YES','ASSETCATALOG_COMPILER_APPICON_NAME':'AppIconMac' if service else 'AppIcon'})
+            if service: settings.update({'CODE_SIGN_ENTITLEMENTS':'Config/Service.entitlements','COMBINE_HIDPI_IMAGES':'YES'})
             else: settings.update({'TARGETED_DEVICE_FAMILY':'1,2','SUPPORTS_MACCATALYST':'NO','INFOPLIST_KEY_UIApplicationSceneManifest_Generation':'YES','INFOPLIST_KEY_UILaunchScreen_Generation':'YES'})
         configs.append(add(name+mode,'XCBuildConfiguration',name=mode,buildSettings=settings))
     return add(name+'configlist','XCConfigurationList',buildConfigurations=configs,defaultConfigurationIsVisible='0',defaultConfigurationName='Release')
 
-source_names=['MemoCardApp.swift','VaultPresenter.swift','NativeHost.swift','MCPAuthorization.swift','LocalReadServer.swift','WebView.swift','NativeChrome.swift','NativeSettingsPage.swift','NativeCollectionFilters.swift','NativeSurfaceState.swift','NativeSidebar.swift','NativeDesignedPanel.swift','NativeSurfacePreview.swift','DesignTokens.generated.swift','SidebarPreviewPalette.generated.swift']
-ios_names=['IOSNoteBlocks.swift','IOSBlockEditor.swift','IOSBlockText.swift','IOSMarkdown.swift','IOSVault.swift','IOSWorkspace.swift','IOSPanels.swift','IOSCaptureTagInput.swift','IOSLibraryViews.swift','IOSEditor.swift','IOSProperties.swift','IOSPropertyOptions.swift','IOSTags.swift','IOSAppearance.swift']
-mac_only={'NativeHost.swift','MCPAuthorization.swift','LocalReadServer.swift','WebView.swift'}
-source_names += ios_names
-source_refs=[add('src'+n,'PBXFileReference',lastKnownFileType='sourcecode.swift',path=n,sourceTree='<group>') for n in source_names]
-sources=add('Sources','PBXGroup',path='Sources',sourceTree='<group>',children=source_refs)
+ios_names=['MemoCardApp.swift','VaultPresenter.swift','NativeChrome.swift','NativeSettingsPage.swift','NativeCollectionFilters.swift','NativeSurfaceState.swift','NativeSidebar.swift','NativeDesignedPanel.swift','NativeSurfacePreview.swift','DesignTokens.generated.swift','SidebarPreviewPalette.generated.swift',
+    'IOSNoteBlocks.swift','IOSBlockEditor.swift','IOSBlockText.swift','IOSMarkdown.swift','IOSVault.swift','IOSWorkspace.swift','IOSPanels.swift','IOSCaptureTagInput.swift','IOSLibraryViews.swift','IOSEditor.swift','IOSProperties.swift','IOSPropertyOptions.swift','IOSTags.swift','IOSAppearance.swift']
+service_shared_names=['LocalReadServer.swift','MCPAuthorization.swift']
+source_refs={n:add('src'+n,'PBXFileReference',lastKnownFileType='sourcecode.swift',path=n,sourceTree='<group>') for n in ios_names+service_shared_names}
+sources=add('Sources','PBXGroup',path='Sources',sourceTree='<group>',children=list(source_refs.values()))
 service_names=['ServiceApp.swift','ServiceHost.swift','ServiceMCPServer.swift']
 service_refs=[add('service'+n,'PBXFileReference',lastKnownFileType='sourcecode.swift',path=n,sourceTree='<group>') for n in service_names]
 service_sources=add('ServiceSources','PBXGroup',path='Service',sourceTree='<group>',children=service_refs)
@@ -78,22 +78,20 @@ editor_packages = {name: add(name+'-package', 'XCRemoteSwiftPackageReference', r
     requirement={'kind':'exactVersion','version':version}) for name,url,version in [
     ('Markdown','https://github.com/swiftlang/swift-markdown.git','0.7.3'),
     ('SwiftMath','https://github.com/mgriebling/SwiftMath.git','1.7.3')]}
-product_refs=[]; targets=[]
-for platform in ['Mac','iOS']:
-    product=add(platform+'product','PBXFileReference',explicitFileType='wrapper.application',path='MemoCard.app',sourceTree='BUILT_PRODUCTS_DIR'); product_refs.append(product)
-    source_builds=[add(platform+n,'PBXBuildFile',fileRef=r) for n,r in zip(source_names,source_refs) if (n not in mac_only if platform == 'iOS' else n not in ios_names)]
-    dependency=add(platform+'core','XCSwiftPackageProductDependency',package=package,productName='MemoCardCore')
-    dependencies=[dependency]; links=[add(platform+'link','PBXBuildFile',productRef=dependency)]
-    if platform == 'iOS':
-        for name,reference in editor_packages.items():
-            product_dependency=add(name+'-product','XCSwiftPackageProductDependency',package=reference,productName=name)
-            dependencies.append(product_dependency)
-            links.append(add(name+'-link','PBXBuildFile',productRef=product_dependency))
-    phases=[add(platform+'sources','PBXSourcesBuildPhase',buildActionMask='2147483647',files=source_builds,runOnlyForDeploymentPostprocessing='0'),add(platform+'frameworks','PBXFrameworksBuildPhase',buildActionMask='2147483647',files=links,runOnlyForDeploymentPostprocessing='0'),add(platform+'resources','PBXResourcesBuildPhase',buildActionMask='2147483647',files=([add(platform+'webbuild','PBXBuildFile',fileRef=web)] if platform == 'Mac' else [add('iOSFontsBuild','PBXBuildFile',fileRef=note_fonts)])+[add(platform+'assetsbuild','PBXBuildFile',fileRef=assets)],runOnlyForDeploymentPostprocessing='0')]
-    target=add('target'+platform,'PBXNativeTarget',name='MemoCard'+platform,productName='MemoCard',productType='com.apple.product-type.application',productReference=product,buildConfigurationList=configs(platform,platform),buildPhases=phases,buildRules=[],dependencies=[],packageProductDependencies=dependencies); targets.append(target)
+ios_product=add('iOSproduct','PBXFileReference',explicitFileType='wrapper.application',path='MemoCard.app',sourceTree='BUILT_PRODUCTS_DIR')
+ios_builds=[add('iOS'+n,'PBXBuildFile',fileRef=source_refs[n]) for n in ios_names]
+ios_core=add('iOScore','XCSwiftPackageProductDependency',package=package,productName='MemoCardCore')
+ios_dependencies=[ios_core]; ios_links=[add('iOSlink','PBXBuildFile',productRef=ios_core)]
+for name,reference in editor_packages.items():
+    product_dependency=add(name+'-product','XCSwiftPackageProductDependency',package=reference,productName=name)
+    ios_dependencies.append(product_dependency)
+    ios_links.append(add(name+'-link','PBXBuildFile',productRef=product_dependency))
+ios_phases=[add('iOSsources','PBXSourcesBuildPhase',buildActionMask='2147483647',files=ios_builds,runOnlyForDeploymentPostprocessing='0'),add('iOSframeworks','PBXFrameworksBuildPhase',buildActionMask='2147483647',files=ios_links,runOnlyForDeploymentPostprocessing='0'),add('iOSresources','PBXResourcesBuildPhase',buildActionMask='2147483647',files=[add('iOSFontsBuild','PBXBuildFile',fileRef=note_fonts),add('iOSassetsbuild','PBXBuildFile',fileRef=assets)],runOnlyForDeploymentPostprocessing='0')]
+ios_target=add('targetiOS','PBXNativeTarget',name='MemoCardiOS',productName='MemoCard',productType='com.apple.product-type.application',productReference=ios_product,buildConfigurationList=configs('iOS','iOS'),buildPhases=ios_phases,buildRules=[],dependencies=[],packageProductDependencies=ios_dependencies)
+product_refs=[ios_product]; targets=[ios_target]
 service_product=add('Serviceproduct','PBXFileReference',explicitFileType='wrapper.application',path='MemoCardService.app',sourceTree='BUILT_PRODUCTS_DIR'); product_refs.append(service_product)
 service_builds=[add('Service'+n,'PBXBuildFile',fileRef=r) for n,r in zip(service_names,service_refs)]
-service_builds += [add('ServiceShared'+n,'PBXBuildFile',fileRef=source_refs[source_names.index(n)]) for n in ['LocalReadServer.swift','MCPAuthorization.swift']]
+service_builds += [add('ServiceShared'+n,'PBXBuildFile',fileRef=source_refs[n]) for n in service_shared_names]
 service_core=add('Servicecore','XCSwiftPackageProductDependency',package=package,productName='MemoCardCore')
 service_web=add('Servicelocalweb','XCSwiftPackageProductDependency',package=local_service_package,productName='MemoCardLocalWeb')
 service_links=[add('Servicecorelink','PBXBuildFile',productRef=service_core),add('Serviceweblink','PBXBuildFile',productRef=service_web)]
@@ -105,8 +103,8 @@ test_product=add('iOSUITestProduct','PBXFileReference',explicitFileType='wrapper
 test_configs=configs('iOSUITests')
 for config in objects[test_configs]['buildConfigurations']:
     objects[config]['buildSettings'].update({'PRODUCT_NAME':'$(TARGET_NAME)','PRODUCT_BUNDLE_IDENTIFIER':'dev.divikwu.memocard.uitests','GENERATE_INFOPLIST_FILE':'YES','CODE_SIGN_STYLE':'Automatic','SDKROOT':'iphoneos','SUPPORTED_PLATFORMS':'iphoneos iphonesimulator','TARGETED_DEVICE_FAMILY':'1,2','TEST_TARGET_NAME':'MemoCardiOS'})
-test_proxy=add('iOSUITestProxy','PBXContainerItemProxy',containerPortal=ident('project'),proxyType='1',remoteGlobalIDString=targets[1],remoteInfo='MemoCardiOS')
-test_dependency=add('iOSUITestDependency','PBXTargetDependency',target=targets[1],targetProxy=test_proxy)
+test_proxy=add('iOSUITestProxy','PBXContainerItemProxy',containerPortal=ident('project'),proxyType='1',remoteGlobalIDString=ios_target,remoteInfo='MemoCardiOS')
+test_dependency=add('iOSUITestDependency','PBXTargetDependency',target=ios_target,targetProxy=test_proxy)
 test_phases=[add('iOSUITestSources','PBXSourcesBuildPhase',buildActionMask='2147483647',files=[add('iOSUITestBuild','PBXBuildFile',fileRef=test_source)],runOnlyForDeploymentPostprocessing='0'),add('iOSUITestFrameworks','PBXFrameworksBuildPhase',buildActionMask='2147483647',files=[],runOnlyForDeploymentPostprocessing='0')]
 test_target=add('targetiOSUITests','PBXNativeTarget',name='MemoCardiOSUITests',productName='MemoCardiOSUITests',productType='com.apple.product-type.bundle.ui-testing',productReference=test_product,buildConfigurationList=test_configs,buildPhases=test_phases,buildRules=[],dependencies=[test_dependency]); targets.append(test_target)
 products=add('Products','PBXGroup',name='Products',sourceTree='<group>',children=product_refs)
@@ -117,16 +115,38 @@ def serialize(v,level=0):
     if isinstance(v,dict): return '{\n'+''.join(pad+'\t'+json.dumps(k)+' = '+serialize(x,level+1)+';\n' for k,x in v.items())+pad+'}'
     if isinstance(v,list): return '(\n'+''.join(pad+'\t'+serialize(x,level+1)+',\n' for x in v)+pad+')'
     return json.dumps(v)
-project_dir=root/'apps/apple/MemoCard.xcodeproj'; project_dir.mkdir(parents=True,exist_ok=True)
-(project_dir/'project.pbxproj').write_text('// !$*UTF8*$!\n'+serialize({'archiveVersion':'1','classes':{},'objectVersion':'56','objects':objects,'rootObject':project})+'\n')
-scheme_dir=project_dir/'xcshareddata/xcschemes'; scheme_dir.mkdir(parents=True,exist_ok=True)
-for platform,target in zip(['Mac','iOS','Service'],targets):
+project_dir = root / 'apps/apple/MemoCard.xcodeproj'
+project_file = project_dir / 'project.pbxproj'
+outputs = {project_file: '// !$*UTF8*$!\n'+serialize({'archiveVersion':'1','classes':{},'objectVersion':'56','objects':objects,'rootObject':project})+'\n'}
+scheme_dir = project_dir / 'xcshareddata/xcschemes'
+for platform,target in [('iOS',ios_target),('Service',service_target)]:
     name='MemoCard'+platform
     product_name='MemoCardService.app' if platform == 'Service' else 'MemoCard.app'
     ref=f'<BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{target}" BuildableName="{product_name}" BlueprintName="{name}" ReferencedContainer="container:MemoCard.xcodeproj"/>'
     test_ref=f'<BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{test_target}" BuildableName="MemoCardiOSUITests.xctest" BlueprintName="MemoCardiOSUITests" ReferencedContainer="container:MemoCard.xcodeproj"/>'
     test_action=f'<TestAction buildConfiguration="Release" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.IDEFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv="YES"><Testables><TestableReference skipped="NO">{test_ref}</TestableReference></Testables></TestAction>' if platform == 'iOS' else ''
-    (scheme_dir/(name+'.xcscheme')).write_text(f'''<?xml version="1.0" encoding="UTF-8"?>
+    outputs[scheme_dir / (name + '.xcscheme')] = f'''<?xml version="1.0" encoding="UTF-8"?>
 <Scheme LastUpgradeVersion="2700" version="1.3"><BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES"><BuildActionEntries><BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">{ref}</BuildActionEntry></BuildActionEntries></BuildAction>{test_action}<LaunchAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.IDEFoundation.Launcher.LLDB" launchStyle="0" useCustomWorkingDirectory="NO" ignoresPersistentStateOnLaunch="NO" debugDocumentVersioning="YES" allowLocationSimulation="YES"><BuildableProductRunnable runnableDebuggingMode="0">{ref}</BuildableProductRunnable></LaunchAction><ProfileAction buildConfiguration="Release" shouldUseLaunchSchemeArgsEnv="YES" savedToolIdentifier="" useCustomWorkingDirectory="NO" debugDocumentVersioning="YES"><BuildableProductRunnable runnableDebuggingMode="0">{ref}</BuildableProductRunnable></ProfileAction><AnalyzeAction buildConfiguration="Debug"/><ArchiveAction buildConfiguration="Release" revealArchiveInOrganizer="YES"/></Scheme>
-''')
-print('Generated MemoCardMac, MemoCardiOS and MemoCardService targets.')
+'''
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--check', action='store_true', help='verify generated files without modifying them')
+args = parser.parse_args()
+retired_scheme = scheme_dir / 'MemoCardMac.xcscheme'
+
+if args.check:
+    stale = [path for path, contents in outputs.items()
+             if not path.is_file() or path.read_bytes() != contents.encode('utf-8')]
+    if retired_scheme.exists():
+        stale.append(retired_scheme)
+    if stale:
+        for path in stale:
+            print(f'Stale Xcode file: {path.relative_to(root)}', file=sys.stderr)
+        sys.exit('Run python3 scripts/generate-project.py to refresh the generated files.')
+    print('Verified Xcode project and shared schemes.')
+else:
+    for path, contents in outputs.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(contents, encoding='utf-8')
+    retired_scheme.unlink(missing_ok=True)
+    print('Generated MemoCardiOS and MemoCardService targets.')

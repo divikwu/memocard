@@ -23,7 +23,7 @@ before(async () => {
   const sources = join(buildDirectory, 'Sources/ServiceHostHarness');
   await mkdir(sources, { recursive: true });
   for (const source of ['Service/ServiceHost.swift', 'Service/ServiceMCPServer.swift',
-    'Sources/LocalReadServer.swift', 'Sources/MCPAuthorization.swift', 'Sources/VaultPresenter.swift', 'Sources/NativeHost.swift', 'Tests/ServiceHostHarness.swift']) {
+    'Sources/LocalReadServer.swift', 'Sources/MCPAuthorization.swift', 'Tests/ServiceHostHarness.swift']) {
     await copyFile(new URL('../' + source, import.meta.url), join(sources, source.split('/').at(-1)));
   }
   // Expose the real dispatch only in the isolated harness; production visibility stays private.
@@ -119,6 +119,33 @@ async function webSession(launchUrl) {
   const cookie = session.headers.get('set-cookie').split(';')[0];
   return (operation, params = {}) => post('/api/bridge', { version: 1, requestId: randomUUID(), operation, params }, cookie);
 }
+
+test('note links open through the active vault session and expire when that vault changes', async t => {
+  const f = await fixture(t);
+  const status = await f.call('getStatus');
+  const id = randomUUID();
+  const link = `memocard://note/${id}?vault=${status.binding.vaultId}`;
+
+  const malformed = await f.host.command('note-launch', { url: link + '&url=https://example.com' });
+  assert.equal(malformed.data, undefined);
+  assert.equal(malformed.error, undefined);
+  const wrongVault = await f.host.command('note-launch', { url: `memocard://note/${id}?vault=${randomUUID()}` });
+  assert.equal(wrongVault.error, 'VAULT_CHANGED');
+
+  const launch = await f.host.command('note-launch', { url: link });
+  assert.equal(launch.error, undefined, launch.message);
+  const url = new URL(launch.data.url);
+  const launchParams = new URLSearchParams(url.hash.split('?')[1]);
+  assert.equal(url.hostname, '127.0.0.1');
+  assert.equal(launchParams.get('note'), id);
+  const request = await webSession(url);
+  assert.equal((await (await request('getStatus')).json()).data.vaultId, status.binding.vaultId);
+
+  const unused = await f.host.command('note-launch', { url: link });
+  assert.equal((await f.host.command('switch', { name: 'Vault B' })).error, undefined);
+  await assert.rejects(webSession(unused.data.url), { actual: 401 });
+  assert.equal((await f.host.command('note-launch', { url: link })).error, 'VAULT_CHANGED');
+});
 
 test('renaming a registered vault refreshes its bookmark and survives restart', async t => {
   const f = await fixture(t);
@@ -237,28 +264,27 @@ test('a selection made before the startup task runs owns its restore attempt', a
   assert.equal((await f.restart()).vaultName, 'Vault B');
 });
 
-for (const adapter of ['native', 'web']) {
-  test(`${adapter} host dispatch preserves background indexing requests`, async t => {
-    const f = await fixture(t);
-    const status = f.host.wait(`${adapter}-status`);
-    await f.host.command(`${adapter}-background`);
-    const response = (await status).data;
-    assert.equal(response.ok, true);
-    assert.equal(response.data.indexing?.phase, 'reading');
-    assert.equal(response.data.coverage.indexed, 0);
-    assert.equal(response.data.coverage.complete, false);
-  });
-  test(`${adapter} startup publishes identity without a synchronous source scan`, async t => {
-    const f = await fixture(t);
-    const status = f.host.wait(`${adapter}-startup-status`);
-    await f.host.command(`${adapter}-startup`);
-    const response = (await status).data;
-    assert.equal(response.ok, true);
-    assert.equal(response.data.indexing?.phase, 'reading');
-    assert.equal(response.data.coverage.complete, false);
-    assert.equal(response.sourceReads, 0);
-  });
-}
+test('local Web host dispatch preserves background indexing requests', async t => {
+  const f = await fixture(t);
+  const status = f.host.wait('web-status');
+  await f.host.command('web-background');
+  const response = (await status).data;
+  assert.equal(response.ok, true);
+  assert.equal(response.data.indexing?.phase, 'reading');
+  assert.equal(response.data.coverage.indexed, 0);
+  assert.equal(response.data.coverage.complete, false);
+});
+
+test('local Web startup publishes identity without a synchronous source scan', async t => {
+  const f = await fixture(t);
+  const status = f.host.wait('web-startup-status');
+  await f.host.command('web-startup');
+  const response = (await status).data;
+  assert.equal(response.ok, true);
+  assert.equal(response.data.indexing?.phase, 'reading');
+  assert.equal(response.data.coverage.complete, false);
+  assert.equal(response.sourceReads, 0);
+});
 
 test('disabling a pending confirmed start prevents late consent and persists the disabled state', async t => {
   const f = await fixture(t); await f.host.command('hold-start');

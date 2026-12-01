@@ -1,6 +1,6 @@
 # 独立 Web 与本地笔记库
 
-MemoCard 的独立 Web 使用浏览器授权的本机目录。无需运行 Mac App，也不需要笔记后端。Mac / iPhone / Web 使用同一套 Markdown、图片和 `.memocard/vault.json` 格式。现有依赖 Mac 的本机 Web 仍保留，见 [LOCAL_WEB.md](LOCAL_WEB.md)。
+MemoCard 的独立 Web 直接读写浏览器授权的本机目录。独立 Web、本机 Web 和 iOS 使用同一套 Markdown、图片和 `.memocard/vault.json` 格式。Mac 的菜单栏服务也可提供 [本机 Web](LOCAL_WEB.md)。
 
 ## 使用
 
@@ -46,7 +46,7 @@ pnpm --filter @memocard/ui preview --port 4179 --strictPort
 
 `apps/ui/dist` 是可部署到 HTTPS 静态托管的产物，不依赖 Node 笔记服务器。开发服务器只提供应用代码。当前交付没有公开发布网站，localhost 地址只能在运行它的电脑上使用；没有 Service Worker / PWA 离线安装保证。浏览器不支持目录读写时会显示明确说明，不用导入上传伪装为直接保存。
 
-MCP 由独立 MemoCardService 或 Mac App 提供读取、新建、带版本检查的修改、移入回收站与恢复；使用服务连接时主客户端可以退出。浏览器不会在后台启动本机 MCP 服务。Becoming 的长期数据不由 Web 自动修改。
+菜单栏服务 MemoCardService 提供 MCP 读取、新建、带版本检查的修改、移入回收站与恢复。MCP 在菜单栏服务中开启。Becoming 的长期数据不由 Web 自动修改。
 
 ## 检查
 

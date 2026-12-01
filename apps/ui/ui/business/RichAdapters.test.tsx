@@ -6,7 +6,7 @@ import type { Editor } from "@tiptap/react";
 import { RichMarkdownEditor } from "./RichMarkdownEditor";
 import { notionClipboardType } from "../../src/rich-notion-clipboard";
 
-vi.mock("../../src/bridge", () => ({ isBrowserVault: false, isLocalWeb: false, isNative: false, isConnectedClient: false, request: vi.fn(), getBrowserVaultBinding: () => null }));
+vi.mock("../../src/bridge", () => ({ isBrowserVault: false, isLocalWeb: false, isConnectedClient: false, request: vi.fn(), getBrowserVaultBinding: () => null }));
 beforeEach(() => {
   vi.stubGlobal('DragEvent', MouseEvent);
   vi.stubGlobal("scrollBy", vi.fn());

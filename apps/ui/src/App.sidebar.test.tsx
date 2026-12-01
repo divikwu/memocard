@@ -4,13 +4,13 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Note, TagPreferenceState, VaultStatus } from "@memocard/contracts";
 import { App } from "./App";
+import { WebAppearanceProvider } from "@ui/web/WebAppearance";
 import { noteEditor, noteSourceButton, readEditorText, replaceCaptureText } from "./editor-test-utils";
 import { swipeSheet } from "@ui/components/sheet-swipe.test-utils";
 
 const bridge = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock("./bridge", () => ({
   request: bridge.request,
-  isNative: true,
   isLocalWeb: false,
   isBrowserVault: false,
   isConnectedClient: true,
@@ -30,7 +30,7 @@ const status: VaultStatus = {
 
 beforeAll(async () => {
   // Keep cold module transformation outside the UI assertion timeout.
-  await Promise.all([import("@ui/business/NoteCollection"), import("@ui/business/NoteCardPreview"), import("@ui/business/NoteSearchDialog"), import("@ui/business/Editor"), import("@ui/web/WebSettings")]);
+  await Promise.all([import("@ui/business/NoteCollection"), import("@ui/business/NoteCardPreview"), import("@ui/business/NoteSearchDialog"), import("@ui/business/Editor"), import("@ui/web/WebSettings"), import("@ui/web/layouts/rail"), import("@ui/web/layouts/topbar")]);
 }, 30_000);
 
 beforeEach(() => {
@@ -49,7 +49,7 @@ beforeEach(() => {
       case "listTags": return { tags: [{ name: "生活", count: 1 }] };
       case "selectVault": return { cancelled: true };
       case "saveNote": return { ...note, ...params, contentHash: "saved" };
-      case "saveDraft": case "uiReady": return {};
+      case "saveDraft": return {};
       default: throw new Error(`Unexpected test operation: ${operation}`);
     }
   });
@@ -68,11 +68,11 @@ afterEach(() => {
 });
 
 describe("sidebar workspace actions", () => {
-  it("restores the search trigger after opening a result and returning to the list", async () => {
+  it("restores the search trigger after opening a result and returning to the list with the top bar", async () => {
     const original = bridge.request.getMockImplementation()!;
     bridge.request.mockImplementation((operation, params) => operation === "getNote" ? Promise.resolve(note) : original(operation, params));
     const user = userEvent.setup();
-    render(<App />);
+    render(<WebAppearanceProvider><App /></WebAppearanceProvider>);
     await screen.findByText(note.body);
     await waitFor(() => expect((screen.getByRole("button", { name: "搜索" }) as HTMLButtonElement).disabled).toBe(false));
     const trigger = screen.getByRole("button", { name: "搜索" });
@@ -110,8 +110,8 @@ describe("sidebar workspace actions", () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findByText(note.body);
-    await waitFor(() => expect((screen.getByRole("button", { name: "新建" }) as HTMLButtonElement).disabled).toBe(false));
-    await user.click(screen.getByRole("button", { name: "新建" }));
+    await waitFor(() => expect((screen.getByRole("button", { name: "新建笔记" }) as HTMLButtonElement).disabled).toBe(false));
+    await user.click(screen.getByRole("button", { name: "新建笔记" }));
     const title = await screen.findByRole("textbox", { name: "页面标题" });
     await user.type(title, "未保存的标题");
     const route = window.location.hash;
@@ -185,7 +185,7 @@ describe("sidebar workspace actions", () => {
     expect(screen.queryByRole("group", { name: "最近使用的笔记标签" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "查看所有笔记" }));
     await screen.findByText(note.body);
-    expect(screen.getByRole("button", { name: "所有笔记" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("button", { name: "笔记" }).getAttribute("aria-current")).toBe("page");
     await user.click(screen.getByRole("button", { name: /^筛选笔记/ }));
     await user.click(await screen.findByRole("button", { name: "有图片" }));
     await user.keyboard("{Escape}");
@@ -298,24 +298,24 @@ describe("sidebar workspace actions", () => {
     ["创建新笔记库", true],
   ] as const)("opens the directory picker from %s and preserves the current vault after cancellation", async (label, create) => {
     const user = userEvent.setup();
-    render(<App />);
+    render(<WebAppearanceProvider><App /></WebAppearanceProvider>);
     await screen.findByText(note.body);
 
-    await user.click(screen.getByRole("button", { name: "笔记库：侧栏测试库" }));
-    await user.click(await screen.findByRole("menuitem", { name: label }));
+    await user.click(await screen.findByRole("button", { name: "更多" }));
+    await user.click(await screen.findByRole("button", { name: label }));
 
     await waitFor(() => expect(bridge.request).toHaveBeenCalledWith("selectVault", { create }));
     expect(screen.getByText(note.body)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "笔记库：侧栏测试库" })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "更多" })).toBeNull());
   });
 
-  it("navigates to settings and returns to focused search from the sidebar", async () => {
+  it("navigates to settings and returns to focused search from desktop More", async () => {
     const user = userEvent.setup();
-    render(<App />);
+    render(<WebAppearanceProvider><App /></WebAppearanceProvider>);
     await screen.findByText(note.body);
 
-    await user.click(screen.getByRole("button", { name: "笔记库：侧栏测试库" }));
-    await user.click(await screen.findByRole("menuitem", { name: "笔记库设置" }));
+    await user.click(await screen.findByRole("button", { name: "更多" }));
+    await user.click(await screen.findByRole("button", { name: "设置" }));
     expect(await screen.findByRole("heading", { name: "设置", level: 1 })).toBeTruthy();
     expect(window.location.hash).toBe("#/settings");
     await user.click(screen.getByRole("button", { name: "搜索" }));
@@ -324,58 +324,15 @@ describe("sidebar workspace actions", () => {
     expect(window.location.hash).toBe("#/settings");
   });
 
-  it("preserves the current tag when collapsing and expanding the desktop sidebar", async () => {
-    localStorage.setItem("memocard:tags:test-vault", JSON.stringify({ pinned: ["生活"] }));
+  it("refreshes the vault from desktop More without opening a note action menu", async () => {
     const user = userEvent.setup();
-    render(<App />);
-    await screen.findByText(note.body);
-    const collapse = screen.getByRole("button", { name: "收起侧栏" });
-    expect(collapse.parentElement).toBe(screen.getByRole("button", { name: "MemoCard，返回主页" }).parentElement);
-    expect(collapse.closest("main")).toBeNull();
-    await user.click(screen.getByRole("button", { name: /^生活/ }));
-    await waitFor(() => expect(bridge.request).toHaveBeenCalledWith("queryNotes", { query: "", tags: ["生活"], exactTags: true, includeCardPreview: true, limit: 30 }));
-
-    await user.click(screen.getByRole("button", { name: "收起侧栏" }));
-    expect(screen.queryByRole("navigation", { name: "主要导航" })).toBeNull();
-    expect(screen.getByRole("button", { name: "展开侧栏" }).closest("header")).toBeTruthy();
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "展开侧栏" })));
-    await user.click(screen.getByRole("button", { name: "展开侧栏" }));
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "收起侧栏" })));
-
-    expect(screen.getByRole("navigation", { name: "主要导航" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "# 生活", level: 1 })).toBeTruthy();
-    expect(screen.queryByText("标签筛选")).toBeNull();
-    expect(screen.queryByRole("button", { name: "清除标签筛选" })).toBeNull();
-    expect(screen.getByRole("button", { name: /^生活/ }).getAttribute("aria-current")).toBe("page");
-  });
-
-  it("uses the template rail and keyboard shortcut without stealing editor input shortcuts", async () => {
-    const user = userEvent.setup();
-    render(<App />);
-    await screen.findByText(note.body);
-    await user.click(screen.getByRole("button", { name: "切换笔记导航" }));
-    expect(screen.queryByRole("navigation", { name: "主要导航" })).toBeNull();
-    fireEvent.keyDown(window, { key: "b", ctrlKey: true });
-    expect(screen.getByRole("navigation", { name: "主要导航" })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "新建" }));
-    const input = await screen.findByRole("textbox", { name: "笔记内容" });
-    await user.click(input);
-    fireEvent.keyDown(input, { key: "b", ctrlKey: true });
-    expect(screen.getByRole("navigation", { name: "主要导航" })).toBeTruthy();
-  });
-
-  it("connects the vault menu to refresh and settings without desktop page actions", async () => {
-    const user = userEvent.setup();
-    render(<App />);
+    render(<WebAppearanceProvider><App /></WebAppearanceProvider>);
     await screen.findByText(note.body);
     const previousReads = bridge.request.mock.calls.filter(([operation]) => operation === "getStatus").length;
     expect(screen.queryByRole("button", { name: "页面操作" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: /^笔记库：/ }));
-    await user.click(await screen.findByRole("menuitem", { name: "刷新笔记库" }));
+    await user.click(await screen.findByRole("button", { name: "更多" }));
+    await user.click(await screen.findByRole("button", { name: "刷新笔记库" }));
     await waitFor(() => expect(bridge.request.mock.calls.filter(([operation]) => operation === "getStatus").length).toBeGreaterThan(previousReads));
-    await user.click(screen.getByRole("button", { name: /^笔记库：/ }));
-    await user.click(await screen.findByRole("menuitem", { name: "笔记库设置" }));
-    expect(await screen.findByRole("heading", { name: "设置", level: 1 })).toBeTruthy();
   });
 
   it("returns from mobile settings to home before opening bottom search", async () => {
@@ -743,7 +700,7 @@ describe('mobile page navigation',()=>{
   });
 });
 
-it('keeps the desktop header and creation entry unchanged',async()=>{
+it('keeps desktop creation and search in the rail',async()=>{
   render(<App />);
   await screen.findByText(note.body);
   expect(screen.queryByRole('button',{name:'搜索笔记'})).toBeNull();
@@ -751,7 +708,7 @@ it('keeps the desktop header and creation entry unchanged',async()=>{
   expect(screen.queryByRole('button',{name:'搜索全部笔记'})).toBeNull();
   expect(screen.queryByRole('button',{name:'关闭导航'})).toBeNull();
   expect(screen.getByRole('button',{name:'搜索'})).toBeTruthy();
-  expect(screen.getByRole('button',{name:'新建'})).toBeTruthy();
+  expect(screen.getByRole('button',{name:'新建笔记'})).toBeTruthy();
 });
 
 it("creates in the default folder with the selected nested tag and keeps tag filtering global", async () => {
@@ -764,9 +721,9 @@ it("creates in the default folder with the selected nested tag and keeps tag fil
   });
   const user = userEvent.setup();
   render(<App />);
-  await user.click(screen.getByRole("button", { name: "标签" }));
+  await user.click(await screen.findByRole("button", { name: "标签" }));
   await user.click(await screen.findByRole("button", { name: "查看标签 工作/项目 的笔记" }));
-  await user.click(await screen.findByRole("button", { name: "新建" }));
+  await user.click(await screen.findByRole("button", { name: "新建笔记" }));
   expect(readEditorText()).toBe("");
   await user.click(screen.getByRole("button", { name: "更多属性" }));
   expect(screen.getByLabelText("笔记属性").textContent).toContain("工作/项目");
@@ -844,7 +801,7 @@ it("dismisses the mobile sheet at the desktop breakpoint without reopening on re
   expect(await screen.findByRole("dialog", { name: "笔记导航" })).toBeTruthy();
   act(() => { vi.stubGlobal("innerWidth",1024); mobile = false; listeners.forEach(listener => listener()); });
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "笔记导航" })).toBeNull());
-  expect(screen.getByRole("button", { name: "收起侧栏" })).toBeTruthy();
+  expect(await screen.findByRole("navigation", { name: "桌面导航" })).toBeTruthy();
   act(() => { vi.stubGlobal("innerWidth",390); mobile = true; listeners.forEach(listener => listener()); });
   expect(screen.queryByRole("dialog", { name: "笔记导航" })).toBeNull();
   expect(screen.getByRole("button", { name: "打开导航" }).getAttribute("aria-expanded")).toBe("false");
@@ -867,12 +824,14 @@ it('shares vault-backed tag pins and icons instead of restoring stale browser se
   const user = userEvent.setup();
   render(<App />);
   await waitFor(() => expect(bridge.request).toHaveBeenCalledWith('getTagPreferences',{vaultId:'test-vault'}),{timeout:5000});
-  const pinned = await screen.findByRole('navigation',{name:'置顶标签'},{timeout:5000});
-  expect(within(pinned).getByRole('button',{name:'生活'}).textContent).toContain('☕');
+  await user.click(await screen.findByRole('button',{name:'标签'}));
+  const tag = await screen.findByRole('button',{name:'查看标签 生活 的笔记'});
+  expect(tag.textContent).toContain('☕');
+  expect(screen.queryByText('stale')).toBeNull();
   expect(bridge.request.mock.calls.some(([operation]) => operation === 'setTagPreferences')).toBe(false);
-  await user.click(within(pinned).getByRole('button',{name:'标签操作 生活'}));
+  await user.click(screen.getByRole('button',{name:'标签操作 生活'}));
   await user.click(await screen.findByRole('menuitem',{name:'取消置顶'}));
-  await waitFor(() => expect(screen.queryByRole('navigation',{name:'置顶标签'})).toBeNull());
+  await waitFor(() => expect(appearance.pinned).toEqual([]));
   expect(appearance.pinned).toEqual([]);
   expect(appearance.icons).toEqual({'生活':'☕'});
 });

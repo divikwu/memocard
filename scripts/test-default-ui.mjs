@@ -35,7 +35,12 @@ test('quick capture keeps successful images in order when one file in a mixed DN
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-    await page.addInitScript(() => { window.showDirectoryPicker = () => navigator.storage.getDirectory(); });
+    await page.addInitScript(() => {
+      window.showDirectoryPicker = () => navigator.storage.getDirectory();
+      Object.defineProperty(window, 'webkit', { value: { messageHandlers: { memocard: {
+        postMessage() { throw new Error('The retired desktop bridge should not receive browser operations'); },
+      } } } });
+    });
     await page.goto(baseURL + '/#/home');
     await page.evaluate(async () => {
       const root = await navigator.storage.getDirectory();
@@ -484,6 +489,53 @@ test('recovers from a failed layout download in the production UI', { timeout: 2
     assert.equal(await page.locator('.web-app[data-workspace-layout=rail]').evaluate(element => getComputedStyle(element).display), 'grid');
     await retry.waitFor({ state: 'detached' });
   } finally { gate.resolve(); await browser.close(); }
+});
+
+test('a local Web note link removes its credential and opens the note after authentication', { timeout: 20_000 }, async () => {
+  const browser = await chromium.launch();
+  const authentication = Promise.withResolvers();
+  try {
+    const page = await browser.newPage();
+    const html = (await readFile(`${uiRoot}dist/index.html`, 'utf8')).replace('<head>', '<head><meta name="memocard-local-web" content="1">');
+    const id = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const vaultId = '11111111-2222-4333-8444-555555555555';
+    const coverage = { complete: true, indexed: 1, pending: 0, issues: 0 };
+    const capabilities = ['getStatus', 'getEnvironment', 'getNote', 'getDrafts', 'listTags', 'queryNotes'];
+    const note = { id, title: 'Linked note', body: 'Opened from its source URL', tags: [], relativePath: 'Linked note.md',
+      contentHash: 'fixture-hash', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z',
+      sourceUrl: `memocard://note/${id}?vault=${vaultId}` };
+    const replies = {
+      getStatus: { connected: true, vaultId, vaultName: 'QA vault', capabilities, coverage },
+      getEnvironment: { platform: 'mac', storage: 'local-web', capabilities },
+      getNote: note,
+      getDrafts: { drafts: [] },
+      queryNotes: { notes: [note], nextCursor: null, coverage },
+      listTags: { tags: [] },
+    };
+    const operations = [];
+    await page.route(baseURL + '/', route => route.fulfill({ contentType: 'text/html', body: html }));
+    await page.route(baseURL + '/api/session', async route => {
+      await authentication.promise;
+      await route.fulfill({ json: { ok: true } });
+    });
+    await page.route(baseURL + '/api/bridge', route => {
+      const { operation, params } = route.request().postDataJSON();
+      operations.push(operation);
+      assert.ok(Object.hasOwn(replies, operation), operation);
+      if (operation === 'getNote') assert.equal(params.id, id);
+      return route.fulfill({ json: { ok: true, data: replies[operation] } });
+    });
+    const session = page.waitForRequest(baseURL + '/api/session');
+    await page.goto(baseURL + '/#/connect?token=fixture-token&note=' + id, { waitUntil: 'domcontentloaded' });
+    assert.deepEqual((await session).postDataJSON(), { token: 'fixture-token' });
+    assert.equal(new URL(page.url()).hash, '#/home');
+    assert.deepEqual(operations, []);
+    authentication.resolve();
+    const editor = page.getByRole('textbox', { name: '笔记内容', exact: true });
+    await editor.waitFor();
+    assert.equal(await editor.textContent(), note.body);
+    assert.equal(new URL(page.url()).hash, '#/notes/' + id);
+  } finally { authentication.resolve(); await browser.close(); }
 });
 
 for (const [interfaceTheme, oldBuild] of [['classic', true], ['minimal', true], ['minimal', false]]) {

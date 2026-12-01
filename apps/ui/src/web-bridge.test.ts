@@ -10,7 +10,8 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("local web bridge", () => {
   it("removes the launch credential before authenticating and shares one session handshake", async () => {
-    window.history.replaceState(null, "", "#/connect?token=one-time-secret");
+    const id = "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE";
+    window.history.replaceState(null, "", `#/connect?token=one-time-secret&note=${id}`);
     let authenticate!: (value: Response) => void;
     const session = new Promise<Response>((resolve) => { authenticate = resolve; });
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (path) => path === "/api/session" ? session : response({ ok: true, data: { connected: true } }));
@@ -24,6 +25,7 @@ describe("local web bridge", () => {
     await Promise.all([first, second]);
     expect(fetcher.mock.calls.filter(([path]) => path === "/api/session")).toHaveLength(1);
     expect(fetcher.mock.calls.filter(([path]) => path === "/api/bridge")).toHaveLength(2);
+    expect(window.location.hash).toBe(`#/notes/${id.toLowerCase()}`);
   });
 
   it("uses the current HttpOnly session on reload and sends the shared write contract", async () => {
@@ -38,11 +40,18 @@ describe("local web bridge", () => {
   });
 
   it("rejects a revoked launch token without issuing a note request", async () => {
-    window.history.replaceState(null, "", "#/connect?token=expired");
+    window.history.replaceState(null, "", "#/connect?token=expired&note=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response({}, 401));
     const call = createBridge(createWebTransport(fetcher));
     await expect(call("getNote", { id: "note" })).rejects.toMatchObject({ code: "WEB_UNAUTHORIZED" });
     expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(window.location.hash).toBe("#/home");
+  });
+
+  it.each(["%2Fsettings", "../trash"])("ignores an invalid launch note parameter %s", async note => {
+    window.history.replaceState(null, "", `#/connect?token=one-time-secret&note=${note}`);
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => response({ ok: true, data: {} }));
+    await createBridge(createWebTransport(fetcher))("getStatus");
     expect(window.location.hash).toBe("#/home");
   });
 

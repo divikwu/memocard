@@ -24,6 +24,6 @@ UI 字体、字号、字重、行高由 [theme.css](../apps/ui/ui/theme.css) 拥
 
 ## 验收边界
 
-真实组件在唯一 Storybook 验证，整页状态在隔离 Preview 验证；产品浏览器流程验证真实路由和沙盒文件写入。原生 Preview、surface 协议 probe、WKWebView 与真机分别记录，不把内存 fixture 或编译成功当作真实文件、系统 picker、IME、同步或性能验收。
+真实组件在唯一 Storybook 验证，整页状态在隔离 Preview 验证；产品浏览器流程验证真实路由和沙盒文件写入。原生 Preview、模拟器界面探针与真机分别记录，不把内存 fixture 或编译成功当作真实文件、系统 picker、IME、同步或性能验收。
 
 尺寸和平台例外见[组件归属](component-ownership.md)及[侧栏规格](components/sidebar.md)。历史设计与迁移报告保留来源证据，现行入口从[设计维护目录](README.md)进入。

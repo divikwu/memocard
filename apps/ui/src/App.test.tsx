@@ -5,17 +5,17 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import type { Note, NotePins, VaultStatus } from "@memocard/contracts";
 import type { Draft } from "./bridge";
 import { App } from "./App";
+import { WebAppearanceProvider } from "@ui/web/WebAppearance";
 import { noteSourceButton, readEditorText, replaceEditorText } from "./editor-test-utils";
 import { localWebReconnected } from "./web-connection";
 
-const bridge = vi.hoisted(() => ({ request: vi.fn(), reconnect: vi.fn(), native: true, web: false, browser: false }));
+const bridge = vi.hoisted(() => ({ request: vi.fn(), reconnect: vi.fn(), web: false, browser: false }));
 vi.mock("./bridge", () => ({
   request: bridge.request,
   reconnectVault: bridge.reconnect,
-  get isNative() { return bridge.native; },
   get isLocalWeb() { return bridge.web; },
   get isBrowserVault() { return bridge.browser; },
-  get isConnectedClient() { return bridge.native || bridge.web || bridge.browser; },
+  isConnectedClient: true,
   errorMessage: (cause: unknown) => cause instanceof Error ? cause.message : "操作未完成",
 }));
 
@@ -32,22 +32,33 @@ const status: VaultStatus = {
 let pendingDrafts: Draft[] = [];
 
 async function openRetainedDrafts() {
-  fireEvent.click(screen.queryByRole("button", { name: /^笔记库：/ }) ?? screen.getByRole("button", { name: "页面操作" }));
+  fireEvent.click(await screen.findByRole("button", { name: "页面操作" }));
   fireEvent.click(await screen.findByRole("menuitem", { name: /^保留草稿/ }));
 }
 
 async function createNote() {
-  const entry = screen.queryByRole("button", { name: "新建" }) ?? screen.queryByRole("button", { name: "新建笔记" });
-  if (entry) fireEvent.click(entry);
-  else {
-    fireEvent.click(screen.getByRole("button", { name: "页面操作" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "新建笔记" }));
+  const user = userEvent.setup();
+  const entry = await waitFor(() => {
+    const rail = screen.queryByRole("navigation", { name: "桌面导航" });
+    if (rail) return within(rail).getByRole("button", { name: "新建笔记" });
+    return screen.queryByRole("button", { name: "导航菜单" }) ?? screen.getByRole("button", { name: "页面操作" });
+  });
+  await user.click(entry);
+  if (entry.getAttribute("aria-haspopup") === "menu") {
+    await user.click(await screen.findByRole("menuitem", { name: "新建笔记" }));
   }
+}
+
+function setMobileViewport() {
+  vi.stubGlobal("innerWidth", 390);
+  vi.stubGlobal("matchMedia", vi.fn().mockImplementation((query: string) => ({
+    matches: query.includes("767px"), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  })));
 }
 
 beforeAll(async () => {
   // Keep cold module transformation outside the UI assertion timeout.
-  await Promise.all([import("@ui/business/NoteCollection"), import("@ui/business/sidebar"), import("@ui/business/QuickCapture"), import("@ui/business/HomeMascot"), import("@ui/business/Editor"), import("@ui/web/WebSettings")]);
+  await Promise.all([import("@ui/business/NoteCollection"), import("@ui/business/sidebar"), import("@ui/business/QuickCapture"), import("@ui/business/HomeMascot"), import("@ui/business/Editor"), import("@ui/web/WebSettings"), import("@ui/web/layouts/rail")]);
 }, 30_000);
 
 beforeEach(() => {
@@ -56,7 +67,6 @@ beforeEach(() => {
   Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
   Range.prototype.getBoundingClientRect = () => new DOMRect();
   window.history.replaceState(null, "", "#/notes");
-  bridge.native = true;
   bridge.web = false;
   bridge.browser = false;
   pendingDrafts = [];
@@ -64,7 +74,7 @@ beforeEach(() => {
   bridge.reconnect.mockReset();
   bridge.request.mockImplementation(async (operation: string, params?: Record<string, unknown>) => {
     switch (operation) {
-      case "getEnvironment": return { platform: "mac", phase: "M1", mcpEnabled: false, capabilities: ["selectVault", "setMCPEnabled"] };
+      case "getEnvironment": return { platform: "mac", phase: "M1", mcpEnabled: false, capabilities: ["selectVault"] };
       case "getStatus": return status;
       case "queryNotes": return { notes: params?.query ? [] : [note], nextCursor: null, coverage: status.coverage };
       case "getDrafts": return { drafts: pendingDrafts };
@@ -74,7 +84,6 @@ beforeEach(() => {
       case "saveNote":
         if (pendingDrafts.some((draft) => draft.id === params?.id) && !bridge.request.mock.calls.some(([op]) => op === "saveDraft")) throw new Error("文件冲突");
         return { ...note, id: params?.id, body: params?.body, tags: params?.tags, title: params?.title };
-      case "uiReady": return {};
       default: throw new Error(`Unexpected test operation: ${operation}`);
     }
   });
@@ -93,7 +102,6 @@ afterEach(() => {
 
 describe("note workspace", () => {
   it.each([false, true])("waits for the folder list before creating a root note (direct route=%s)", async (directRoute) => {
-    bridge.native = false;
     bridge.web = true;
     if (directRoute) window.history.replaceState(null, "", "#/notes/new");
     const implementation = bridge.request.getMockImplementation()!;
@@ -287,7 +295,8 @@ describe("note workspace", () => {
       expect(screen.getByText("正在建立索引")).toBeTruthy();
       expect(screen.getByText("笔记正在陆续载入")).toBeTruthy();
       expect(screen.queryByText("记下第一条笔记")).toBeNull();
-      expect(screen.getByRole("button", {name:"新建"}).hasAttribute("disabled")).toBe(false);
+      const rail = within(screen.getByRole("navigation", { name: "桌面导航" }));
+      expect(rail.getByRole("button", { name: "新建笔记" }).hasAttribute("disabled")).toBe(false);
       indexing = false;
       await act(async () => { await vi.advanceTimersByTimeAsync(1100); });
       expect(screen.queryByText("正在建立索引")).toBeNull();
@@ -420,6 +429,7 @@ describe("note workspace", () => {
   });
 
   it("ignores a failed old read after a draft has been opened", async () => {
+    setMobileViewport();
     let rejectNote!: (cause: Error) => void;
     const pending = new Promise<Note>((_, reject) => { rejectNote = reject; });
     const implementation = bridge.request.getMockImplementation()!;
@@ -534,7 +544,7 @@ describe("note workspace", () => {
   });
 
   it("explains unsupported browser directory access without offering Mac-dependent actions", async () => {
-    bridge.native = false; bridge.browser = true;
+    bridge.browser = true;
     const implementation = bridge.request.getMockImplementation()!;
     bridge.request.mockImplementation((operation, params) => operation === "getEnvironment" ? Promise.resolve({ platform: "web", phase: "browser", mcpEnabled: false, capabilities: [] }) : operation === "getStatus" ? Promise.resolve({ ...status, connected: false, capabilities: [] }) : implementation(operation, params));
     render(<App />);
@@ -550,7 +560,7 @@ describe("note workspace", () => {
   });
 
   it.each([false, true])("opens a browser folder without a Mac app (create=%s)", async (create) => {
-    bridge.native = false; bridge.browser = true;
+    bridge.browser = true;
     let connected = false;
     const implementation = bridge.request.getMockImplementation()!;
     bridge.request.mockImplementation((operation, params) => {
@@ -569,7 +579,7 @@ describe("note workspace", () => {
   });
 
   it("shows feedback while a browser picker is pending and after an aborted selection", async () => {
-    bridge.native = false; bridge.browser = true;
+    bridge.browser = true;
     let finish!: (value: { cancelled: boolean; diagnostic: string }) => void;
     const original = bridge.request.getMockImplementation()!;
     bridge.request.mockImplementation((operation, params) => {
@@ -589,7 +599,7 @@ describe("note workspace", () => {
   });
 
   it.each([false, true])("resets filters only after a successful browser vault switch (cancelled=%s)", async (cancelled) => {
-    bridge.native = false; bridge.browser = true;
+    bridge.browser = true;
     let switched = false;
     const otherNote = { ...note, id: "other-note", body: "另一个笔记库的内容", tags: ["另一库"] };
     const implementation = bridge.request.getMockImplementation()!;
@@ -628,7 +638,7 @@ describe("note workspace", () => {
   });
 
   it("asks for browser permission again while preserving an open editor", async () => {
-    bridge.native = false; bridge.browser = true;
+    bridge.browser = true;
     let permitted = true;
     const implementation = bridge.request.getMockImplementation()!;
     bridge.request.mockImplementation((operation, params) => {
@@ -655,7 +665,7 @@ describe("note workspace", () => {
   });
 
   it("attaches the browser vault binding to new editor drafts and blocks switching while editing", async () => {
-    bridge.native = false; bridge.browser = true;
+    bridge.browser = true;
     window.history.replaceState(null, "", "#/settings");
     const implementation = bridge.request.getMockImplementation()!;
     bridge.request.mockImplementation((operation, params) => operation === "getEnvironment" ? Promise.resolve({ platform: "web", phase: "browser", vaultBinding: "current-browser-vault", mcpEnabled: false, capabilities: ["selectVault", "createVault"] }) : implementation(operation, params));
@@ -670,7 +680,7 @@ describe("note workspace", () => {
   });
 
   it("reads and creates real notes through the local web capabilities without native-only calls", async () => {
-    bridge.native = false; bridge.web = true;
+    bridge.web = true;
     const implementation = bridge.request.getMockImplementation()!;
     bridge.request.mockImplementation((operation, params) => operation === "getEnvironment" ? Promise.resolve({ platform: "web", mcpEnabled: false, capabilities: ["pickImage", "openExternal"] }) : implementation(operation, params));
     render(<App />);
@@ -688,7 +698,7 @@ describe("note workspace", () => {
   });
 
   it("switches a local Web vault through the native picker and reconnects on the same origin", async () => {
-    bridge.native = false; bridge.web = true;
+    bridge.web = true;
     const implementation = bridge.request.getMockImplementation()!;
     bridge.request.mockImplementation((operation, params) => {
       if (operation === "getEnvironment") return Promise.resolve({ platform: "web", phase: "M1", storage: "local-web", mcpEnabled: false, capabilities: ["selectVault", "createVault"] });
@@ -706,7 +716,7 @@ describe("note workspace", () => {
   });
 
   it("loads registered local Web vaults and activates one without opening a picker", async () => {
-    bridge.native = false; bridge.web = true;
+    bridge.web = true;
     const implementation = bridge.request.getMockImplementation()!;
     bridge.request.mockImplementation((operation, params) => {
       if (operation === "getEnvironment") return Promise.resolve({ platform: "web", phase: "M1", storage: "local-web", mcpEnabled: false, capabilities: ["selectVault", "createVault", "listVaults", "activateVault"] });
@@ -725,7 +735,7 @@ describe("note workspace", () => {
   });
 
   it("switches the first nine registered vaults with Option-number outside editable controls", async () => {
-    bridge.native = false; bridge.web = true;
+    bridge.web = true;
     const implementation = bridge.request.getMockImplementation()!;
     bridge.request.mockImplementation((operation, params) => {
       if (operation === "getEnvironment") return Promise.resolve({ platform: "web", phase: "M1", storage: "local-web", mcpEnabled: false, capabilities: ["listVaults", "activateVault"] });
@@ -747,7 +757,7 @@ describe("note workspace", () => {
   });
 
   it("keeps the same note editor and resumes saving after the local service reconnects", async () => {
-    bridge.native = false; bridge.web = true;
+    bridge.web = true;
     const noteRoute = `#/notes/${note.id}`;
     window.history.replaceState(null, "", noteRoute);
     render(<App />);
@@ -777,7 +787,7 @@ describe("note workspace", () => {
   });
 
   it.each(["web", "browser"] as const)("refreshes all loaded pages and recovery metadata in %s without collapsing the list", async mode => {
-    bridge.native = false; bridge[mode] = true;
+    bridge[mode] = true;
     const second = { ...note, id: "second-note", body: "第二页的记录" };
     const changed = { ...second, body: "第二页外部更新", tags: ["外部标签"] };
     const added = { ...note, id: "added-note", body: "外部新增记录" };
@@ -805,7 +815,7 @@ describe("note workspace", () => {
   });
 
   it("restarts a stale refresh cursor without showing a partial or duplicated list", async () => {
-    bridge.native = false; bridge.web = true;
+    bridge.web = true;
     const second = {...note,id:"second",body:"第二页原文"}, changed = {...second,body:"第二页最新版本"};
     let phase = "initial", failed = false;
     const implementation = bridge.request.getMockImplementation()!;
@@ -828,7 +838,7 @@ describe("note workspace", () => {
   });
 
   it("refreshes an expired load-more cursor and allows continuing with the new cursor", async () => {
-    bridge.native = false; bridge.web = true;
+    bridge.web = true;
     const second = {...note,id:"second",body:"刷新后第二页"};
     let version = 0;
     const implementation = bridge.request.getMockImplementation()!;
@@ -869,7 +879,7 @@ describe("note workspace", () => {
   });
 
   it("keeps the existing list during repeated cursor churn and clears the warning after recovery", async () => {
-    bridge.native = false; bridge.web = true;
+    bridge.web = true;
     const second = {...note,id:"second",body:"保留的第二页"};
     let changing = false, failures = 0;
     const implementation = bridge.request.getMockImplementation()!;
@@ -894,7 +904,7 @@ describe("note workspace", () => {
   });
 
   it("anchors the visible note when refreshed pages insert rows above it", async () => {
-    bridge.native = false; bridge.web = true;
+    bridge.web = true;
     const added = {...note,id:"added",body:"上方新笔记"};
     let external = false;
     const implementation = bridge.request.getMockImplementation()!;
@@ -914,7 +924,7 @@ describe("note workspace", () => {
   });
 
   it("serializes loading more against a pending refresh so cursor chains cannot mix", async () => {
-    bridge.native = false; bridge.web = true;
+    bridge.web = true;
     let refreshing = false, resolve!: (value: unknown) => void;
     const second = {...note,id:"second",body:"新快照第二页"};
     const implementation = bridge.request.getMockImplementation()!;
@@ -939,20 +949,9 @@ describe("note workspace", () => {
     expect(bridge.request).toHaveBeenCalledWith("queryNotes",expect.objectContaining({cursor:"new"}));
   });
 
-  it("delegates the Mac browser entry to the menu bar service", async () => {
-    window.history.replaceState(null, "", "#/settings");
-    const implementation = bridge.request.getMockImplementation()!;
-    bridge.request.mockImplementation((operation, params) => operation === "getEnvironment" ? Promise.resolve({ platform: "mac", mcpEnabled: false, capabilities: ["openWeb"] }) : operation === "openWeb" ? Promise.resolve({}) : implementation(operation, params));
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "在浏览器中打开" }));
-    await waitFor(() => expect(bridge.request).toHaveBeenCalledWith("openWeb"));
-    expect(screen.queryByRole("button", { name: "复制访问链接" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "关闭本机 Web" })).toBeNull();
-  });
 });
 
 it.each(["web", "browser"] as const)("opens an internal note event in %s mode without native readiness calls", async (mode) => {
-  bridge.native = false;
   bridge[mode] = true;
   render(<App />);
   await screen.findByText(note.body);
@@ -966,7 +965,7 @@ it("offers recovery without auto-committing it or exposing a drafts route", asyn
   pendingDrafts = [{ id: note.id, body: "旧内容", tags: [], baseHash: "old-hash" }];
   render(<App />); await screen.findByText(note.body);
   expect(bridge.request).not.toHaveBeenCalledWith("saveNote", expect.anything());
-  expect(screen.queryByText(/有尚未完成的草稿/)).toBeNull();
+  expect(screen.queryByText(/有尚未完成的草稿|有 \d+ 条未完成的草稿/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /^打开 / }));
   // The editor region mounts before Tiptap creates its deferred content textbox.
   await screen.findByRole("textbox", { name: "笔记内容" }); expect(readEditorText()).toBe("旧内容");
@@ -974,6 +973,7 @@ it("offers recovery without auto-committing it or exposing a drafts route", asyn
   expect(screen.queryByRole("button", { name: /草稿/ })).toBeNull();
 });
 it('opens source notes and exposes individual recovery issues while keeping good versions selectable',async()=>{
+  setMobileViewport();
   window.history.replaceState(null,'',`#/notes/${note.id}`);
   const implementation=bridge.request.getMockImplementation()!;
   bridge.request.mockImplementation((op,params)=>op==='getDrafts' ? {drafts:['Good A','Good B'].map((body,index)=>({id:note.id,body,tags:[],baseHash:note.contentHash,draftKey:`client-${index}`})),issues:[{path:'/local/drafts/broken.json',code:'CORRUPT_DRAFT',message:'原文件已保留'}]} : implementation(op,params));
@@ -994,6 +994,7 @@ it('does not block a source deep link when the entire recovery request fails',as
   expect(screen.queryByText('连接已断开')).toBeNull();
 });
 it('retains historical drafts after dismissing reminders and keeps their recovery entry after reload',async()=>{
+  setMobileViewport();
   const implementation=bridge.request.getMockImplementation()!;
   let dismissed=false;
   const historical={id:note.id,body:'Historical changed body',tags:[],baseHash:note.contentHash,draftKey:note.id,revision:'original-version',unscoped:true};
@@ -1020,6 +1021,7 @@ it('retains historical drafts after dismissing reminders and keeps their recover
   expect(bridge.request.mock.calls.filter(([op])=>op==='saveNote')).toHaveLength(0);
 });
 it('keeps historical reminders visible and drafts recoverable when saving the review fails',async()=>{
+  setMobileViewport();
   const implementation=bridge.request.getMockImplementation()!;
   bridge.request.mockImplementation((op,params)=>{
     if(op==='getStatus')return {...status,capabilities:[...status.capabilities,'dismissDraftReminder']};
@@ -1038,6 +1040,7 @@ it('keeps historical reminders visible and drafts recoverable when saving the re
   await screen.findByRole('textbox',{name:'笔记内容'});expect(readEditorText()).toBe('Historical recovery');
 });
 it('requires explicit selection of an old unscoped draft instead of restoring it into a copied vault',async()=>{
+  setMobileViewport();
   const implementation=bridge.request.getMockImplementation()!;
   bridge.request.mockImplementation((op,params)=>op==='getDrafts' ? {drafts:[],unscopedDrafts:[{id:note.id,body:'Old unassigned recovery',tags:[],baseHash:note.contentHash,draftKey:note.id,revision:'legacy',unscoped:true}]} : implementation(op,params));
   render(<App />);await screen.findByText(note.body);
@@ -1053,12 +1056,13 @@ it('requires explicit selection of an old unscoped draft instead of restoring it
 it('ignores empty cleanup records when opening the saved source',async()=>{
   pendingDrafts=[{id:note.id,title:'',body:'',tags:[],baseHash:null,draftKey:'empty-cleanup',updatedAt:'2026-10-12T00:00:00Z'}];
   render(<App />);await screen.findByText(note.body);
-  expect(screen.queryByText(/有尚未完成的草稿/)).toBeNull();
+  expect(screen.queryByText(/有尚未完成的草稿|有 \d+ 条未完成的草稿/)).toBeNull();
   fireEvent.click(screen.getByRole('button',{name:/^打开 /}));
   await screen.findByRole('textbox',{name:'笔记内容'});expect(readEditorText()).toBe(note.body);
   expect(bridge.request.mock.calls.filter(([op])=>op==='saveNote')).toHaveLength(0);
 });
 it('keeps multiple client versions selectable instead of automatically choosing one',async()=>{
+  setMobileViewport();
   pendingDrafts=['Window A unsaved','Window B unsaved'].map((body,index)=>({id:note.id,body,tags:[],baseHash:'old-hash',draftKey:`client-${index}`,revision:`revision-${index}`}));
   render(<App />);await screen.findByText('有尚未完成的草稿');
   fireEvent.click(screen.getByRole('button',{name:/^打开 /}));
@@ -1073,6 +1077,7 @@ it('keeps multiple client versions selectable instead of automatically choosing 
   await screen.findByRole('textbox',{name:'笔记内容'});expect(readEditorText()).toBe('Window B unsaved');
 });
 it('distinguishes recovered versions with the same title and body by pending property values',async()=>{
+  setMobileViewport();
   pendingDrafts=['Client A pending','Client B pending'].map((value,index)=>({id:note.id,title:'Same title',body:note.body,tags:[],baseHash:'old-hash',draftKey:`client-${index}`,revision:`revision-${index}`,updatedAt:`2026-10-12T06:07:4${index}.000Z`,pendingProperties:[{name:'summary',type:'text',value}]}));
   render(<App />);await screen.findByText('有尚未完成的草稿');
   fireEvent.click(screen.getByRole('button',{name:'查看草稿'}));
@@ -1120,7 +1125,7 @@ it('keeps the note list usable when the URL contains an invalid encoded note ID'
   expect(screen.queryByRole('status', { name: '正在读取内容' })).toBeNull();
 });
 it('keeps a refreshed note route in the detail loading view until recovery and the note are ready', async () => {
-  bridge.native = false; bridge.web = true;
+  bridge.web = true;
   const recovery: Draft = { id: note.id, body: '恢复版本', tags: [], baseHash: 'old-hash' };
   let resolveRecovery!: (value: { drafts: Draft[] }) => void;
   let resolveNote!: (value: Note) => void;
@@ -1183,6 +1188,7 @@ it('restores the editor address and input when navigation cannot save', async ()
 });
 
 it("dismisses unfiled recovery for this visit without deleting it", async () => {
+  setMobileViewport();
   pendingDrafts = [{ id: "unfiled", body: "待恢复内容", tags: [], baseHash: null }];
   render(<App />);
   await screen.findByText("有尚未完成的草稿");
@@ -1192,6 +1198,7 @@ it("dismisses unfiled recovery for this visit without deleting it", async () => 
   expect(bridge.request).not.toHaveBeenCalledWith("saveNote", expect.anything());
 });
 it('ignores blank new-page recovery while retaining title-only and cleared existing notes', async () => {
+  setMobileViewport();
   pendingDrafts = [
     { id: 'blank', title: '', body: '', tags: [], baseHash: null },
     { id: 'whitespace', title: '  ', body: '\n\t', tags: [], baseHash: null },
@@ -1247,7 +1254,8 @@ it('leaves an untouched page created under a tag without writing a note or recov
   expect(readEditorText()).toBe('');
   fireEvent.click(screen.getByRole('button', { name: '更多属性' }));
   expect(screen.getByLabelText('笔记属性').textContent).toContain('生活');
-  fireEvent.click(within(screen.getByRole('navigation', { name: '主要导航' })).getByRole('button', { name: '所有笔记' }));
+  await userEvent.click(screen.getByRole('button', { name: '导航菜单' }));
+  await userEvent.click(await screen.findByRole('menuitem', { name: '笔记' }));
   await screen.findByRole('list', { name: '笔记列表' });
   expect(bridge.request).not.toHaveBeenCalledWith('saveNote', expect.anything());
   expect(bridge.request).not.toHaveBeenCalledWith('saveDraft', expect.anything());
@@ -1474,6 +1482,7 @@ it('returns from a failed detail without saving or leaving the list disabled', a
 
 
 it('confirms deletion of one exact draft, retains failures, and updates the draft count',async()=>{
+  setMobileViewport();
   window.history.replaceState(null,'','#/home');
   const implementation=bridge.request.getMockImplementation()!;
   const first={id:note.id,body:'Delete this draft',tags:[],baseHash:null,draftKey:'first',revision:'v1'};
@@ -1508,7 +1517,7 @@ it('confirms deletion of one exact draft, retains failures, and updates the draf
   expect(bridge.request.mock.calls.filter(([op])=>op==='saveNote')).toHaveLength(0);
   await user.keyboard('{Escape}');
   await user.click(screen.getByRole('button',{name:'稍后处理'}));
-  fireEvent.click(screen.getByRole("button", { name: /^笔记库：/ }));
+  await user.click(screen.getByRole("button", { name: "页面操作" }));
   expect(await screen.findByRole("menuitem", { name: "保留草稿（1）" })).toBeTruthy();
 });
 
@@ -1590,7 +1599,7 @@ it.each(['cancel','retry'] as const)('handles note deletion %s after flushing ed
 });
 
 
-it('opens the recycle bin from the sidebar and refreshes collections after restore',async()=>{
+it('opens the recycle bin from desktop More and refreshes collections after restore',async()=>{
   const implementation=bridge.request.getMockImplementation()!;let trashed=true;
   bridge.request.mockImplementation(async(op,params)=>{
     if(op==='getStatus')return {...status,capabilities:[...status.capabilities,'getTrash','getTrashedNote','restoreNote']};
@@ -1598,54 +1607,22 @@ it('opens the recycle bin from the sidebar and refreshes collections after resto
     if(op==='restoreNote'){trashed=false;return {...note,title:'已删除的想法'};}
     return implementation(op,params);
   });
-  const user=userEvent.setup();render(<App/>);
-  await user.click(await screen.findByRole('button',{name:`笔记库：${status.vaultName}`}));
-  await user.click(await screen.findByRole('menuitem',{name:'回收站'}));
+  const user=userEvent.setup();render(<WebAppearanceProvider><App /></WebAppearanceProvider>);
+  await user.click(await screen.findByRole('button',{name:'更多'}));
+  await user.click(await screen.findByRole('button',{name:'回收站'}));
   await screen.findByRole('button',{name:'恢复笔记：已删除的想法'});expect(window.location.hash).toBe('#/trash');
   const requests=bridge.request.mock.calls.length;
   await user.click(screen.getByRole('button',{name:'恢复笔记：已删除的想法'}));
   await screen.findByText('回收站是空的');
   await waitFor(()=>expect(bridge.request.mock.calls.slice(requests).some(([op])=>op==='listTags')).toBe(true));
-  await user.click(screen.getByRole('button',{name:'所有笔记'}));
+  await user.click(screen.getByRole('button',{name:'笔记'}));
   await screen.findByRole('button',{name:/^打开 / });
 });
 
-it("keeps migrated MCP read access unchecked until explicit write consent", async () => {
-  window.history.replaceState(null, "", "#/settings");
-  const implementation = bridge.request.getMockImplementation()!;
-  let writes = false;
-  bridge.request.mockImplementation(async (operation, params) => {
-    if (operation === "getEnvironment") return { platform: "mac", mcpEnabled: true, mcpWritesEnabled: writes, capabilities: ["setMCPEnabled"] };
-    if (operation === "setMCPEnabled") { writes = params?.enabled === true; return {}; }
-    return implementation(operation, params);
-  });
-  render(<App />);
-  const control = await screen.findByRole("switch", { name: "允许本机工具读写" });
-  expect(control.getAttribute("aria-checked")).toBe("false");
-  expect(screen.getByText("当前仅读取。")).toBeTruthy();
-  expect(bridge.request.mock.calls.some(([op]) => op === "setMCPEnabled")).toBe(false);
-  fireEvent.click(control);
-  await waitFor(() => expect(bridge.request).toHaveBeenCalledWith("setMCPEnabled", { enabled: true }));
-  await waitFor(() => expect(control.getAttribute("aria-checked")).toBe("true"));
-  expect(screen.getByText("写入时检查内容版本。")).toBeTruthy();
-  expect(screen.getByText(/可新建、修改、移入回收站和恢复笔记，不开放永久删除/)).toBeTruthy();
-});
 
-it("lets migrated MCP users revoke legacy read access without granting writes", async () => {
-  window.history.replaceState(null, "", "#/settings");
-  const implementation = bridge.request.getMockImplementation()!;
-  bridge.request.mockImplementation(async (operation, params) => {
-    if (operation === "getEnvironment") return { platform: "mac", mcpEnabled: true, mcpWritesEnabled: false, capabilities: ["setMCPEnabled"] };
-    if (operation === "setMCPEnabled") return {};
-    return implementation(operation, params);
-  });
-  render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: "关闭旧版读取" }));
-  await waitFor(() => expect(bridge.request).toHaveBeenCalledWith("setMCPEnabled", { enabled: false }));
-  expect(bridge.request).not.toHaveBeenCalledWith("setMCPEnabled", { enabled: true });
-});
 
 it('offers a single versioned draft after its source disappears', async () => {
+  setMobileViewport();
   const implementation = bridge.request.getMockImplementation()!;
   pendingDrafts = [{ id:note.id, body:'保留在本机的编辑', tags:[], baseHash:note.contentHash }];
   bridge.request.mockImplementation((op, params) => {

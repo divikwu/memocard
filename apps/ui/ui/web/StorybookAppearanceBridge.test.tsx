@@ -19,7 +19,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 function Harness() {
   const appearance = useWebAppearance()!;
-  const runtime = useAppearanceRuntime({ requested: appearance.value.interfaceTheme, revision: appearance.themeRevision, mobile: false, enabled: true, commit: id => appearance.setInterfaceTheme!(id) });
+  const runtime = useAppearanceRuntime({ requested: appearance.value.interfaceTheme, revision: appearance.themeRevision, mobile: false, commit: id => appearance.setInterfaceTheme!(id) });
   return <><button onClick={() => runtime.select("minimal")}>轻简</button><button onClick={() => appearance.onChange({ ...appearance.value, bodyFont: "geist" })}>字体</button><output>{runtime.applied.themeId}</output></>;
 }
 

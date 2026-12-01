@@ -13,8 +13,8 @@ function deferred<T>() {
   const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 }
-function Harness({ requested = "classic", mobile = false, revision = 0, enabled = true, commit = vi.fn() }: { requested?: string; mobile?: boolean; revision?: number; enabled?: boolean; commit?: (id: string) => void }) {
-  const runtime = useAppearanceRuntime({ requested, mobile, revision, enabled, commit });
+function Harness({ requested = "classic", mobile = false, revision = 0, commit = vi.fn() }: { requested?: string; mobile?: boolean; revision?: number; commit?: (id: string) => void }) {
+  const runtime = useAppearanceRuntime({ requested, mobile, revision, commit });
   return <><output aria-label="应用状态">{JSON.stringify({ ...runtime.applied, adapter: undefined, pending: runtime.pending, error: runtime.error })}</output>
     {["classic", "minimal", "paper"].map(id => <button key={id} onClick={() => runtime.select(id)}>{id}</button>)}<button onClick={runtime.retry}>重试</button></>;
 }
@@ -98,11 +98,10 @@ it("separates unknown-theme fallback from unsupported-layout fallback without re
   expect(resolveAppearance(unavailable, "paper", false)).toMatchObject({ themeId: "paper", layoutId: "sidebar", layoutFallback: "unsupported-viewport", themeFallback: null });
 });
 
-it("does not load Web resources on native hosts and never commits after unmount", async () => {
+it("never commits a selected theme after unmount", async () => {
   const css = deferred<void>(); const styles = vi.fn(() => css.promise); const commit = vi.fn();
-  const view = setup(catalogWith(async () => top, styles), { requested: "minimal", enabled: false, commit });
-  expect(styles).not.toHaveBeenCalled(); expect(state().layoutId).toBe("sidebar");
-  view.update({ enabled: true });
+  const view = setup(catalogWith(async () => top, styles), { commit });
+  fireEvent.click(screen.getByText("minimal"));
   await waitFor(() => expect(styles).toHaveBeenCalled());
   view.unmount(); await act(async () => { css.resolve(); });
   expect(commit).not.toHaveBeenCalled();

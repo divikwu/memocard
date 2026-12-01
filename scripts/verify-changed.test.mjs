@@ -23,12 +23,12 @@ test('unit tests and smoke tests build the necessary Web assets once and skip na
 
 test('production includes its consumers; fixture-only changes keep their browser and unit suites', () => {
   const checks = localChecks(planFor('apps/ui/ui/business/NoteSearchDialog.tsx', 'apps/ui/test-support/ui-quality.browser.tsx'));
-  assert.deepEqual(checks, ['verify:design', 'verify:ui:preview', 'verify:web', 'build:mac', 'build:ios', 'build:service']);
+  assert.deepEqual(checks, ['verify:design', 'verify:ui:preview', 'verify:web', 'build:service']);
   assert.deepEqual(localChecks(planFor('apps/ui/ui-state-fixtures/catalog.ts')), [
     'verify:design', 'verify:ui:preview', '--filter @memocard/ui typecheck', '--filter @memocard/ui lint', '--filter @memocard/ui test',
   ]);
   assert.deepEqual(localChecks(planFor('pnpm-lock.yaml')), [...checks.slice(0, 3),
-    'verify:native:all', 'check:apple-project', 'test:native-surfaces', ...checks.slice(3)]);
+    'verify:native:all', 'check:apple-project', 'test:native-surfaces', 'build:ios', 'build:service']);
 });
 
 test('CLI selects staged paths, previews without execution, and propagates the first failed check', t => {

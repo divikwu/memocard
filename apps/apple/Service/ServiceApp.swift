@@ -7,6 +7,7 @@ import ServiceManagement
 final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var host: ServiceHost!
+    private var pendingOpenURLs: [URL] = []
 
     static func main() {
         let application = NSApplication.shared
@@ -33,6 +34,9 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.menu = menu
         rebuildMenu()
         run { try await self.host.startWeb() }
+        let urls = pendingOpenURLs
+        pendingOpenURLs.removeAll()
+        application(NSApplication.shared, open: urls)
     }
 
     func applicationWillTerminate(_ notification: Notification) { host?.shutdown() }
@@ -71,10 +75,12 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls where url.scheme == "memocard-service" {
-            switch url.host {
-            case "open-web": run { try await self.host.openWeb() }
-            case "configure-mcp": run { try await self.host.enableMCP() }
+        guard host != nil else { pendingOpenURLs.append(contentsOf: urls); return }
+        for url in urls {
+            switch (url.scheme, url.host) {
+            case ("memocard-service", "open-web"): run { try await self.host.openWeb() }
+            case ("memocard-service", "configure-mcp"): run { try await self.host.enableMCP() }
+            case ("memocard", "note"): run(failureTitle: "无法打开笔记") { try await self.host.openNote(url) }
             default: break
             }
         }

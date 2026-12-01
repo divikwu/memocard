@@ -29,7 +29,7 @@ async function webHost(t, vault = null) {
   // Match Vite's real production output, including its escaped CSP quotes.
   await writeFile(join(resources, 'index.html'), `<!doctype html>
 <html lang="zh-CN"><head>
-<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; script-src &#39;self&#39; memocard-ui:; style-src &#39;self&#39; memocard-ui: &#39;unsafe-inline&#39;; font-src &#39;self&#39; memocard-ui:; img-src &#39;self&#39; memocard-asset:; connect-src &#39;none&#39;; object-src &#39;none&#39;; frame-src &#39;none&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;">
+<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; script-src &#39;self&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; font-src &#39;self&#39;; img-src &#39;self&#39; blob:; connect-src &#39;self&#39;; object-src &#39;none&#39;; frame-src &#39;none&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;">
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 </head><body>MemoCard</body></html>`);
   await writeFile(join(resources, 'bundle.js'), 'window.memocardTest = true;');
@@ -145,7 +145,7 @@ test('serves production files with Web marker, matching CSP and no fallback or s
   assert.doesNotMatch(index.body.toString(), /memocard-(ui|asset):/);
   assert.match(index.body.toString(), /<meta charset="UTF-8">/);
   assert.match(index.headers['content-security-policy'], /connect-src 'self'/);
-  assert.match(await readFile(host.resourceIndex, 'utf8'), /connect-src &#39;none&#39;/, 'Native bundle must retain its original CSP.');
+  assert.match(await readFile(host.resourceIndex, 'utf8'), /img-src &#39;self&#39; blob:; connect-src &#39;self&#39;/, 'The packaged HTML must retain its original CSP.');
   assert.match(index.headers['content-security-policy'], /frame-ancestors 'none'/);
   assert.equal(index.headers['x-content-type-options'], 'nosniff');
   assert.equal(index.headers['cache-control'], 'no-store, private');

@@ -13,5 +13,4 @@ export const request: typeof mock.request = async (operation, values) => {
 export const isBrowserVault = mock.browser;
 export const isLocalWeb = !isBrowserVault;
 export const isConnectedClient = true;
-export const isNative = false;
 export function reconnectVault() { /* No native transport is reachable in preview. */ }

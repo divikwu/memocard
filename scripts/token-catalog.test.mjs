@@ -58,14 +58,6 @@ test('keeps public definitions in registered sources and allows component-local 
   assert.doesNotThrow(() => checkPublicPlacement('.editor { --local: 1px; } .dark .editor { --local: 2px; } :root { font-synthesis: none; }', 'editor.css'));
 });
 
-test('registers native safe-area writes embedded in Swift without executing them', () => {
-  const source = 'webView.callAsyncJavaScript("document.documentElement.style.setProperty(\'--ios-top\', top + \'px\');", arguments: [:])';
-  const tokens = { '--ios-top': { type: 'dimension', unit: 'px' } };
-  assert.doesNotThrow(() => inspectRuntimeTokens(source, tokens, 'WebView.swift', 'swift-javascript'));
-  assert.throws(() => inspectRuntimeTokens(source, {}, 'WebView.swift', 'swift-javascript'), /Unregistered runtime token/);
-  assert.throws(() => inspectRuntimeTokens('// No bridge script', tokens, 'WebView.swift', 'swift-javascript'), /Missing embedded JavaScript/);
-});
-
 test('expands bounded dynamic consumers and rejects unregistered dynamic or static references', () => {
   const names = new Set(['--tag-blue-bg', '--tag-red-bg', '--foreground']);
   assert.deepEqual(inspectConsumerText('var(--tag-${color}-bg) var(--foreground)', names), [...names].sort());
@@ -98,9 +90,9 @@ test('production coverage follows the current UI, preserves mtimes and refuses d
     const result = await buildTokenCatalog(options);
     assert.equal(result.categories, 9);
     assert.equal(result.portable, 28);
-    assert.equal(result.runtime, 23);
+    assert.equal(result.runtime, 21);
     assert.ok(result.consumerFiles > 90);
-    assert.equal(result.nativeConsumerFiles, 2);
+    assert.equal(result.nativeConsumerFiles, 1);
     assert.ok(result.css > 300);
     const content = await readFile(outputPath, 'utf8'), jsonPath = outputPath.replace(/\.md$/, '.json');
     const catalog = JSON.parse(await readFile(jsonPath, 'utf8'));
@@ -116,7 +108,7 @@ test('production coverage follows the current UI, preserves mtimes and refuses d
     assert.ok(catalog.css.find(token => token.name === '--color-accent').declarations.some(declaration => declaration.source.endsWith('/web-palette.css')));
     assert.ok(catalog.css.find(token => token.name === '--radius-element').declarations.some(declaration => declaration.source.endsWith('/preview-appearance.css')));
     assert.ok(catalog.css.find(token => token.name === '--color-brand').status === 'reserved');
-    for (const [path, token] of [['TagColorStyles.core.tsx', '--tag-default-fg'], ['NoteMarkdown.tsx', '--color-border-emphasized'], ['WebView.swift', '--ios-top'], ['select.tsx', '--anchor-width'], ['QuickCapture.tsx', '--shadow-flat'], ['QuickCapture.css', '--shadow-inline-edit']]) {
+    for (const [path, token] of [['TagColorStyles.core.tsx', '--tag-default-fg'], ['NoteMarkdown.tsx', '--color-border-emphasized'], ['select.tsx', '--anchor-width'], ['QuickCapture.tsx', '--shadow-flat'], ['QuickCapture.css', '--shadow-inline-edit']]) {
       assert.ok(content.split('\n').some(line => line.startsWith('| [') && line.includes(path) && line.includes(`\`${token}\``)), `${path} consumes ${token}`);
     }
     assert.ok(!content.includes('/src/components/ui/') && !content.includes('/apps/ui/stories/'));

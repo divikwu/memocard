@@ -9,11 +9,11 @@ import { classifyDiff, gatePasses, scopeForEvent } from './ci-scope.mjs';
 
 const entry = (path, status = 'M', from = '100644', to = '100644') => `:${from} ${to} ${'a'.repeat(40)} ${'b'.repeat(40)} ${status}\0${path}\0`;
 
-const platforms = ['mac', 'ios', 'service'];
+const platforms = ['ios', 'service'];
 const docsOnly = { design: 'docs', web: false, unit: false, smoke: false, native: false, surfaces: false, platforms: [] };
 const full = { design: 'ui', web: true, unit: false, smoke: false, native: true, surfaces: true, platforms };
 const core = { ...full, design: 'none', web: false };
-const ui = { ...docsOnly, design: 'ui', web: true, platforms };
+const ui = { ...docsOnly, design: 'ui', web: true, platforms: ['service'] };
 const nativeTests = { ...docsOnly, design: 'none', native: true };
 const unit = { ...docsOnly, design: 'none', unit: true };
 const smoke = { ...docsOnly, design: 'none', smoke: true };

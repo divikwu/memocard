@@ -3,7 +3,7 @@
 <plist version="1.0"><dict>
 <key>CFBundleDisplayName</key><string>MemoCardService</string>
 <key>LSHasLocalizedDisplayName</key><true/>
-<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>MemoCard local service</string><key>CFBundleURLRole</key><string>Viewer</string><key>CFBundleURLSchemes</key><array><string>memocard-service</string></array></dict></array>
+<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>MemoCard local service</string><key>CFBundleURLRole</key><string>Viewer</string><key>CFBundleURLSchemes</key><array><string>memocard-service</string></array></dict><dict><key>CFBundleURLName</key><string>MemoCard note</string><key>CFBundleURLRole</key><string>Viewer</string><key>CFBundleURLSchemes</key><array><string>memocard</string></array></dict></array>
 <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
 <key>LSUIElement</key><true/>
 <key>NSHumanReadableCopyright</key><string>Personal development build</string>
