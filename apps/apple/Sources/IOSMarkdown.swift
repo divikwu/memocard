@@ -118,13 +118,34 @@ extension MarkdownTarget {
         }
         return result as String
     }
+    private static let attributes = try! NSRegularExpression(pattern: #"\s+([^\s"'=<>/]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))"#)
+    private static let entities = try! NSRegularExpression(pattern: #"(?i)&(?:#\d+|#x[0-9a-f]+|[a-z][a-z0-9]*);"#)
+
+    static func escapedHTML(_ value: String) -> String {
+        value.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
+    static func decodedEntities(_ value: String) -> String {
+        guard value.contains("&") else { return value }
+        let decoded = NSMutableString(string: value)
+        for entity in entities.matches(in: value, range: NSRange(location: 0, length: decoded.length)).reversed() {
+            if let text = try? AttributedString(markdown: decoded.substring(with: entity.range)) {
+                decoded.replaceCharacters(in: entity.range, with: String(text.characters))
+            }
+        }
+        return decoded as String
+    }
+
     static func attribute(_ name: String, in token: String) -> String? {
-        let pattern = "\\b" + NSRegularExpression.escapedPattern(for: name) + #"\s*=\s*(?:"([^"]*)"|'([^']*)')"#
-        guard let re = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
-            let m = re.firstMatch(in: token, range: NSRange(token.startIndex..., in: token)),
-            let r = [m.range(at: 1), m.range(at: 2)].first(where: { $0.location != NSNotFound })
-        else { return nil }
-        return (token as NSString).substring(with: r).replacingOccurrences(of: "&amp;", with: "&")
+        let raw = token as NSString
+        for match in attributes.matches(in: token, range: NSRange(location: 0, length: raw.length))
+            where raw.substring(with: match.range(at: 1)).caseInsensitiveCompare(name) == .orderedSame {
+            for group in 2..<match.numberOfRanges where match.range(at: group).location != NSNotFound {
+                return decodedEntities(raw.substring(with: match.range(at: group)))
+            }
+        }
+        return nil
     }
     static func link(_ raw: String) -> (target: String, wiki: Bool) {
         let components = URLComponents(string: raw)

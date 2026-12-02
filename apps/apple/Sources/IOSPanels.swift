@@ -144,10 +144,9 @@ extension NativeHost {
         let next = id == "all" ? nil : id
         guard next != quickFilter else { return }
         let animate = page == .notes && overlay == nil && !UIAccessibility.isReduceMotionEnabled
-        let origins = animate ? collectionScroll.departureFrames() : nil
         quickFilter = next
         reloadCollectionSelection(keepingResults: page == .notes)
-        if let origins { collectionScroll.prepareArrival(from: origins) }
+        collectionScroll.requestsCardTransition = animate
     }
 
     var filterSurface: NativeSurface {

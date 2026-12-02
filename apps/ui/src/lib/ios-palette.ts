@@ -22,7 +22,7 @@ const IOS_PALETTE_TOKENS: Record<string, string> = {
 };
 
 // Resolve the same semantic tokens used by the unified Web and native content.
-export function readIOSPalette(): Record<string, number[]> | undefined {
+export function readIOSPalette(extraColors: Record<string, string> = {}): Record<string, number[]> | undefined {
   if (typeof CanvasRenderingContext2D === "undefined") return;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 1;
@@ -31,8 +31,8 @@ export function readIOSPalette(): Record<string, number[]> | undefined {
   const theme = document.querySelector(".web-app.ui-theme") ?? document.documentElement;
   const style = getComputedStyle(theme);
   const colors: Record<string, number[]> = {};
-  for (const key of IOS_PALETTE_KEYS) {
-    const value = style.getPropertyValue(IOS_PALETTE_TOKENS[key] ?? `--${key}`).trim();
+  const tokens = IOS_PALETTE_KEYS.map(key => [key, style.getPropertyValue(IOS_PALETTE_TOKENS[key] ?? `--${key}`).trim()]);
+  for (const [key, value] of [...tokens, ...Object.entries(extraColors)]) {
     if (!value) continue;
     context.clearRect(0, 0, 1, 1);
     context.fillStyle = value;

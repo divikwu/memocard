@@ -18,6 +18,15 @@ final class IOSEditSession: Identifiable {
     let vault: IOSVault
     let draftKey: String
     let document = IOSNoteBlocks()
+    let bodyHistory: UndoManager = {
+        let manager = UndoManager()
+        manager.groupsByEvent = false
+        manager.levelsOfUndo = 100
+        return manager
+    }()
+    var holdsBodyFocus = false
+    var formatMenu: IOSFormatMenu?
+    @ObservationIgnored weak var bodyInput: IOSBodyTextView?
     var imageLed = false
     private var leadingImageLayout: (path: String, images: [String], ratio: CGFloat)?
     var title: String { didSet { if oldValue != title { changed() } } }
@@ -337,6 +346,7 @@ struct IOSEditor: View {
     @ScaledMetric(relativeTo: .title) private var titleSize: CGFloat = UIDevice.current.userInterfaceIdiom == .phone ? 28 : 32
     @ScaledMetric(relativeTo: .body) private var propertyTextSize = IOSTypography.fontSize
     @State private var outlineTarget: UUID?
+    @State private var imageFocusTarget: UUID?
     @State private var properties = false
     @State private var choosingPhoto = false
     @State private var photos: [PhotosPickerItem] = []
@@ -344,6 +354,23 @@ struct IOSEditor: View {
     @State private var table = false
     @State private var folders: [String]?
     @State private var selection = NSRange(location: 0, length: 0)
+    @State private var returnAnchor: IOSBodyAnchor?
+    @State private var photoAnchor: IOSBodyAnchor?
+    @State private var linkSheet: LinkSheet?
+    @State private var failedBatch: PhotoBatch?
+    private struct LinkSheet: Identifiable {
+        let id = UUID()
+        let anchor: IOSBodyAnchor
+        let existing: Bool
+        let target, label: String
+        let wiki: Bool
+    }
+    private struct PhotoBatch {
+        let anchor: IOSBodyAnchor?
+        let items: [PhotosPickerItem]
+        var paths: [Int: String] = [:]
+        var errors: [String] = []
+    }
     @State private var noteFonts: [String: String] = [:]
     private var fontKey: String { "ios.note.font." + (host.status?.vaultId ?? "") + "." + session.id }
     var body: some View {
@@ -357,6 +384,12 @@ struct IOSEditor: View {
                 .frame(maxWidth: .infinity).padding(.top, 12)
             }
             .scrollDismissesKeyboard(.interactively)
+            .onChange(of: imageFocusTarget) { _, id in
+                if let id {
+                    proxy.scrollTo(id, anchor: .center)
+                    imageFocusTarget = nil
+                }
+            }
             .onChange(of: outlineTarget) { _, id in
                 if let id {
                     host.keyWindow?.endEditing(true)
@@ -365,6 +398,17 @@ struct IOSEditor: View {
                 }
             }
         }
+        .overlay {
+            if let menu = session.formatMenu {
+                IOSFormatMenuPanel(menu: menu, select: { title in
+                    session.formatMenu = nil
+                    format(title, at: menu.anchor)
+                }, dismiss: { session.formatMenu = nil })
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { bodyAccessory }
+        .onChange(of: document.focused) { _, _ in session.formatMenu = nil }
+        .onChange(of: document.caret) { _, _ in session.formatMenu = nil }
         .toolbar {
             if let chrome = host.nativeSurfaces["chrome"] {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -381,17 +425,19 @@ struct IOSEditor: View {
                             ForEach(Self.commands, id: \.0) { group in
                                 Menu(group.0) { ForEach(group.1, id: \.self) { kind in Button(kind) { format(kind) } } }
                             }
+                            Button("撤销") { format("撤销") }.disabled(!session.bodyHistory.canUndo)
+                            Button("重做") { format("重做") }.disabled(!session.bodyHistory.canRedo)
                             if session.hash == nil {
                                 Button("选择保存目录") {
                                     host.run { folders = try await session.vault.object("listFolders")["folders"] as? [String] ?? [] }
                                 }
                             }
-                            Button("插入表格") { table = true }
+                            Button("插入表格") { format("插入表格") }
                             Menu("插入标签") {
                                 ForEach(host.tags) { tag in Button(tag.name) { insert("#" + tag.name + " ") } }
                             }
                         }
-                        Button("添加图片") { choosingPhoto = true }.disabled(host.busy)
+                        Button("添加图片") { format("添加图片") }.disabled(host.busy)
                         Button("外观和布局") { typography = true }
                         Divider()
                     }
@@ -402,7 +448,18 @@ struct IOSEditor: View {
         .onChange(of: photos) { _, items in
             guard !items.isEmpty else { return }
             photos = []
-            host.importPhotos(items, into: session)
+            importBatch(PhotoBatch(anchor: photoAnchor, items: items))
+        }
+        .onChange(of: choosingPhoto) { _, open in if !open { resumeEditing() } }
+        .alert("部分图片导入失败", isPresented: Binding(get: { failedBatch != nil }, set: { if !$0 { failedBatch = nil } }), presenting: failedBatch) { batch in
+            Button("重试失败项") { importBatch(batch) }
+            if !batch.paths.isEmpty { Button("插入已导入的图片") { placePhotos(batch) } }
+            Button("取消", role: .cancel) {}
+        } message: { batch in Text(batch.errors.joined(separator: "\n")) }
+        .sheet(item: $linkSheet, onDismiss: resumeEditing) { sheet in
+            IOSLinkComposer(vault: session.vault, existing: sheet.existing, wiki: sheet.wiki, target: sheet.target, label: sheet.label,
+                            apply: { target, label, wiki in applyLink(sheet.anchor, target: target, label: label, wiki: wiki) },
+                            remove: { applyLink(sheet.anchor, target: nil, label: sheet.label, wiki: sheet.wiki) })
         }
         .confirmationDialog(
             "选择保存目录", isPresented: Binding(get: { folders != nil }, set: { if !$0 { folders = nil } }), presenting: folders
@@ -410,12 +467,16 @@ struct IOSEditor: View {
             Button("笔记库默认目录") { session.selectFolder(nil) }
             ForEach(paths.filter { !$0.isEmpty }, id: \.self) { folder in Button(folder) { session.selectFolder(folder) } }
         }
-        .sheet(isPresented: $table) {
+        .sheet(isPresented: $table, onDismiss: resumeEditing) {
             IOSTableComposer {
-                insert("\n\n" + $0 + "\n\n")
+                if let anchor = returnAnchor, let (i, _) = anchor.resolve(document) {
+                    let offset = document.offset(of: i) + document.blocks[i].source.utf16.count
+                    insert("\n\n" + $0 + "\n\n", in: NSRange(location: offset, length: 0))
+                    returnAnchor = nil
+                } else if returnAnchor == nil { insert("\n\n" + $0 + "\n\n") }
+                else { host.problem = "正文已变化，请重新选择插入位置。" }
                 table = false
             }
-            .presentationCornerRadius(host.appearance.corners.page)
         }
         .sheet(isPresented: $properties) { IOSProperties(host: host, session: session) }
         .sheet(isPresented: $typography) {
@@ -448,6 +509,20 @@ struct IOSEditor: View {
             }
         }
         .onChange(of: session.hash) { host.render() }
+    }
+
+    @ViewBuilder private var bodyAccessory: some View {
+        if let id = document.focused, let i = document.index(id), let anchor {
+            IOSFormatToolbar(session: session, anchor: anchor, paragraph: document.blocks[i].paragraphStyle,
+                             perform: { format($0, at: $1) })
+                .opacity(session.holdsBodyFocus ? 0 : 1)
+                .allowsHitTesting(!session.holdsBodyFocus)
+                .accessibilityHidden(session.holdsBodyFocus)
+        } else if let id = document.focused, let i = document.index(id), document.blocks[i].kind == .code {
+            Button("复制代码", systemImage: "doc.on.doc") { UIPasteboard.general.string = document.blocks[i].codeText }
+                .padding(.horizontal, 16).frame(minHeight: 44).editorGlass(in: Capsule())
+                .padding(.vertical, 3)
+        }
     }
 
     private func header(imageAboveTitle: Bool) -> some View {
@@ -512,70 +587,171 @@ struct IOSEditor: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func insert(_ replacement: String, in selectedRange: NSRange? = nil, caret: Int? = nil) {
-        let selection = selectedRange ?? self.selection
+    private var anchor: IOSBodyAnchor? { IOSBodyAnchor(document, fallback: selection) }
+
+    private func suspendEditing(_ anchor: IOSBodyAnchor?) {
+        returnAnchor = anchor
+        session.holdsBodyFocus = true
+        session.bodyInput?.resignFirstResponder()
+    }
+    private func resumeEditing() {
+        session.holdsBodyFocus = false
+        if let anchor = returnAnchor, anchor.resolve(document) != nil { anchor.focus(document) }
+        else if document.focused != nil { document.focusRevision &+= 1 }
+        returnAnchor = nil
+    }
+    private func insert(_ replacement: String, in selected: NSRange? = nil, caret: Int? = nil) {
+        let range = selected ?? selection
         let original = session.body as NSString
-        let start = min(selection.location, original.length)
-        let range = NSRange(location: start, length: min(selection.length, original.length - start))
-        session.body = original.replacingCharacters(in: range, with: replacement)
-        self.selection = NSRange(location: range.location + (caret ?? replacement.utf16.count), length: 0)
-        document.load(session.body)
-        if let i = document.blocks.indices.last(where: { document.offset(of: $0) <= self.selection.location }) {
-            let block = document.blocks[i]
-            document.focused = block.kind == .image || block.kind == .divider ? nil : block.id
-            document.focusedPart = 0
-            document.touch = nil
-            document.caret = NSRange(location: min(block.source.utf16.count, self.selection.location - document.offset(of: i)), length: 0)
+        guard NSMaxRange(range) <= original.length else { return }
+        session.editBody("插入") {
+            document.load(original.replacingCharacters(in: range, with: replacement))
+            selection = NSRange(location: range.location + (caret ?? replacement.utf16.count), length: 0)
+            if let i = document.blocks.indices.last(where: { document.offset(of: $0) <= selection.location }) {
+                let block = document.blocks[i]
+                document.focus(block.kind == .image || block.kind == .divider ? nil : block.id, part: 0,
+                               at: NSRange(location: min(block.source.utf16.count, selection.location - document.offset(of: i)), length: 0))
+            }
         }
     }
     private static let commands = [
-        ("文字", ["粗体", "斜体", "删除线", "下划线", "高亮", "上标", "下标"]),
-        ("段落", ["一级标题", "二级标题", "三级标题", "无序列表", "有序列表", "清单", "引用", "提示框", "分隔线"]),
+        ("文字", IOSInlineStyle.allCases.filter { $0 != .code }.map(\.rawValue) + ["清除文字样式"]),
+        ("段落", ["正文"] + IOSNoteBlock.headings + IOSNoteBlock.lists + ["引用", "提示框", "分隔线"]),
         ("链接与代码", ["链接", "双链", "行内代码", "代码块", "行内公式", "块公式"]),
     ]
-    private func format(_ kind: String) {
-        let text = session.body as NSString
-        let selected = text.substring(with: NSIntersectionRange(selection, NSRange(location: 0, length: text.length)))
-        let fence = String(repeating: "\u{60}", count: 3)
-        let tokens: [String: (String, String)] = [
-            "一级标题": ("# ", ""), "二级标题": ("## ", ""), "三级标题": ("### ", ""),
-            "粗体": ("**", "**"), "斜体": ("*", "*"), "删除线": ("~~", "~~"), "下划线": ("<u>", "</u>"),
-            "高亮": ("<mark>", "</mark>"), "上标": ("<sup>", "</sup>"), "下标": ("<sub>", "</sub>"),
-            "引用": ("> ", ""), "提示框": ("<aside data-callout-icon=\"💡\">\n", "\n</aside>"),
-            "无序列表": ("- ", ""), "有序列表": ("1. ", ""), "清单": ("- [ ] ", ""), "分隔线": ("\n\n---\n\n", ""),
-            "行内代码": ("\u{60}", "\u{60}"), "代码块": (fence + "\n", "\n" + fence),
-            "行内公式": ("$", "$"), "块公式": ("$$\n", "\n$$"), "链接": ("[", "](https://)"), "双链": ("[[", "]]"),
-        ]
-        guard let (prefix, suffix) = tokens[kind] else { return }
-        let insertionFormat = Self.commands[0].1.contains(kind) || kind == "行内代码"
-        if insertionFormat, selection.length == 0,
-           let i = document.blocks.indices.last(where: { document.offset(of: $0) <= selection.location }) {
-            let block = document.blocks[i]
-            if block.kind == .paragraph || block.level != nil || block.depth != nil {
-                let location = max(block.textRange.location, selection.location - document.offset(of: i))
-                document.focused = block.id
-                document.focusedPart = 0
-                document.touch = nil
-                document.caret = NSRange(location: location, length: 0)
-                document.nextFormat = .init(block: block.id, location: location, prefix: prefix, suffix: suffix)
-                return
-            }
+    private func format(_ name: String, at displayed: IOSBodyAnchor? = nil) {
+        if let input = session.bodyInput, input.markedTextRange != nil {
+            input.afterComposition = { format(name) }
+            return
         }
-        let blockCommand = Self.commands[1].1.contains(kind) || ["代码块", "块公式"].contains(kind)
-        if blockCommand, let i = document.blocks.indices.last(where: { document.offset(of: $0) <= selection.location }) {
-            let block = document.blocks[i]
-            if block.kind == .paragraph || block.level != nil || block.depth != nil {
-                let start = document.offset(of: i)
-                if kind == "分隔线", !block.source.isEmpty {
-                    insert("\n\n---\n\n", in: NSRange(location: start + block.source.utf16.count, length: 0))
-                } else {
-                    insert(prefix + block.payload + suffix, in: NSRange(location: start, length: block.source.utf16.count),
-                           caret: prefix.utf16.count + block.payload.utf16.count)
+        // Dismissing the system selection menu may move UIKit's caret during the tap.
+        if displayed == nil { session.bodyInput?.syncSelection?() }
+        let target = displayed ?? anchor
+        if name == "撤销" { if session.bodyHistory.canUndo { session.bodyHistory.undo() }; return }
+        if name == "重做" { if session.bodyHistory.canRedo { session.bodyHistory.redo() }; return }
+        if name == "添加图片" {
+            guard !host.busy else { return }
+            photoAnchor = target.flatMap { saved in
+                guard document.focused != nil, let (i, _) = saved.resolve(document),
+                      document.blocks[i].kind == .paragraph || document.blocks[i].level != nil else { return nil }
+                return saved
+            }
+            suspendEditing(document.focused == nil ? nil : target)
+            choosingPhoto = true
+            return
+        }
+        guard let a = target, let (i, range) = a.resolve(document) else { return }
+        let block = document.blocks[i]
+        let model = IOSInlineMarkup(a.field, pipeTable: block.kind == .table && !block.usesHTMLFields)
+        if name == "链接" || name == "双链" {
+            let link = model.link(at: a.selected)
+            var target = "", wiki = name == "双链"
+            if let link, case let .link(value, isWiki) = link.wrap.trait { target = value; wiki = isWiki }
+            let labelRange = link?.inner ?? a.selected
+            let label = model.pieces.compactMap { piece -> String? in
+                let r = NSIntersectionRange(piece.range, labelRange)
+                return r.length > 0 ? model.source.substring(with: r) : nil
+            }.joined()
+            suspendEditing(a)
+            linkSheet = LinkSheet(anchor: a, existing: link != nil, target: target, label: label, wiki: wiki)
+        } else if let style = IOSInlineStyle(rawValue: name), a.selected.length == 0 {
+            let point = range.location + a.selected.location
+            let next = document.nextFormat
+            var styles = next?.block == a.block && next?.location == point ? next?.styles ?? [:] : [:]
+            styles[style] = !(styles[style] ?? (model.state(style, at: a.selected) == 1))
+            a.focus(document)
+            document.nextFormat = .init(block: a.block, location: point, styles: styles, html: block.usesHTMLFields)
+        } else if IOSInlineStyle(rawValue: name) != nil || name == "清除文字样式" {
+            if let edit = model.toggle(IOSInlineStyle(rawValue: name), at: a.selected, html: block.usesHTMLFields) {
+                session.replaceField(a, with: edit, name: name)
+            }
+        } else if name == "插入表格" {
+            suspendEditing(a)
+            table = true
+        } else if name == "行内公式" {
+            let raw = model.source.substring(with: a.selected)
+            let text = model.source.replacingCharacters(in: a.selected, with: "$" + raw + "$")
+            session.replaceField(a, with: .init(source: text, selection: NSRange(location: a.selected.location + 1, length: raw.utf16.count)), name: name)
+        } else if name == "分隔线" {
+            let at = document.offset(of: i) + block.source.utf16.count
+            insert("\n\n---\n\n", in: NSRange(location: at, length: 0))
+        } else { session.changeParagraph(name, at: a) }
+    }
+
+    private func applyLink(_ a: IOSBodyAnchor, target: String?, label: String, wiki: Bool) {
+        guard let (i, _) = a.resolve(document) else { host.problem = "正文已变化，请重新选择链接文字。"; return }
+        let block = document.blocks[i]
+        let model = IOSInlineMarkup(a.field, pipeTable: block.kind == .table && !block.usesHTMLFields)
+        let selected = model.link(at: a.selected)?.inner ?? a.selected
+        let wrap = target.map { target -> IOSInlineMarkup.Wrap in
+            if document.blocks[i].usesHTMLFields {
+                let key = wiki ? "data-wiki-target" : "href"
+                let escaped = MarkdownTarget.escapedHTML(target)
+                return .init(.link(target, wiki: wiki), "<a " + key + "=\"" + escaped + "\">", "</a>")
+            }
+            if wiki {
+                let separator = document.blocks[i].kind == .table ? "\\|" : "|"
+                return .init(.link(target, wiki: true), "[[" + target + separator, "]]")
+            }
+            let href = target.replacingOccurrences(of: ">", with: "%3E").replacingOccurrences(of: "<", with: "%3C")
+                .replacingOccurrences(of: "|", with: "%7C")
+            return .init(.link(target, wiki: false), "[", "](<" + href + ">)")
+        }
+        let edit: IOSInlineMarkup.Edit?
+        if selected.length == 0, let wrap {
+            var display = label
+            if document.blocks[i].usesHTMLFields {
+                display = MarkdownTarget.escapedHTML(display)
+            } else if !wiki {
+                for symbol in ["\\", "[", "]", "*", "_", "`"] {
+                    display = display.replacingOccurrences(of: symbol, with: "\\" + symbol)
                 }
-                return
+                if document.blocks[i].kind == .table { display = display.replacingOccurrences(of: "|", with: "&#124;") }
+            }
+            let inserted = wrap.opening + display + wrap.closing
+            edit = .init(source: model.source.replacingCharacters(in: selected, with: inserted),
+                         selection: NSRange(location: selected.location + inserted.utf16.count, length: 0))
+        } else {
+            edit = model.rewriting(selected) { wraps in
+                var result = wraps.filter { if case .link = $0.trait { return false }; return true }
+                if let wrap { result.append(wrap) }
+                return result
             }
         }
-        insert(prefix + selected + suffix, caret: prefix.utf16.count + selected.utf16.count)
+        if let edit, session.replaceField(a, with: edit, name: "编辑链接") { returnAnchor = nil }
+    }
+
+    private func importBatch(_ initial: PhotoBatch) {
+        guard !host.busy else { return }
+        if let anchor = initial.anchor, anchor.resolve(document) == nil {
+            host.problem = "原段落已变化，请重新选择插图位置。"
+            return
+        }
+        host.busy = true
+        host.render()
+        host.run {
+            defer { host.busy = false; host.render() }
+            var batch = initial
+            batch.errors = []
+            for (index, item) in batch.items.enumerated() where batch.paths[index] == nil {
+                guard host.editor === session, host.vault === session.vault else { return }
+                do { batch.paths[index] = try await session.importPhoto(item).markdownPath }
+                catch { batch.errors.append("第 \(index + 1) 张：\(error.localizedDescription)") }
+            }
+            guard host.editor === session, host.vault === session.vault else { return }
+            if batch.errors.isEmpty { placePhotos(batch) } else { failedBatch = batch }
+        }
+    }
+    private func placePhotos(_ batch: PhotoBatch) {
+        let paths = batch.paths.sorted { $0.key < $1.key }.map(\.value)
+        guard !paths.isEmpty else { return }
+        if let anchor = batch.anchor {
+            if session.insertImages(paths, at: anchor) { imageFocusTarget = document.focused }
+            else { host.problem = "原段落已变化，请重新选择插图位置。" }
+        } else {
+            let images = paths.map { "![](" + $0 + ")" }.joined(separator: "\n\n")
+            insert((session.body.isEmpty ? "" : "\n\n") + images, in: NSRange(location: session.body.utf16.count, length: 0))
+        }
     }
 }
 

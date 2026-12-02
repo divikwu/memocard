@@ -25,8 +25,7 @@ struct IOSBlockEditor<Header: View>: View {
             }
             Color.clear.frame(height: 48).contentShape(Rectangle())
                 .onTapGesture {
-                    document.appendParagraph()
-                    session.body = document.serialize()
+                    session.editBody("添加段落") { document.appendParagraph() }
                 }.accessibilityHidden(true)
         }
         .onAppear { document.load(session.body) }
@@ -51,20 +50,33 @@ struct IOSBlockEditor<Header: View>: View {
 
     private func move(_ id: UUID, beside target: UUID, after: Bool) {
         host.keyWindow?.endEditing(true)
-        if document.move(id, beside: target, after: after), let index = document.index(id) {
-            session.body = document.serialize()
-            selection = NSRange(location: document.offset(of: index), length: 0)
+        session.editBody("移动段落") {
+            if document.move(id, beside: target, after: after), let index = document.index(id) {
+                selection = NSRange(location: document.offset(of: index), length: 0)
+            }
         }
     }
 
     private func spacing(before block: IOSNoteBlock) -> CGFloat {
         guard let index = document.index(block.id), index > 0 else { return 0 }
         let previous = document.blocks[index - 1]
-        if block.depth != nil, previous.depth != nil { return 6 * scale }
+        if let depth = block.depth, let parent = previous.depth {
+            if depth > parent { return (previous.checked == nil ? 8 : 4) * scale }
+            if depth == parent, (block.ordinal == nil) != (previous.ordinal == nil) || (block.checked == nil) != (previous.checked == nil) {
+                return 12 * scale
+            }
+            return CGFloat(6 + 4 * (parent - depth)) * scale
+        }
         let flow = Double(host.appearance["flow"]) ?? 16
         let gap = flow == 16 ? 4 : IOSTypography.paragraphGap(forFontSize: 16, flow: flow)
         let headingSpace: [CGFloat] = [24, 20, 16, 6, 2, 2]
         if let level = block.level { return (gap + headingSpace[level - 1] + 6) * scale }
+        let panel = block.kind == .quote || block.kind == .code
+        let previousPanel = previous.kind == .quote || previous.kind == .code
+        if panel || (previousPanel && (block.kind == .paragraph || block.depth != nil)) {
+            let previousInset: CGFloat = previousPanel ? 6 : 4
+            return (gap + previousInset + (panel ? 6 : 4)) * scale
+        }
         let compact = block.kind == .paragraph || block.depth != nil
         return (gap + (compact ? 8 : 12)) * scale
     }
@@ -245,23 +257,19 @@ private struct IOSBlockRow: View {
     private var inline: Bool { block.level != nil || block.depth != nil || block.kind == .paragraph }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: 6 * scale) {
             if block.depth != nil {
-                let prefix = block.prefix.trimmingCharacters(in: .whitespaces)
-                if prefix.lowercased().hasSuffix("[x]") || prefix.hasSuffix("[ ]") {
-                    let checked = prefix.lowercased().hasSuffix("[x]")
+                let marker = document.listMarker(for: block)
+                if case let .task(checked) = marker {
                     Button {
                         let replacement = block.prefix.replacingOccurrences(
                             of: checked ? "[x]" : "[ ]", with: checked ? "[ ]" : "[x]", options: .caseInsensitive)
-                        document.update(block.id, to: replacement + block.payload)
-                        session.body = document.serialize()
+                        session.editBody("切换待办") { document.update(block.id, to: replacement + block.payload) }
                     } label: {
-                        Image(systemName: checked ? "checkmark.square.fill" : "square")
-                            .frame(width: 20, height: 24 * scale)
-                    }.accessibilityLabel(checked ? "标记为未完成" : "标记为已完成")
+                        listMarker(marker)
+                    }.buttonStyle(.plain).accessibilityLabel(checked ? "标记为未完成" : "标记为已完成")
                 } else {
-                    Text(document.listMarker(for: block))
-                        .frame(minWidth: 16, alignment: .trailing).frame(height: 24 * scale)
+                    listMarker(marker)
                 }
             }
             switch block.kind {
@@ -283,58 +291,46 @@ private struct IOSBlockRow: View {
                     if active { input(range, literal: true) }
                 }
             case .code:
-                let range =
-                    block.captures(#"^ {0,3}(`{3,}|~{3,})[^\n]*\n(.*?)(?:\r?\n {0,3}\1[ \t]*$|$)"#, group: 2).first
-                    ?? block.textRange
-                let caption = block.source.prefix { !$0.isNewline }.drop { $0 == "`" || $0 == "~" }
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text(caption.isEmpty ? "代码" : String(caption))
-                        Spacer()
-                        Button("复制") { UIPasteboard.general.string = (block.source as NSString).substring(with: range) }
-                    }.font(.caption).foregroundStyle(host.appearance.secondaryText)
-                    input(range, literal: true, compact: true)
-                }.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                let code = block.codeField
+                input(code.range, literal: true, compact: true, breaks: IOSNoteBlock.CodeField.breaks[code.indent])
+                    .padding(12 * scale).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(host.appearance.muted, in: RoundedRectangle(cornerRadius: host.appearance.corners.compact))
+                    .accessibilityAction(named: "复制代码") { UIPasteboard.general.string = block.codeText }
             case .table:
-                let rows = block.rows
-                ScrollView(.horizontal) {
-                    Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
-                        ForEach(rows.indices, id: \.self) { r in
-                            GridRow {
-                                ForEach(rows[r].indices, id: \.self) { c in
-                                    let cell = rows[r][c]
-                                    input(cell.range, part: r * 1024 + c, bold: cell.header)
-                                        .padding(.vertical, 8).padding(.horizontal, 12)
-                                        .frame(width: CGFloat(cell.columns) * 122 * scale, alignment: .leading)
-                                        .background(cell.header ? Color.secondary.opacity(0.10) : .clear)
-                                        .gridCellColumns(cell.columns)
+                let table = IOSNoteTable(block)
+                IOSDetailTable(table: table, appearance: host.appearance, scale: scale) { part, alignment, header in
+                    input(table.fields[part].range, part: part, compact: true, alignment: alignment, weight: header ? .medium : .regular)
+                }
+            case .quote:
+                quotation
+            case .callout:
+                let fields = block.calloutFields
+                let opening = String(block.source.prefix { $0 != ">" })
+                let icon = MarkdownTarget.attribute("data-callout-icon", in: opening)
+                let color = host.appearance.calloutText(MarkdownTarget.attribute("data-callout-text-color", in: opening))
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(fields.indices, id: \.self) { i in
+                        if fields[i].range.length > 0 || fields.count == 1 || (active && document.focusedPart == i) {
+                            HStack(alignment: .top, spacing: 6) {
+                                if let marker = fields[i].marker {
+                                    Text(marker).font(.system(size: 14 * scale)).foregroundStyle(Color(uiColor: color))
+                                        .frame(minWidth: 18, minHeight: 24 * scale, alignment: .trailing)
                                 }
+                                input(fields[i].range, part: i, compact: true, color: color)
                             }
-                            if r != rows.count - 1 { IOSDivider().gridCellUnsizedAxes(.horizontal) }
+                            .padding(.top, calloutSpacing(fields, before: i))
                         }
                     }
-                }.overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Color.iosDivider) }
-            case .quote, .callout:
-                let quote = block.kind == .quote
-                let ranges =
-                    quote
-                    ? block.captures(#"(?m)^\s{0,3}>[ \t]?([^\r\n]*)"#)
-                    : block.captures(#"<(?:p|li)\b[^>]*>(.*?)</(?:p|li)>"#)
-                let fields =
-                    ranges.isEmpty ? [block.captures(#"<aside\b[^>]*>(.*?)</aside>"#).first ?? block.textRange] : ranges
-                HStack(alignment: .top, spacing: 8) {
-                    if quote {
-                        Rectangle().fill(Color.iosDivider).frame(width: 3)
-                    } else if let icon = MarkdownTarget.attribute("data-callout-icon", in: block.source) {
-                        Text(icon)
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(fields.indices, id: \.self) { i in
-                            if fields[i].length > 0 || fields.count == 1 { input(fields[i], part: i, compact: true) }
-                        }
-                    }
-                }.padding(12).background(
-                    quote ? Color.clear : Color.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
+                }
+                .padding(.leading, icon == nil ? 16 : 48)
+                .padding(.trailing, 12).padding(.vertical, 12)
+                .padding(.bottom, fields.last?.marker == nil ? 0 : 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(uiColor: host.appearance.calloutFill(MarkdownTarget.attribute("data-callout", in: opening))),
+                            in: RoundedRectangle(cornerRadius: host.appearance.corners.compact))
+                .overlay(alignment: .topLeading) {
+                    if let icon { Text(icon).frame(width: 24).padding(.leading, 12).padding(.top, 12) }
+                }
             case .preserved:
                 if active {
                     input(block.textRange, literal: true)
@@ -344,8 +340,81 @@ private struct IOSBlockRow: View {
                 }
             }
         }
-        .padding(.leading, CGFloat(block.depth ?? 0) * 24 * scale)
+        .padding(.leading, CGFloat(block.depth ?? 0) * 28 * scale)
+        .padding(.trailing, block.depth.map { CGFloat(2 + 4 * $0) * scale } ?? 0)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func listMarker(_ marker: IOSNoteBlock.Marker, compact: Bool = false) -> some View {
+        Group {
+            switch marker {
+            case let .bullet(level):
+                if level > 2 { Rectangle().frame(width: 4 * scale, height: 4 * scale) }
+                else if level == 2 { Circle().strokeBorder(lineWidth: scale).frame(width: 4 * scale, height: 4 * scale) }
+                else { Circle().frame(width: 4 * scale, height: 4 * scale) }
+            case let .number(n):
+                Text("\(n).").font(Font(IOSTypography.noteFont(fonts["bodyFont"] ?? host.appearance["bodyFont"], size: (compact ? 14 : 16) * scale)))
+                    .fixedSize()
+            case let .task(checked):
+                Image(systemName: checked ? "checkmark.square.fill" : "square").resizable().scaledToFit()
+                    .frame(width: 16 * scale, height: 16 * scale)
+                    .foregroundStyle(checked ? host.appearance.primaryText : host.appearance.secondaryIcon)
+            }
+        }
+        .foregroundStyle(host.appearance.primaryText)
+        .frame(width: 20 * scale, height: 24 * scale).contentShape(Rectangle())
+    }
+
+    private var quotation: some View {
+        let fields = IOSQuoteField.fields(in: block.source, including: active ? document.focusedPart : nil)
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(fields.enumerated()), id: \.element.id) { index, field in
+                let previous = index > 0 ? fields[index - 1] : nil
+                let gap = quoteSpacing(field, after: previous)
+                HStack(alignment: .top, spacing: 8 * scale) {
+                    if let marker = field.marker {
+                        if case let .task(checked) = marker, let box = field.checkbox {
+                            Button {
+                                session.editBody("切换待办") {
+                                    document.update(block.id, to: (block.source as NSString).replacingCharacters(in: box, with: checked ? " " : "x"))
+                                }
+                            } label: { listMarker(marker, compact: true) }
+                            .buttonStyle(.plain).accessibilityLabel(checked ? "标记为未完成" : "标记为已完成")
+                        } else { listMarker(marker, compact: true) }
+                    }
+                    input(field.range, part: field.id, compact: true, breaks: IOSQuoteField.lineBreak, continuation: field.continuation)
+                }
+                .padding(.leading, CGFloat(14 * field.quoteDepth + 28 * field.listDepth - (field.marker == nil ? 0 : 28)) * scale)
+                .padding(.trailing, CGFloat(4 * field.listDepth) * scale)
+                .padding(.top, gap)
+                .padding(.bottom, index == fields.count - 1 ? CGFloat(field.listDepth * 4) * scale : 0)
+                .overlay(alignment: .leading) {
+                    ForEach(1..<max(1, field.quoteDepth), id: \.self) { level in
+                        Rectangle().fill(Color.iosDivider).frame(width: 2 * scale)
+                            .padding(.leading, CGFloat(14 * level) * scale)
+                            .padding(.top, (previous?.quoteDepth ?? 0) > level ? 0 : gap)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .leading) { Capsule().fill(Color.iosDivider).frame(width: 2 * scale) }
+    }
+
+    private func quoteSpacing(_ field: IOSQuoteField, after previous: IOSQuoteField?) -> CGFloat {
+        guard let previous else { return 0 }
+        if field.listDepth > previous.listDepth {
+            if case .task = previous.marker { return 4 * scale }
+            return (previous.listDepth == 0 ? 4 : 8) * scale
+        }
+        if field.marker != nil { return CGFloat(6 + 4 * (previous.listDepth - field.listDepth)) * scale }
+        return IOSTypography.paragraphGap(forFontSize: 16, flow: Double(host.appearance["flow"]) ?? 16) * scale
+    }
+
+    private func calloutSpacing(_ fields: [IOSNoteBlock.HTMLField], before index: Int) -> CGFloat {
+        guard index > 0 else { return 0 }
+        guard fields[index].marker != nil else { return 8 }
+        return fields[index - 1].marker == nil ? 4 : 6
     }
 
     private func activate(_ point: CGPoint? = nil, part: Int, start: Int) {
@@ -360,7 +429,9 @@ private struct IOSBlockRow: View {
         guard let i = document.index(block.id) else { return }
         selection = NSRange(location: document.offset(of: i) + range.location, length: range.length)
     }
-    private func input(_ range: NSRange, part: Int = 0, literal: Bool = false, compact: Bool = false, bold: Bool = false)
+    private func input(_ range: NSRange, part: Int = 0, literal: Bool = false, compact: Bool = false,
+                       alignment: NSTextAlignment = .natural, weight: UIFont.Weight = .regular, color: UIColor? = nil,
+                       breaks: NSRegularExpression? = nil, continuation: String = "")
         -> some View
     {
         let heading = block.level ?? 0
@@ -368,35 +439,48 @@ private struct IOSBlockRow: View {
         let sizes: [CGFloat] = [16, phone ? 26 : 32, phone ? 23 : 26, phone ? 20 : 22, 18, 16, 16]
         let heights: [CGFloat] = [24, phone ? 34 : 40, phone ? 30 : 34, phone ? 26 : 28, 24, 24, 24]
         let size = (compact ? 14 : sizes[heading]) * scale
-        let height = (compact ? 20 : heights[heading]) * scale
+        let height = (compact && block.kind != .callout && block.kind != .quote ? 20 : heights[heading]) * scale
         let key = heading == 0 ? "bodyFont" : "headingFont"
         let name = fonts[key] ?? host.appearance[key]
-        let font = IOSTypography.noteFont(literal ? "mono" : name, size: size, bold: heading != 0 || bold)
+        // Menlo on iOS reproduces the Web code block's Monaco line lengths.
+        let codeFont = block.kind == .code ? UIFont(name: "Menlo-Regular", size: size) : nil
+        let font = codeFont ?? IOSTypography.noteFont(literal ? "mono" : name, size: size, bold: heading != 0, weight: weight)
         let source = block.source as NSString
         let field = IOSBlockText(
             value: source.substring(with: range), font: font,
-            height: height, color: host.appearance.foreground.text, tags: host.tagColors,
-            literal: literal, editing: active && document.focusedPart == part,
-            caret: max(0, document.caret.location - range.location),
+            height: height, color: color ?? host.appearance.foreground.text, alignment: alignment, inlineRadius: host.appearance.corners.compact, tags: host.tagColors,
+            literal: literal, codeBlock: block.kind == .code, sourceBreaks: breaks, pipeCell: block.kind == .table && !block.usesHTMLFields, editing: active && document.focusedPart == part,
+            caret: NSRange(location: max(0, document.caret.location - range.location), length: document.caret.length),
+            focusRevision: document.focusRevision, session: session,
             tap: document.touch,
             change: { text, position in
                 document.nextFormat = nil
-                document.update(block.id, to: source.replacingCharacters(in: range, with: text))
-                session.body = document.serialize()
-                document.caret = NSRange(location: range.location + position, length: 0)
+                guard let i = document.index(block.id) else { return }
+                let current = document.blocks[i]
+                let code = current.kind == .code ? current.codeField : nil
+                let target = code?.range ?? current.formatField(part) ?? range
+                guard NSMaxRange(target) <= current.source.utf16.count else { return }
+                session.editBody("输入") {
+                    let prefix = code?.beforeText ?? ""
+                    let replacement = prefix + text + (code?.afterText ?? "")
+                    document.update(block.id, to: (current.source as NSString).replacingCharacters(in: target, with: replacement))
+                    document.caret = NSRange(location: target.location + prefix.utf16.count + position, length: 0)
+                }
                 record(document.caret)
             },
             encode: { replacement in
-                if block.kind == .table && !block.source.hasPrefix("<") {
+                if block.kind == .table && !block.usesHTMLFields {
                     return replacement.replacingOccurrences(of: "|", with: "\\|").replacingOccurrences(of: "\n", with: "<br>")
                 }
-                if block.kind == .callout || block.kind == .table {
+                if block.usesHTMLFields {
                     return replacement.replacingOccurrences(of: "&", with: "&amp;")
                         .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
                         .replacingOccurrences(of: "\n", with: "<br>")
                 }
-                if block.kind == .quote { return replacement.replacingOccurrences(of: "\n", with: "\n> ") }
-                return replacement
+                guard replacement.utf8.contains(10), block.kind == .quote || block.kind == .code else { return replacement }
+                let newline = document.source.contains("\r\n") ? "\r\n" : "\n"
+                let separator = block.kind == .quote ? "  " + newline + continuation : newline + String(repeating: " ", count: block.codeField.indent)
+                return replacement.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: separator)
             },
             format: { location in
                 guard let next = document.nextFormat, next.block == block.id,
@@ -407,20 +491,23 @@ private struct IOSBlockRow: View {
             select: { selected in
                 let adjusted = NSRange(location: range.location + selected.location, length: selected.length)
                 if document.caret != adjusted {
+                    if document.nextFormat?.location != adjusted.location || adjusted.length > 0 { document.nextFormat = nil }
                     document.caret = adjusted
                     record(adjusted)
                 }
             },
-            enter: inline
-                ? { selected in
-                    let adjusted = NSRange(location: range.location + selected.location, length: selected.length)
-                    document.split(block.id, at: adjusted)
-                    session.body = document.serialize()
-                } : nil,
+            enter: (inline || block.kind == .quote) ? { selected in
+                let adjusted = NSRange(location: range.location + selected.location, length: selected.length)
+                session.editBody("换行") {
+                    if block.kind == .quote { document.splitQuote(block.id, part: part, at: adjusted) }
+                    else { document.split(block.id, at: adjusted) }
+                }
+            } : nil,
             merge: {
-                guard inline, document.mergePrevious(block.id) else { return false }
-                session.body = document.serialize()
-                return true
+                guard inline else { return false }
+                var merged = false
+                session.editBody("合并段落") { merged = document.mergePrevious(block.id) }
+                return merged
             },
             begin: { point, link in
                 if let link {
@@ -441,7 +528,7 @@ private struct IOSBlockRow: View {
             finish: {
                 let id = block.id
                 DispatchQueue.main.async {
-                    if document.focused == id, document.focusedPart == part {
+                    if document.focused == id, document.focusedPart == part, session.bodyInput == nil, !session.holdsBodyFocus {
                         document.focused = nil
                         document.load(session.body, reparse: true)
                     }

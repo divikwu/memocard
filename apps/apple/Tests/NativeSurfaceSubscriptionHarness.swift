@@ -97,6 +97,8 @@ enum NativeSurfaceSubscriptionProbe {
         print("NATIVE_SURFACE_PROBE_STAGE publishers-complete")
         #if !SURFACE_SUBSCRIPTION_BASELINE
         verifyCollectionUpdates()
+        verifyBodySourceEdits()
+        try! await verifyTabSelectionDuringLaunch()
         let fieldChanges = await verifyFieldsAndLifecycle()
         print("NATIVE_SURFACE_PROBE_STAGE fields-complete count=\(fieldChanges)")
         await verifyPresentation()
@@ -135,19 +137,114 @@ enum NativeSurfaceSubscriptionProbe {
     }
 
     #if !SURFACE_SUBSCRIPTION_BASELINE
+    private static func verifyBodySourceEdits() {
+        let document = IOSNoteBlocks()
+        for (original, expected) in [
+            ("<p class=\"lead\">一</p>", "<p class=\"lead\">一二</p>"),
+            ("## 一 ##", "## 一二 ##"),
+            ("一\r\n=", "一二\r\n="),
+        ] {
+            document.load(original + "\r\n\r\n二", reparse: true)
+            let join = NSMaxRange(document.blocks[0].textRange)
+            precondition(document.mergePrevious(document.blocks[1].id))
+            precondition(document.serialize() == expected && document.caret == NSRange(location: join, length: 0))
+            precondition(IOSNoteBlocks.parse(expected).blocks.first?.payload == "一二")
+        }
+        document.load("<p>一二</p>")
+        document.split(document.blocks[0].id, at: NSRange(location: 4, length: 0))
+        precondition(document.blocks[1].source == "<p>二</p>" && document.caret.location == document.blocks[1].textRange.location)
+
+        func layout(_ source: String, pipeCell: Bool = false) -> BlockTextLayout {
+            BlockTextLayout(source, font: .systemFont(ofSize: 16), height: 24, color: .label,
+                            alignment: .natural, literal: false, codeBlock: false, sourceBreaks: nil, pipeCell: pipeCell)
+        }
+        for lineBreak in ["\n", "\r\n", "\r"] {
+            let source = "前😀" + lineBreak + "  **后**"
+            let field = layout(source)
+            precondition(field.output.string == "前😀" + lineBreak + "  后")
+            let selected = field.range((field.output.string as NSString).range(of: "后"))
+            precondition(field.inline.toggle(.bold, at: selected)?.source == "前😀" + lineBreak + "  后")
+        }
+        let address = "https://example.org/$topic$"
+        let link = layout("[阅读](<" + address + ">)")
+        precondition(link.inline.link(at: link.range(NSRange(location: 0, length: 1)))?.wrap.trait == .link(address, wiki: false))
+        let code = layout("<code>[[原文]] **字面** $x$</code>")
+        precondition(code.output.string == "[[原文]] **字面** $x$" && code.inline.spans.count == 1)
+        let marks = IOSInlineMarkup("**重点** [[章节.md|阅读]] `<示例>`")
+        let html = marks.htmlField(at: marks.source.range(of: "阅读"))
+        precondition(html.source == "<strong>重点</strong> <a data-wiki-target=\"章节.md\">阅读</a> <code>&lt;示例&gt;</code>")
+        precondition((html.source as NSString).substring(with: html.selection) == "阅读")
+        let attributes = #"<a title='an href="elsewhere"' href="a&amp;b&quot;c&#x3c;d">"#
+        precondition(MarkdownTarget.attribute("href", in: attributes) == "a&b\"c<d")
+        for pipeCell in [false, true] {
+            let field = layout("见 [[计划]]", pipeCell: pipeCell)
+            let (source, caret) = field.replacing(NSRange(location: 2, length: 1), with: "规")
+            let edited = layout(source, pipeCell: pipeCell)
+            precondition(source == "见 [[计划" + (pipeCell ? "\\|" : "|") + "规划]]")
+            precondition(edited.output.string == "见 规划" && edited.visible(NSRange(location: caret, length: 0)).location == 3)
+        }
+    }
+
+    private static func verifyTabSelectionDuringLaunch() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let defaults = UserDefaults.standard
+        let keys = ["vaultBookmark", "ios.vault.id", "ios.vault.bookmarks"]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try "# Launch note".write(to: folder.appending(path: "Launch.md"), atomically: true, encoding: .utf8)
+        let bookmark = try folder.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+        defaults.set(bookmark, forKey: "vaultBookmark")
+        defaults.removeObject(forKey: "ios.vault.id")
+
+        let host = NativeHost()
+        host.restoreBookmarkOnLaunch()
+        host.nativeAction(host.nativeSurfaces["chrome"]!, "notes")
+        precondition(host.isOpeningVault && host.page == .notes && host.nativeSurfaces["chrome"]?.title == LibraryPage.notes.rawValue)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        while (host.isOpeningVault || host.loading) && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        precondition(host.page == .notes && host.resultQuery == .notes(tags: [], filter: nil)
+                     && host.result.notes.map(\.relativePath) == ["Launch.md"], "Restoring the vault lost the selected tab")
+        if let id = host.status?.vaultId { try await host.removeBookmark(id) }
+    }
+
     private static func verifyCollectionUpdates() {
-        let layout = WaterfallLayout()
+        let layout = IOSLibraryCollectionLayout()
         let view = UICollectionView(frame: CGRect(x: 0, y: 0, width: 390, height: 800), collectionViewLayout: layout)
-        let ids = (0..<20).map(String.init)
-        layout.update(ids: ids, changed: [], home: false, headerHeight: 60, footer: false, reset: true)
-        layout.prepare()
+        let ids = (0..<2_000).map(String.init)
+        func update(_ items: [String], mode: IOSLibraryLayoutMode = .grid(columns: 2, adaptive: true), inset: CGFloat = 0) {
+            layout.update(ids: items, changed: [], home: false, headerHeight: 60, footer: false,
+                          mode: mode, listInset: inset, reset: false)
+            layout.prepare()
+        }
+        update(ids)
         precondition(layout.cards(in: view.bounds).count > 2)
-        layout.update(ids: ["17", "1"], changed: [], home: false, headerHeight: 60, footer: false, reset: false)
+        update(["17", "1"])
         precondition(layout.cards(in: view.bounds).map(\.indexPath.item) == [0, 1])
-        layout.update(ids: [], changed: [], home: false, headerHeight: 60, footer: false, reset: false)
+        update([])
         precondition(layout.cards(in: view.bounds).isEmpty)
-        layout.update(ids: ids, changed: [], home: false, headerHeight: 60, footer: false, reset: false)
-        precondition(layout.frame(for: "17") != nil)
+        for mode in [IOSLibraryLayoutMode.list, .grid(columns: 1, adaptive: false), .grid(columns: 1, adaptive: true),
+                     .grid(columns: 2, adaptive: false), .grid(columns: 2, adaptive: true)] {
+            let inset: CGFloat = mode == .list ? 8 : 0
+            update(ids, mode: mode, inset: inset)
+            let first = layout.frame(for: "0")!, second = layout.frame(for: "1")!
+            precondition(first.minX == 12 + inset && first.width == (366 - 2 * inset - mode.gap * CGFloat(mode.columns - 1)) / CGFloat(mode.columns))
+            if mode.columns == 1 {
+                precondition(second.minX == first.minX && second.minY == first.maxY + mode.gap)
+            } else {
+                precondition(second.minX == first.maxX + mode.gap && second.minY == first.minY)
+            }
+            if mode.fixedSquares { precondition(first.height == first.width) }
+            let deep = CGRect(x: 0, y: layout.frame(for: "1800")!.minY, width: 390, height: 800)
+            let visible = layout.cards(in: deep)
+            precondition((1..<32).contains(visible.count) && visible.contains { $0.indexPath.item == 1800 })
+            precondition(visible.allSatisfy { $0.frame.intersects(deep) })
+        }
 
         let note = IOSNote(id: "image-note", body: "![cover](cover.jpg)\n\nSome text", relativePath: "note.md",
                            contentHash: "hash", createdAt: "", updatedAt: "", title: "Cover", tags: [],
