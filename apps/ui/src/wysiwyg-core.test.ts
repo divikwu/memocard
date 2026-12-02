@@ -186,3 +186,30 @@ it('does not turn footnote examples inside code fences into definitions',()=>{
  const body='```md\n[^sample]: example\n\n    continuation\n```\n\ntext';
  const {editor,text}=setup(body);expect(editor.state.doc.firstChild?.type.name).toBe('codeBlock');expect(editor.state.doc.childCount).toBe(2);expect(text()).toBe(body);
 });
+it('round-trips native editor image positions, styled note links and Web highlights', () => {
+ const {editor, text} = setup("#### 分析口径\n\nPlan \n\n![](assets/first.jpeg)\n\n![](assets/second.dng)\n\nAfterResult\n\n**[[reviews/计划.md|Review]]**\n\n[网页](<https://example.com/path>)\n\n- [x] 已完成\n\n<!-- legacy: untouched -->");
+ const dom = editor.view.dom;
+ expect(dom.querySelector('h4')?.textContent).toBe('分析口径');
+ expect([...dom.querySelectorAll('img')].map(image => image.getAttribute('src'))).toEqual(["assets/first.jpeg", "assets/second.dng"]);
+ expect(dom.querySelector('a[data-wiki-target]')?.getAttribute('data-wiki-target')).toBe("reviews/计划.md");
+ expect(dom.querySelector('strong')?.textContent).toBe('Review');
+ expect(dom.querySelector('a[href]')?.getAttribute('href')).toBe('https://example.com/path');
+ let position = -1;
+ editor.state.doc.descendants((node, pos) => { if (node.isText && node.text === 'AfterResult') position = pos; });
+ expect(position).toBeGreaterThan(0);
+ editor.chain().setTextSelection({from:position,to:position+5}).setMark('mark').run();
+ const saved = text();
+ const reopened = setup(saved);
+ expect(reopened.editor.view.dom.querySelector('mark')?.textContent).toBe('After');
+ expect(reopened.editor.view.dom.querySelector('a[data-wiki-target]')?.textContent).toBe('Review');
+ expect(saved).toContain('<!-- legacy: untouched -->');
+});
+it('opens formatted native callouts with their note target and literal code intact', () => {
+ const body = '<aside data-callout="gray" data-callout-icon="💡"><p><strong>重点</strong> <a data-wiki-target="章节.md">阅读</a> <code>&lt;示例&gt;</code></p></aside>';
+ const {editor, text} = setup(body);
+ const callout = editor.view.dom.querySelector('aside[data-callout="gray"]');
+ expect(callout?.querySelector('strong')?.textContent).toBe('重点');
+ expect(callout?.querySelector('a')?.getAttribute('data-wiki-target')).toBe('章节.md');
+ expect(callout?.querySelector('code')?.textContent).toBe('<示例>');
+ expect(text()).toBe(body);
+});

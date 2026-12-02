@@ -68,6 +68,9 @@ struct CaptureTextInput: UIViewRepresentable {
 #endif
 
 final class InlineTagLayoutManager: NSLayoutManager {
+    static let noteFill = NSAttributedString.Key("MemoCard.noteInlineFill")
+    static let noteInset = NSAttributedString.Key("MemoCard.noteInlineInset")
+    var noteRadius: CGFloat = 0
     static let tagFill = NSAttributedString.Key("MemoCard.captureTagFill")
     let horizontalPadding = IOSTypography.tagHorizontalPadding
 
@@ -113,6 +116,18 @@ final class InlineTagLayoutManager: NSLayoutManager {
         if let storage = textStorage, let container = textContainers.first {
             enumerateLineFragments(forGlyphRange: visibleGlyphs) { _, _, _, lineGlyphs, _ in
                 let lineText = self.characterRange(forGlyphRange: lineGlyphs, actualGlyphRange: nil)
+                storage.enumerateAttribute(Self.noteFill, in: lineText) { value, range, _ in
+                    guard let fill = value as? UIColor, let inset = storage.attribute(Self.noteInset, at: range.location, effectiveRange: nil) as? CGFloat,
+                          let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? UIFont else { return }
+                    let glyphs = self.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+                    fill.setFill()
+                    self.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: glyphs, in: container) { rect, _ in
+                        let height = min(rect.height, ceil(font.lineHeight) + 2)
+                        var box = rect.offsetBy(dx: origin.x - inset, dy: origin.y + (rect.height - height) / 2)
+                        box.size = CGSize(width: rect.width + inset, height: height)
+                        UIBezierPath(roundedRect: box, cornerRadius: self.noteRadius).fill()
+                    }
+                }
                 storage.enumerateAttribute(Self.tagFill, in: lineText) { value, range, _ in
                     guard let fill = value as? UIColor,
                           let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? UIFont else { return }
@@ -150,10 +165,12 @@ private final class InlineTagTextContainer: NSTextContainer {
         var run = NSRange()
         let startsWithTag = storage.attribute(InlineTagLayoutManager.tagFill, at: characterIndex,
                                               longestEffectiveRange: &run, in: remaining) != nil
-        guard startsWithTag || NSMaxRange(run) < NSMaxRange(remaining) else { return rect }
+        let containsTag = startsWithTag || NSMaxRange(run) < NSMaxRange(remaining)
+        let noteInset = storage.attribute(InlineTagLayoutManager.noteInset, at: characterIndex, effectiveRange: nil) as? CGFloat ?? 0
+        guard containsTag || noteInset > 0 else { return rect }
         // Wrapped fragments need space even when neither tag boundary falls on this line.
-        let padding = layout.horizontalPadding
-        let leading = startsWithTag ? padding : 0
+        let padding = containsTag ? layout.horizontalPadding : 0
+        let leading = startsWithTag ? padding : noteInset
         rect.origin.x += writingDirection == .rightToLeft ? padding : leading
         rect.size.width = max(0, rect.width - leading - padding)
         return rect

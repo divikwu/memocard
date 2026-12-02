@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 @MainActor @Observable
-final class IOSWaterfallCardState {
+final class IOSLibraryCardState {
     var slide = 0
     private(set) var visible = false
     @ObservationIgnored private weak var displayedCell: UICollectionViewCell?
@@ -27,17 +27,83 @@ final class IOSWaterfallCardState {
     }
 }
 
-struct IOSWaterfallAnchor {
+struct IOSLibraryScrollAnchor {
     let id: String
     let offset: CGFloat
 }
 
-private struct WaterfallPose {
+@MainActor
+final class IOSCollectionScrollPosition {
+    private var query: IOSCollectionQuery?
+    private weak var view: IOSLibraryCollectionView?
+    private(set) var distanceFromTop: CGFloat = 0
+    private(set) var anchor: IOSLibraryScrollAnchor?
+    var requestsCardTransition = false
+
+    func select(_ query: IOSCollectionQuery) {
+        guard self.query != query else { return }
+        stopDeceleration()
+        self.query = query
+        view = nil
+        distanceFromTop = 0
+        anchor = nil
+        requestsCardTransition = false
+    }
+
+    func capture() {
+        guard let view else { return }
+        stopDeceleration()
+        distanceFromTop = max(0, view.contentOffset.y + view.adjustedContentInset.top)
+        anchor = view.readingAnchor()
+        self.view = nil
+    }
+
+    private func stopDeceleration() {
+        guard let view, view.isDecelerating else { return }
+        if #available(iOS 17.4, *) {
+            view.stopScrollingAndZooming()
+        } else {
+            view.isScrollEnabled = false
+            view.isScrollEnabled = true
+        }
+    }
+
+    func bind(_ view: IOSLibraryCollectionView) {
+        self.view = view
+    }
+}
+
+enum IOSLibraryLayoutMode: Equatable {
+    case list
+    case grid(columns: Int, adaptive: Bool)
+
+    var columns: Int {
+        switch self {
+        case .list: 1
+        case .grid(let columns, _): columns
+        }
+    }
+
+    var gap: CGFloat {
+        self == .list ? 0 : (columns == 2 ? IOSLibraryView.twoColumnSpacing : 8)
+    }
+
+    var fixedSquares: Bool {
+        if case .grid(_, false) = self { return true }
+        return false
+    }
+
+    func itemWidth(in contentWidth: CGFloat, listInset: CGFloat) -> CGFloat {
+        max(1, (contentWidth - 2 * listInset - CGFloat(columns - 1) * gap) / CGFloat(columns))
+    }
+}
+
+private struct CollectionPose {
     var frame: CGRect
     var alpha: CGFloat = 1
 }
 
-private enum WaterfallTiming {
+private enum CollectionTiming {
     static let movement: TimeInterval = 0.30
     static let exit: TimeInterval = 0.09
     static let entry: TimeInterval = 0.12
@@ -48,7 +114,7 @@ private enum WaterfallTiming {
     }
 }
 
-private struct WaterfallOrigin {
+private struct CollectionOrigin {
     let frame: CGRect
     // A newly measured incoming card can have a geometry origin without a source card.
     let sourceAlpha: CGFloat?
@@ -63,9 +129,24 @@ private struct WaterfallOrigin {
     }
 }
 
-final class IOSWaterfallCollectionView: UICollectionView {
+final class IOSLibraryCollectionView: UICollectionView {
     private var nextFrame: CADisplayLink?
     private var pendingCardUpdate: (() -> Void)?
+    private var navigationInsets: UIEdgeInsets = .zero
+
+    func updateNavigationInsets(_ insets: UIEdgeInsets) {
+        guard insets != navigationInsets else { return }
+        let topDelta = insets.top - navigationInsets.top
+        let y = contentOffset.y
+        // Preserve the reading position and any inset contributed by pull-to-refresh.
+        var adjusted = contentInset
+        adjusted.top += topDelta
+        adjusted.bottom += insets.bottom - navigationInsets.bottom
+        navigationInsets = insets
+        contentInset = adjusted
+        verticalScrollIndicatorInsets = insets
+        if topDelta != 0 { contentOffset.y = y - topDelta }
+    }
 
     func afterHeaderUpdate(_ action: @escaping () -> Void) {
         pendingCardUpdate = action
@@ -87,24 +168,37 @@ final class IOSWaterfallCollectionView: UICollectionView {
         action?()
     }
 
-    func readingAnchor() -> IOSWaterfallAnchor? {
-        guard let layout = collectionViewLayout as? WaterfallLayout,
+    func readingAnchor() -> IOSLibraryScrollAnchor? {
+        guard let layout = collectionViewLayout as? IOSLibraryCollectionLayout,
               contentOffset.y + adjustedContentInset.top > 0 else { return nil }
         let top = bounds.minY + adjustedContentInset.top
         let card = layout.cards(in: bounds).first { $0.frame.maxY > top }
         guard let card, layout.ids.indices.contains(card.indexPath.item) else { return nil }
-        return IOSWaterfallAnchor(id: layout.ids[card.indexPath.item], offset: card.frame.minY - top)
+        return IOSLibraryScrollAnchor(id: layout.ids[card.indexPath.item], offset: card.frame.minY - top)
     }
 }
 
-final class WaterfallLayout: UICollectionViewLayout {
+// UIKit can rewrite the preferred size using the cell's presentation transform.
+// Carry the untransformed measurement and its note ID through the invalidation callback.
+private final class LibraryItemAttributes: UICollectionViewLayoutAttributes {
+    var measurement: (id: String, height: CGFloat)?
+
+    override func copy(with zone: NSZone? = nil) -> Any {
+        let copy = super.copy(with: zone) as! LibraryItemAttributes
+        copy.measurement = measurement
+        return copy
+    }
+}
+
+final class IOSLibraryCollectionLayout: UICollectionViewLayout {
     static let header = UICollectionView.elementKindSectionHeader
     static let footer = UICollectionView.elementKindSectionFooter
+    static let listBackground = "library-list-background"
     private(set) var ids: [String] = []
     private var indices: [String: Int] = [:]
     private var heights: [String: CGFloat] = [:]
     private var frames: [CGRect] = []
-    private var origins: [String: WaterfallOrigin] = [:]
+    private var origins: [String: CollectionOrigin] = [:]
     private var progress: CGFloat?
     private var filterTransition = false
     private var mountedIDs: Set<String> = []
@@ -122,25 +216,36 @@ final class WaterfallLayout: UICollectionViewLayout {
     private var footerHeight: CGFloat = 44
     var home = true
     var hasFooter = false
+    private(set) var mode = IOSLibraryLayoutMode.grid(columns: 2, adaptive: true)
+    private var listInset: CGFloat = 0
     private var contentWidth: CGFloat { max(0, measuredWidth - 2 * IOSLibraryView.pageMargin) }
-    var columnWidth: CGFloat { max(1, (contentWidth - IOSLibraryView.twoColumnSpacing) / 2) }
-    private var sectionSpacing: CGFloat { home && measuredWidth < 768 ? 12 : 16 }
+    var columnWidth: CGFloat { mode.itemWidth(in: contentWidth, listInset: listInset) }
+    private var sectionSpacing: CGFloat { (home || mode == .list) && measuredWidth < 768 ? 12 : 16 }
     private var headerFrame: CGRect {
         CGRect(x: IOSLibraryView.pageMargin, y: 8, width: contentWidth, height: headerHeight)
     }
+    private var bodyTop: CGFloat { headerFrame.maxY + (headerHeight > 0 ? sectionSpacing : 0) }
+    private var itemsEnd: CGFloat? { columns.compactMap { $0.last.map { frames[$0].maxY + listInset } }.max() }
     private var footerFrame: CGRect {
-        let end = columns.compactMap { $0.last.map { frames[$0].maxY } }.max() ?? headerFrame.maxY
-        return CGRect(x: IOSLibraryView.pageMargin, y: end + sectionSpacing, width: contentWidth, height: hasFooter ? footerHeight : 0)
+        CGRect(x: IOSLibraryView.pageMargin, y: itemsEnd.map { $0 + sectionSpacing } ?? bodyTop,
+               width: contentWidth, height: hasFooter ? footerHeight : 0)
     }
 
-    func update(ids next: [String], changed: Set<String>, home nextHome: Bool, headerHeight nextHeight: CGFloat, footer: Bool, reset: Bool) {
-        if reset {
+    func update(ids next: [String], changed: Set<String>, home nextHome: Bool, headerHeight nextHeight: CGFloat, footer: Bool,
+                mode nextMode: IOSLibraryLayoutMode, listInset nextInset: CGFloat, reset: Bool) {
+        let layoutChanged = mode != nextMode || listInset != nextInset
+        if layoutChanged {
+            mode = nextMode
+            listInset = nextInset
+            columns = Array(repeating: [], count: mode.columns)
+        }
+        if reset || layoutChanged {
             heights.removeAll()
         } else {
             for id in changed { heights[id] = nil }
         }
         var first = 0
-        if !reset && home == nextHome && headerHeight == nextHeight {
+        if !reset && !layoutChanged && home == nextHome && headerHeight == nextHeight {
             while first < min(ids.count, next.count), ids[first] == next[first], !changed.contains(next[first]) { first += 1 }
         }
         dirtyFrom = min(dirtyFrom, first)
@@ -177,18 +282,20 @@ final class WaterfallLayout: UICollectionViewLayout {
         for column in columns.indices {
             while let last = columns[column].last, last >= start { columns[column].removeLast() }
         }
-        let gap = IOSLibraryView.twoColumnSpacing
-        var nextY = columns.map { $0.last.map { frames[$0].maxY + gap } ?? (headerFrame.maxY + sectionSpacing) }
+        let gap = mode.gap
+        let estimatedHeight: CGFloat = mode == .list ? (contentWidth >= 768 ? 36 : 44) : columnWidth
+        var nextY = columns.map { $0.last.map { frames[$0].maxY + gap } ?? (bodyTop + listInset) }
         for index in start..<ids.count {
-            let column = nextY[0] <= nextY[1] ? 0 : 1
-            let x = IOSLibraryView.pageMargin + CGFloat(column) * (columnWidth + gap)
-            let frame = CGRect(x: x, y: nextY[column], width: columnWidth, height: heights[ids[index]] ?? columnWidth)
+            let column = mode.columns == 2 && nextY[1] < nextY[0] ? 1 : 0
+            let x = IOSLibraryView.pageMargin + listInset + CGFloat(column) * (columnWidth + gap)
+            let height = mode.fixedSquares ? columnWidth : (heights[ids[index]] ?? estimatedHeight)
+            let frame = CGRect(x: x, y: nextY[column], width: columnWidth, height: height)
             // A newly measured card can move the rest of its column mid-flight.
             if let progress, previous.indices.contains(index - start), previous[index - start] != frame,
                !filterTransition || origins[ids[index]] != nil {
                 let id = ids[index]
                 let current = pose(for: id, target: previous[index - start], at: progress)
-                origins[id] = WaterfallOrigin(frame: current.frame, sourceAlpha: origins[id]?.sourceAlpha, since: progress)
+                origins[id] = CollectionOrigin(frame: current.frame, sourceAlpha: origins[id]?.sourceAlpha, since: progress)
             }
             frames.append(frame)
             columns[column].append(index)
@@ -198,7 +305,7 @@ final class WaterfallLayout: UICollectionViewLayout {
     }
 
     override var collectionViewContentSize: CGSize {
-        let bottom = hasFooter ? footerFrame.maxY : footerFrame.minY - sectionSpacing
+        let bottom = hasFooter ? footerFrame.maxY : (itemsEnd ?? headerFrame.maxY)
         return CGSize(width: measuredWidth, height: bottom + 24)
     }
 
@@ -207,11 +314,11 @@ final class WaterfallLayout: UICollectionViewLayout {
         return frames[index]
     }
 
-    private func pose(for id: String, target: CGRect, at progress: CGFloat) -> WaterfallPose {
+    private func pose(for id: String, target: CGRect, at progress: CGFloat) -> CollectionPose {
         let origin = origins[id]
         let frame = origin?.interpolated(to: target, at: progress) ?? target
         let alpha = (origin?.sourceAlpha).map { $0 + (1 - $0) * recoveryProgress } ?? entryProgress
-        return WaterfallPose(frame: frame, alpha: alpha)
+        return CollectionPose(frame: frame, alpha: alpha)
     }
 
     func resetMountedCards() {
@@ -230,13 +337,13 @@ final class WaterfallLayout: UICollectionViewLayout {
         }
     }
 
-    fileprivate func screenPoses(in view: UICollectionView, filterChange: Bool) -> [String: WaterfallPose] {
+    fileprivate func screenPoses(in view: UICollectionView, filterChange: Bool) -> [String: CollectionPose] {
         if filterChange { mountCards(in: view.bounds) }
         let offset = view.convert(CGPoint.zero, to: view.window)
-        var result: [String: WaterfallPose] = [:]
+        var result: [String: CollectionPose] = [:]
         result.reserveCapacity(ids.count)
         for (id, target) in zip(ids, frames) {
-            var current = progress.map { pose(for: id, target: target, at: $0) } ?? WaterfallPose(frame: target)
+            var current = progress.map { pose(for: id, target: target, at: $0) } ?? CollectionPose(frame: target)
             if filterChange && !mountedIDs.contains(id) && !(progress != nil && current.frame.intersects(view.bounds)) { continue }
             current.frame = current.frame.offsetBy(dx: offset.x, dy: offset.y)
             result[id] = current
@@ -244,14 +351,14 @@ final class WaterfallLayout: UICollectionViewLayout {
         return result
     }
 
-    fileprivate func beginMotion(from screen: [String: WaterfallPose], in view: UICollectionView, filterChange: Bool) -> Bool {
+    fileprivate func beginMotion(from screen: [String: CollectionPose], in view: UICollectionView, filterChange: Bool) -> Bool {
         let offset = view.convert(CGPoint.zero, to: view.window)
         filterTransition = filterChange
         if filterChange { mountCards(in: view.bounds) }
         let sources = filterChange ? screen.filter { mountedIDs.contains($0.key) } : screen
         guard !filterChange || !sources.isEmpty else { return false }
-        origins = sources.mapValues { WaterfallOrigin(frame: $0.frame.offsetBy(dx: -offset.x, dy: -offset.y), sourceAlpha: $0.alpha) }
-        entryDelay = ids.contains { screen[$0] != nil } ? WaterfallTiming.entryDelay : 0
+        origins = sources.mapValues { CollectionOrigin(frame: $0.frame.offsetBy(dx: -offset.x, dy: -offset.y), sourceAlpha: $0.alpha) }
+        entryDelay = ids.contains { screen[$0] != nil } ? CollectionTiming.entryDelay : 0
         candidateRect = .null
         setMotionTime(0)
         return true
@@ -259,9 +366,9 @@ final class WaterfallLayout: UICollectionViewLayout {
 
     func setMotionTime(_ elapsed: TimeInterval?) {
         if let elapsed {
-            progress = WaterfallTiming.easeOut(elapsed, over: WaterfallTiming.movement)
-            recoveryProgress = WaterfallTiming.easeOut(elapsed, over: WaterfallTiming.entry)
-            entryProgress = filterTransition ? 1 : WaterfallTiming.easeOut(elapsed - entryDelay, over: WaterfallTiming.entry)
+            progress = CollectionTiming.easeOut(elapsed, over: CollectionTiming.movement)
+            recoveryProgress = CollectionTiming.easeOut(elapsed, over: CollectionTiming.entry)
+            entryProgress = filterTransition ? 1 : CollectionTiming.easeOut(elapsed - entryDelay, over: CollectionTiming.entry)
         } else {
             guard progress != nil else { return }
             progress = nil
@@ -282,7 +389,7 @@ final class WaterfallLayout: UICollectionViewLayout {
             }
             for index in column[low...] {
                 guard frames[index].minY < rect.maxY else { break }
-                let attributes = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: index, section: 0))
+                let attributes = LibraryItemAttributes(forCellWith: IndexPath(item: index, section: 0))
                 attributes.frame = frames[index]
                 result.append(attributes)
             }
@@ -312,7 +419,7 @@ final class WaterfallLayout: UICollectionViewLayout {
             result = cards(in: rect)
         }
         let path = IndexPath(item: 0, section: 0)
-        for kind in [Self.header, Self.footer] {
+        for kind in [Self.header, Self.footer, Self.listBackground] {
             if let attributes = layoutAttributesForSupplementaryView(ofKind: kind, at: path), attributes.frame.intersects(rect) {
                 result.append(attributes)
             }
@@ -326,8 +433,8 @@ final class WaterfallLayout: UICollectionViewLayout {
         return attributes(at: indexPath, pose: progress.map { pose(for: ids[i], target: frames[i], at: $0) })
     }
 
-    private func attributes(at indexPath: IndexPath, pose: WaterfallPose?) -> UICollectionViewLayoutAttributes {
-        let attributes = UICollectionViewLayoutAttributes(forCellWith: indexPath)
+    private func attributes(at indexPath: IndexPath, pose: CollectionPose?) -> UICollectionViewLayoutAttributes {
+        let attributes = LibraryItemAttributes(forCellWith: indexPath)
         let target = frames[indexPath.item]
         attributes.frame = target
         if let pose {
@@ -341,10 +448,19 @@ final class WaterfallLayout: UICollectionViewLayout {
     }
 
     override func layoutAttributesForSupplementaryView(ofKind kind: String, at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
-        guard kind == Self.header || (kind == Self.footer && hasFooter) else { return nil }
         let attributes = UICollectionViewLayoutAttributes(forSupplementaryViewOfKind: kind, with: indexPath)
-        attributes.frame = kind == Self.header ? headerFrame : footerFrame
-        if kind == Self.header { attributes.zIndex = 2 }
+        switch kind {
+        case Self.header where headerHeight > 0:
+            attributes.frame = headerFrame
+            attributes.zIndex = 2
+        case Self.footer where hasFooter:
+            attributes.frame = footerFrame
+        case Self.listBackground where mode == .list:
+            guard let end = itemsEnd else { return nil }
+            attributes.frame = CGRect(x: IOSLibraryView.pageMargin, y: bodyTop, width: contentWidth, height: end - bodyTop)
+            attributes.zIndex = -2
+        default: return nil
+        }
         return attributes
     }
 
@@ -354,29 +470,30 @@ final class WaterfallLayout: UICollectionViewLayout {
 
     override func shouldInvalidateLayout(forPreferredLayoutAttributes preferred: UICollectionViewLayoutAttributes,
                                          withOriginalAttributes original: UICollectionViewLayoutAttributes) -> Bool {
-        // UIKit can feed a cell's rounded, transformed frame back as a fitting result.
-        // Storing that height would make the shortest column alternate on successive frames.
-        if !original.transform.isIdentity, abs(preferred.size.height - original.frame.height) < 0.5 {
-            return false
-        }
-        return abs(preferred.size.height - original.size.height) >= 0.5
+        guard let height = measuredHeight(preferred) else { return false }
+        return abs(height - original.size.height) >= 0.5
+    }
+
+    private func measuredHeight(_ attributes: UICollectionViewLayoutAttributes) -> CGFloat? {
+        if attributes.representedElementKind == Self.footer { return attributes.size.height }
+        let index = attributes.indexPath.item
+        guard !mode.fixedSquares, let fit = (attributes as? LibraryItemAttributes)?.measurement,
+              ids.indices.contains(index), ids[index] == fit.id else { return nil }
+        return fit.height
     }
 
     override func invalidationContext(forPreferredLayoutAttributes preferred: UICollectionViewLayoutAttributes,
                                       withOriginalAttributes original: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutInvalidationContext {
         let context = super.invalidationContext(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original)
-        let anchor = (collectionView as? IOSWaterfallCollectionView)?.readingAnchor()
+        guard let height = measuredHeight(preferred) else { return context }
+        let anchor = (collectionView as? IOSLibraryCollectionView)?.readingAnchor()
         let before = anchor.flatMap { frame(for: $0.id)?.minY }
-        let height = preferred.size.height
-        switch preferred.representedElementKind {
-        case Self.footer:
+        if preferred.representedElementKind == Self.footer {
             footerHeight = height
-        default:
-            let i = preferred.indexPath.item
-            if ids.indices.contains(i) {
-                heights[ids[i]] = height
-                dirtyFrom = min(dirtyFrom, i)
-            }
+        } else {
+            let index = preferred.indexPath.item
+            heights[ids[index]] = height
+            dirtyFrom = min(dirtyFrom, index)
         }
         arrange()
         if let anchor, let before, let after = frame(for: anchor.id)?.minY {
@@ -386,18 +503,22 @@ final class WaterfallLayout: UICollectionViewLayout {
     }
 }
 
-private final class WaterfallCell: UICollectionViewCell {
-    var cardState: IOSWaterfallCardState?
+private final class LibraryCollectionCell: UICollectionViewCell {
+    var cardState: IOSLibraryCardState?
+    var noteID: String?
+    var fixedSize = false
 
     override func prepareForReuse() {
         super.prepareForReuse()
         cardState?.endDisplay(in: self)
         cardState = nil
+        noteID = nil
     }
 
     override func preferredLayoutAttributesFitting(_ attributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
         // On a tab change the reused host may still measure the previous page's header.
-        if attributes.representedElementKind == WaterfallLayout.header { return attributes }
+        if let kind = attributes.representedElementKind, kind != IOSLibraryCollectionLayout.footer { return attributes }
+        if attributes.representedElementKind == nil && fixedSize { return attributes }
         let fitted = attributes.copy() as! UICollectionViewLayoutAttributes
         let width = attributes.size.width
         guard width > 0 else { return fitted }
@@ -405,11 +526,12 @@ private final class WaterfallCell: UICollectionViewCell {
         let height = contentView.systemLayoutSizeFitting(size, withHorizontalFittingPriority: .required,
                                                         verticalFittingPriority: .fittingSizeLevel).height
         fitted.size = CGSize(width: width, height: max(1, ceil(height * 2) / 2))
+        if let noteID { (fitted as? LibraryItemAttributes)?.measurement = (noteID, fitted.size.height) }
         return fitted
     }
 }
 
-private struct WaterfallInputs: Equatable {
+private struct CollectionInputs: Equatable {
     let selection: IOSCollectionQuery?
     let result: IOSCollectionQuery?
     let version: Int
@@ -417,48 +539,55 @@ private struct WaterfallInputs: Equatable {
     let appearance: IOSAppearance
     let category: UIContentSizeCategory
     let width: CGFloat
+    let mode: IOSLibraryLayoutMode
+    let headerHeight: CGFloat
     let cards: Bool
     let footer: Bool
     let opening: Bool
     let loading: Bool
+    let skeleton: Bool
 }
 
-struct IOSWaterfallCollection<Header: View, Footer: View>: UIViewRepresentable {
+struct IOSLibraryCollection<Header: View, Footer: View>: UIViewRepresentable {
     @ObservedObject var host: NativeHost
     let noteTransition: Namespace.ID
     let width: CGFloat
+    let mode: IOSLibraryLayoutMode
+    let barInsets: UIEdgeInsets
     let headerHeight: CGFloat
     let hasCards: Bool
     let hasFooter: Bool
     @ViewBuilder let header: Header
     @ViewBuilder let footer: Footer
+    private var listInset: CGFloat { mode == .list && host.appearance.minimal ? 8 : 0 }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    func makeUIView(context: Context) -> IOSWaterfallCollectionView {
+    func makeUIView(context: Context) -> IOSLibraryCollectionView {
         context.coordinator.makeCollection()
     }
 
-    static func dismantleUIView(_ view: IOSWaterfallCollectionView, coordinator: Coordinator) {
+    static func dismantleUIView(_ view: IOSLibraryCollectionView, coordinator: Coordinator) {
         view.cancelHeaderUpdate()
         coordinator.stopMotion()
     }
 
-    func updateUIView(_ view: IOSWaterfallCollectionView, context: Context) {
+    func updateUIView(_ view: IOSLibraryCollectionView, context: Context) {
+        view.updateNavigationInsets(barInsets)
         context.coordinator.update(self, in: view)
     }
 
     @MainActor final class Coordinator: NSObject, UICollectionViewDelegate {
-        private let layout = WaterfallLayout()
+        private let layout = IOSLibraryCollectionLayout()
         private var dataSource: UICollectionViewDiffableDataSource<Int, String>!
-        private var parent: IOSWaterfallCollection?
-        private var inputs: WaterfallInputs?
+        private var parent: IOSLibraryCollection?
+        private var inputs: CollectionInputs?
         private var notes: [String: IOSNote] = [:]
-        private var states: [String: IOSWaterfallCardState] = [:]
+        private var states: [String: IOSLibraryCardState] = [:]
         private var pendingRestore = false
         private var pendingHeader: IOSCollectionQuery?
         private struct Departure {
-            var poses: [String: WaterfallPose]
+            var poses: [String: CollectionPose]
             let filterChange: Bool
             var snapshots: [String: UIView] = [:]
         }
@@ -468,25 +597,29 @@ struct IOSWaterfallCollection<Header: View, Footer: View>: UIViewRepresentable {
         private var startedAt: CFTimeInterval = 0
         private weak var outgoingHeader: UIView?
 
-        func makeCollection() -> IOSWaterfallCollectionView {
-            let view = IOSWaterfallCollectionView(frame: .zero, collectionViewLayout: layout)
+        func makeCollection() -> IOSLibraryCollectionView {
+            let view = IOSLibraryCollectionView(frame: .zero, collectionViewLayout: layout)
             view.backgroundColor = .clear
             view.contentInsetAdjustmentBehavior = .never
+            if #available(iOS 26.0, *), UIDevice.current.userInterfaceIdiom == .phone {
+                view.topEdgeEffect.style = .soft
+                view.bottomEdgeEffect.isHidden = true
+            }
             view.alwaysBounceVertical = true
-            view.accessibilityIdentifier = "library-waterfall"
+            view.accessibilityIdentifier = "library-collection"
             view.delegate = self
-            view.register(WaterfallCell.self, forCellWithReuseIdentifier: "note")
-            for kind in [WaterfallLayout.header, WaterfallLayout.footer] {
-                view.register(WaterfallCell.self, forSupplementaryViewOfKind: kind, withReuseIdentifier: kind)
+            view.register(LibraryCollectionCell.self, forCellWithReuseIdentifier: "note")
+            for kind in [IOSLibraryCollectionLayout.header, IOSLibraryCollectionLayout.footer, IOSLibraryCollectionLayout.listBackground] {
+                view.register(LibraryCollectionCell.self, forSupplementaryViewOfKind: kind, withReuseIdentifier: kind)
             }
             // IOSLibraryView scopes this collection and its data source to the vault's binding.
             dataSource = UICollectionViewDiffableDataSource<Int, String>(collectionView: view) { [weak self] collection, path, id in
-                let cell = collection.dequeueReusableCell(withReuseIdentifier: "note", for: path) as! WaterfallCell
+                let cell = collection.dequeueReusableCell(withReuseIdentifier: "note", for: path) as! LibraryCollectionCell
                 self?.configure(cell, id: id)
                 return cell
             }
             dataSource.supplementaryViewProvider = { [weak self] collection, kind, path in
-                let view = collection.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: kind, for: path) as! WaterfallCell
+                let view = collection.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: kind, for: path) as! LibraryCollectionCell
                 self?.configureSupplement(view, kind: kind)
                 return view
             }
@@ -501,31 +634,47 @@ struct IOSWaterfallCollection<Header: View, Footer: View>: UIViewRepresentable {
             return view
         }
 
-        private func configure(_ cell: WaterfallCell, id: String) {
+        private func configure(_ cell: LibraryCollectionCell, id: String) {
             guard let parent, let note = notes[id] else { return }
-            let state = states[id] ?? IOSWaterfallCardState()
+            let state = states[id] ?? IOSLibraryCardState()
             states[id] = state
             state.updateImages(note.indexedCardContent?.images ?? [])
+            cell.noteID = id
             cell.cardState = state
+            cell.fixedSize = parent.mode.fixedSquares
+            let contentWidth = parent.width - 2 * IOSLibraryView.pageMargin
+            let width = parent.mode.itemWidth(in: contentWidth, listInset: parent.listInset)
             cell.contentConfiguration = UIHostingConfiguration {
-                let width = (parent.width - 2 * IOSLibraryView.pageMargin - IOSLibraryView.twoColumnSpacing) / 2
-                let card = IOSNoteCard(host: parent.host, note: note, imageRevision: parent.host.revision,
-                                       adaptiveWidth: max(1, width), waterfallState: state)
+                let item = Group {
+                    if parent.mode == .list {
+                        IOSNoteRow(host: parent.host, note: note, wide: contentWidth >= 768, width: width)
+                    } else {
+                        IOSNoteCard(host: parent.host, note: note, imageRevision: parent.host.revision,
+                                    adaptiveWidth: parent.mode.fixedSquares ? nil : width, cardState: state)
+                    }
+                }.id(id)
                 if #available(iOS 18, *) {
-                    card.id(id).matchedTransitionSource(id: id, in: parent.noteTransition)
+                    item.matchedTransitionSource(id: id, in: parent.noteTransition)
                 } else {
-                    card.id(id)
+                    item
                 }
             }.margins(.all, 0).minSize(width: 0, height: 0)
             cell.isUserInteractionEnabled = parent.host.collectionMatchesSelection
             cell.accessibilityElementsHidden = !cell.isUserInteractionEnabled
         }
 
-        private func configureSupplement(_ cell: WaterfallCell, kind: String) {
+        private func configureSupplement(_ cell: LibraryCollectionCell, kind: String) {
             guard let parent else { return }
+            if kind == IOSLibraryCollectionLayout.listBackground {
+                cell.backgroundColor = UIColor(parent.host.appearance.collection)
+                cell.layer.cornerRadius = parent.host.appearance.corners.card
+                cell.isUserInteractionEnabled = false
+                cell.accessibilityElementsHidden = true
+                return
+            }
             cell.contentConfiguration = UIHostingConfiguration {
                 Group {
-                    if kind == WaterfallLayout.header { parent.header } else { parent.footer }
+                    if kind == IOSLibraryCollectionLayout.header { parent.header } else { parent.footer }
                 }
                 .tint(parent.host.appearance.tint)
                 .environment(\.iosAppearance, parent.host.appearance)
@@ -535,7 +684,7 @@ struct IOSWaterfallCollection<Header: View, Footer: View>: UIViewRepresentable {
         }
 
         private func updateSupplement(_ kind: String, in view: UICollectionView) {
-            for case let cell as WaterfallCell in view.visibleSupplementaryViews(ofKind: kind) {
+            for case let cell as LibraryCollectionCell in view.visibleSupplementaryViews(ofKind: kind) {
                 configureSupplement(cell, kind: kind)
             }
         }
@@ -548,14 +697,14 @@ struct IOSWaterfallCollection<Header: View, Footer: View>: UIViewRepresentable {
         }
 
         func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
-            (cell as? WaterfallCell)?.cardState?.display(in: cell)
+            (cell as? LibraryCollectionCell)?.cardState?.display(in: cell)
         }
 
         func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
-            (cell as? WaterfallCell)?.cardState?.endDisplay(in: cell)
+            (cell as? LibraryCollectionCell)?.cardState?.endDisplay(in: cell)
         }
 
-        func update(_ parent: IOSWaterfallCollection, in view: IOSWaterfallCollectionView) {
+        func update(_ parent: IOSLibraryCollection, in view: IOSLibraryCollectionView) {
             self.parent = parent
             let host = parent.host
             // Keep projecting the live source while a filter loads. Capture it when the result arrives.
@@ -564,7 +713,7 @@ struct IOSWaterfallCollection<Header: View, Footer: View>: UIViewRepresentable {
                selected != inputs?.selection, host.collectionMatchesSelection || keepingRows, view.window != nil {
                 if pendingHeader != selected {
                     pendingHeader = selected
-                    updateSupplement(WaterfallLayout.header, in: view)
+                    updateSupplement(IOSLibraryCollectionLayout.header, in: view)
                     setCardsEnabled(false, in: view)
                 }
                 guard host.collectionMatchesSelection else {
@@ -582,18 +731,18 @@ struct IOSWaterfallCollection<Header: View, Footer: View>: UIViewRepresentable {
             if pendingHeader != nil {
                 pendingHeader = nil
                 view.cancelHeaderUpdate()
-                updateSupplement(WaterfallLayout.header, in: view)
+                updateSupplement(IOSLibraryCollectionLayout.header, in: view)
                 setCardsEnabled(host.collectionMatchesSelection, in: view)
             }
             apply(parent, in: view, headerIsCurrent: false)
         }
 
-        private func apply(_ parent: IOSWaterfallCollection, in view: IOSWaterfallCollectionView, headerIsCurrent: Bool) {
+        private func apply(_ parent: IOSLibraryCollection, in view: IOSLibraryCollectionView, headerIsCurrent: Bool) {
             let host = parent.host
-            let next = WaterfallInputs(selection: host.collectionQuery, result: host.resultQuery, version: host.collectionResultVersion,
+            let next = CollectionInputs(selection: host.collectionQuery, result: host.resultQuery, version: host.collectionResultVersion,
                                        revision: host.revision, appearance: host.appearance, category: view.traitCollection.preferredContentSizeCategory,
-                                       width: parent.width, cards: parent.hasCards, footer: parent.hasFooter,
-                                       opening: host.isOpeningVault, loading: host.loading)
+                                       width: parent.width, mode: parent.mode, headerHeight: parent.headerHeight, cards: parent.hasCards, footer: parent.hasFooter,
+                                       opening: host.isOpeningVault, loading: host.loading, skeleton: host.showCollectionSkeleton)
             guard next != inputs else { return }
             let old = inputs
             inputs = next
@@ -601,14 +750,20 @@ struct IOSWaterfallCollection<Header: View, Footer: View>: UIViewRepresentable {
             let home = host.page == .home
             let animate = changing && old != nil && (host.collectionScroll.requestsCardTransition || departure != nil)
                 && !UIAccessibility.isReduceMotionEnabled
-            let headerChanged = changing && home != layout.home
-            let oldHeader = headerChanged && animate ? headerSnapshot(in: view) : nil
+            let transitionHeader = changing && home != layout.home && animate && host.collectionMatchesSelection
+            let oldHeader = transitionHeader ? headerSnapshot(in: view) : nil
             let rows = next.cards ? host.result.notes : []
             let ids = rows.map(\.id)
-            let reset = next.appearance != old?.appearance || next.revision != old?.revision || next.category != old?.category || next.width != old?.width
+            let reflow = old?.mode != next.mode || old?.width != next.width || old?.category != next.category
+            let resetMeasurements = reflow || next.appearance != old?.appearance
+            let refreshContent = resetMeasurements || next.revision != old?.revision
+            if old != nil, !changing, resetMeasurements {
+                host.collectionScroll.capture()
+                pendingRestore = true
+            }
             if changing {
                 if animate {
-                    let current = captureDeparture(retaining: host.collectionMatchesSelection ? Set(ids) : [],
+                    let current = captureDeparture(retaining: host.collectionMatchesSelection ? Set(ids) : nil,
                                                    filterChange: !home && !layout.home, in: view)
                     if !current.poses.isEmpty || departure == nil { departure = current }
                 } else {
@@ -617,8 +772,12 @@ struct IOSWaterfallCollection<Header: View, Footer: View>: UIViewRepresentable {
                 stopMotion()
                 outgoingHeader?.removeFromSuperview()
                 pendingRestore = true
-            } else if motionClock != nil && (reset || ids != layout.ids) {
+            } else if motionClock != nil && (resetMeasurements || ids != layout.ids) {
                 stopMotion()
+            }
+            if next.skeleton, departure != nil {
+                // The placeholder has replaced the source cards. Fade the results in at their own positions.
+                departure = Departure(poses: [:], filterChange: false)
             }
 
             let changed = Set(rows.compactMap { note -> String? in
@@ -627,21 +786,24 @@ struct IOSWaterfallCollection<Header: View, Footer: View>: UIViewRepresentable {
             })
             let previousIDs = layout.ids
             notes = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
-            layout.update(ids: ids, changed: changed, home: home, headerHeight: parent.headerHeight, footer: next.footer, reset: reset)
-            if old == nil || ids != previousIDs || !changed.isEmpty || reset {
+            layout.update(ids: ids, changed: changed, home: home, headerHeight: parent.headerHeight, footer: next.footer,
+                          mode: next.mode, listInset: parent.listInset, reset: resetMeasurements)
+            let reconfigureRetained = refreshContent || (next.mode == .list && changing)
+            if old == nil || ids != previousIDs || !changed.isEmpty || reconfigureRetained {
                 var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
                 snapshot.appendSections([0])
                 snapshot.appendItems(ids)
                 let retained = Set(previousIDs).intersection(ids)
-                snapshot.reconfigureItems(Array(reset ? retained : retained.intersection(changed)))
+                snapshot.reconfigureItems(Array(reconfigureRetained ? retained : retained.intersection(changed)))
                 dataSource.apply(snapshot, animatingDifferences: false)
             }
-            if !headerIsCurrent { updateSupplement(WaterfallLayout.header, in: view) }
-            updateSupplement(WaterfallLayout.footer, in: view)
+            if !headerIsCurrent { updateSupplement(IOSLibraryCollectionLayout.header, in: view) }
+            updateSupplement(IOSLibraryCollectionLayout.footer, in: view)
+            if next.mode == .list { updateSupplement(IOSLibraryCollectionLayout.listBackground, in: view) }
             view.isScrollEnabled = !next.opening
             setCardsEnabled(host.collectionMatchesSelection, in: view)
-            view.layoutIfNeeded()
             if host.collectionMatchesSelection && !next.opening {
+                view.layoutIfNeeded()
                 if pendingRestore {
                     pendingRestore = false
                     restore(host.collectionScroll, in: view)
@@ -651,17 +813,17 @@ struct IOSWaterfallCollection<Header: View, Footer: View>: UIViewRepresentable {
                         self.departure = nil
                     }
                 }
-                host.collectionScroll.bindWaterfall(view)
+                host.collectionScroll.bind(view)
             }
-            if headerChanged && animate { animateHeader(oldHeader, in: view) }
+            if transitionHeader { animateHeader(oldHeader, in: view) }
         }
 
-        private func restore(_ position: IOSCollectionScrollPosition, in view: IOSWaterfallCollectionView) {
+        private func restore(_ position: IOSCollectionScrollPosition, in view: IOSLibraryCollectionView) {
             func offset() -> CGFloat {
                 let top = -view.adjustedContentInset.top
                 let bottom = max(top, layout.collectionViewContentSize.height + view.adjustedContentInset.bottom - view.bounds.height)
                 var y = top + position.distanceFromTop
-                if let anchor = position.waterfallAnchor, let frame = layout.frame(for: anchor.id) {
+                if let anchor = position.anchor, let frame = layout.frame(for: anchor.id) {
                     y = top + frame.minY - anchor.offset
                 }
                 return min(bottom, max(top, y))
@@ -677,9 +839,9 @@ struct IOSWaterfallCollection<Header: View, Footer: View>: UIViewRepresentable {
             }
         }
 
-        private func captureDeparture(retaining ids: Set<String>, filterChange: Bool, in view: UICollectionView) -> Departure {
+        private func captureDeparture(retaining ids: Set<String>?, filterChange: Bool, in view: UICollectionView) -> Departure {
             var result = Departure(poses: layout.screenPoses(in: view, filterChange: filterChange), filterChange: filterChange)
-            if !filterChange {
+            if !filterChange, let ids {
                 for cell in view.visibleCells {
                     guard let path = view.indexPath(for: cell), let id = dataSource.itemIdentifier(for: path),
                           !ids.contains(id) else { continue }
@@ -688,8 +850,8 @@ struct IOSWaterfallCollection<Header: View, Footer: View>: UIViewRepresentable {
             }
             // A removed card can become a retained card again during its fade.
             for (id, image) in fadingCards {
-                result.poses[id] = WaterfallPose(frame: view.convert(image.view.frame, to: view.window), alpha: image.view.alpha)
-                if !filterChange && !ids.contains(id) { result.snapshots[id] = image.view }
+                result.poses[id] = CollectionPose(frame: view.convert(image.view.frame, to: view.window), alpha: image.view.alpha)
+                if !filterChange, let ids, !ids.contains(id) { result.snapshots[id] = image.view }
             }
             return result
         }
@@ -728,15 +890,15 @@ struct IOSWaterfallCollection<Header: View, Footer: View>: UIViewRepresentable {
 
         @objc private func advanceMotion(_ link: CADisplayLink) {
             let elapsed = link.targetTimestamp - startedAt
-            guard elapsed < WaterfallTiming.movement, let view = layout.collectionView, view.window != nil, !UIAccessibility.isReduceMotionEnabled else {
+            guard elapsed < CollectionTiming.movement, let view = layout.collectionView, view.window != nil, !UIAccessibility.isReduceMotionEnabled else {
                 stopMotion()
                 return
             }
             if !fadingCards.isEmpty {
-                if elapsed >= WaterfallTiming.exit {
+                if elapsed >= CollectionTiming.exit {
                     removeFadingCards()
                 } else {
-                    let opacity = 1 - WaterfallTiming.easeOut(elapsed, over: WaterfallTiming.exit)
+                    let opacity = 1 - CollectionTiming.easeOut(elapsed, over: CollectionTiming.exit)
                     for image in fadingCards.values { image.view.alpha = image.alpha * opacity }
                 }
             }
@@ -745,7 +907,7 @@ struct IOSWaterfallCollection<Header: View, Footer: View>: UIViewRepresentable {
         }
 
         private func headerSnapshot(in view: UICollectionView) -> (UIView, CGRect)? {
-            guard let header = view.visibleSupplementaryViews(ofKind: WaterfallLayout.header).first,
+            guard let header = view.visibleSupplementaryViews(ofKind: IOSLibraryCollectionLayout.header).first,
                   let image = header.snapshotView(afterScreenUpdates: false) else { return nil }
             image.alpha = CGFloat(header.layer.presentation()?.opacity ?? header.layer.opacity)
             return (image, header.convert(header.bounds, to: view.window))
@@ -761,7 +923,7 @@ struct IOSWaterfallCollection<Header: View, Footer: View>: UIViewRepresentable {
                 view.addSubview(image)
                 outgoingHeader = image
             }
-            let header = view.visibleSupplementaryViews(ofKind: WaterfallLayout.header).first
+            let header = view.visibleSupplementaryViews(ofKind: IOSLibraryCollectionLayout.header).first
             header?.alpha = 0
             UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
                 image?.alpha = 0

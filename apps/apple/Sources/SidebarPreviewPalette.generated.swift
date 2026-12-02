@@ -12,7 +12,7 @@ struct IOSCornerRadii {
 }
 
 struct IOSThemeSurfaces {
-    let background, card, collection, control, action, controlSelected: UIColor
+    let background, card, collection, control, action, controlSelected, muted, calloutBrown, calloutBrownText: UIColor
 
     static let classicNeutral = IOSThemeSurfaces(
         background: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 10/255, green: 10/255, blue: 10/255, alpha: 255/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) },
@@ -20,7 +20,10 @@ struct IOSThemeSurfaces {
         collection: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 10/255, green: 10/255, blue: 10/255, alpha: 255/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) },
         control: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 19/255) : UIColor(red: 229/255, green: 229/255, blue: 229/255, alpha: 128/255) },
         action: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 19/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) },
-        controlSelected: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 51/255) : UIColor(red: 0/255, green: 0/255, blue: 0/255, alpha: 36/255) }
+        controlSelected: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 51/255) : UIColor(red: 0/255, green: 0/255, blue: 0/255, alpha: 36/255) },
+        muted: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 38/255, green: 38/255, blue: 38/255, alpha: 255/255) : UIColor(red: 245/255, green: 245/255, blue: 245/255, alpha: 255/255) },
+        calloutBrown: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 44/255, green: 34/255, blue: 26/255, alpha: 255/255) : UIColor(red: 245/255, green: 230/255, blue: 219/255, alpha: 255/255) },
+        calloutBrownText: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 245/255, green: 197/255, blue: 162/255, alpha: 255/255) : UIColor(red: 87/255, green: 49/255, blue: 15/255, alpha: 255/255) }
     )
     static let classicSlate = IOSThemeSurfaces(
         background: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 2/255, green: 6/255, blue: 24/255, alpha: 255/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) },
@@ -28,7 +31,10 @@ struct IOSThemeSurfaces {
         collection: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 2/255, green: 6/255, blue: 24/255, alpha: 255/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) },
         control: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 19/255) : UIColor(red: 225/255, green: 231/255, blue: 239/255, alpha: 128/255) },
         action: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 19/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) },
-        controlSelected: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 51/255) : UIColor(red: 0/255, green: 0/255, blue: 0/255, alpha: 36/255) }
+        controlSelected: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 51/255) : UIColor(red: 0/255, green: 0/255, blue: 0/255, alpha: 36/255) },
+        muted: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 29/255, green: 41/255, blue: 61/255, alpha: 255/255) : UIColor(red: 241/255, green: 245/255, blue: 249/255, alpha: 255/255) },
+        calloutBrown: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 37/255, green: 35/255, blue: 46/255, alpha: 255/255) : UIColor(red: 245/255, green: 230/255, blue: 219/255, alpha: 255/255) },
+        calloutBrownText: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 244/255, green: 197/255, blue: 163/255, alpha: 255/255) : UIColor(red: 79/255, green: 48/255, blue: 34/255, alpha: 255/255) }
     )
     static let minimalNeutral = IOSThemeSurfaces(
         background: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 10/255, green: 10/255, blue: 10/255, alpha: 255/255) : UIColor(red: 245/255, green: 245/255, blue: 245/255, alpha: 255/255) },
@@ -36,7 +42,10 @@ struct IOSThemeSurfaces {
         collection: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 23/255, green: 23/255, blue: 23/255, alpha: 255/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) },
         control: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 19/255) : UIColor(red: 229/255, green: 229/255, blue: 229/255, alpha: 128/255) },
         action: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 19/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) },
-        controlSelected: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 51/255) : UIColor(red: 0/255, green: 0/255, blue: 0/255, alpha: 36/255) }
+        controlSelected: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 51/255) : UIColor(red: 0/255, green: 0/255, blue: 0/255, alpha: 36/255) },
+        muted: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 38/255, green: 38/255, blue: 38/255, alpha: 255/255) : UIColor(red: 245/255, green: 245/255, blue: 245/255, alpha: 255/255) },
+        calloutBrown: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 44/255, green: 34/255, blue: 26/255, alpha: 255/255) : UIColor(red: 253/255, green: 239/255, blue: 228/255, alpha: 255/255) },
+        calloutBrownText: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 245/255, green: 197/255, blue: 162/255, alpha: 255/255) : UIColor(red: 87/255, green: 49/255, blue: 15/255, alpha: 255/255) }
     )
     static let minimalSlate = IOSThemeSurfaces(
         background: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 2/255, green: 6/255, blue: 24/255, alpha: 255/255) : UIColor(red: 241/255, green: 245/255, blue: 249/255, alpha: 255/255) },
@@ -44,7 +53,10 @@ struct IOSThemeSurfaces {
         collection: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 15/255, green: 23/255, blue: 43/255, alpha: 255/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) },
         control: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 19/255) : UIColor(red: 225/255, green: 231/255, blue: 239/255, alpha: 128/255) },
         action: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 19/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) },
-        controlSelected: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 51/255) : UIColor(red: 0/255, green: 0/255, blue: 0/255, alpha: 36/255) }
+        controlSelected: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 51/255) : UIColor(red: 0/255, green: 0/255, blue: 0/255, alpha: 36/255) },
+        muted: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 29/255, green: 41/255, blue: 61/255, alpha: 255/255) : UIColor(red: 241/255, green: 245/255, blue: 249/255, alpha: 255/255) },
+        calloutBrown: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 37/255, green: 35/255, blue: 46/255, alpha: 255/255) : UIColor(red: 253/255, green: 239/255, blue: 228/255, alpha: 255/255) },
+        calloutBrownText: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 244/255, green: 197/255, blue: 163/255, alpha: 255/255) : UIColor(red: 79/255, green: 48/255, blue: 34/255, alpha: 255/255) }
     )
 }
 
@@ -194,6 +206,15 @@ enum SidebarPreviewPalette {
         "tag-pink-fg": [163, 0, 76, 255],
         "tag-red-bg": [153, 13, 13, 20],
         "tag-red-fg": [159, 7, 18, 255],
+        "callout-brown": [253, 239, 228, 255],
+        "callout-orange": [255, 237, 212, 255],
+        "callout-yellow": [254, 249, 194, 255],
+        "callout-green": [219, 252, 231, 255],
+        "callout-blue": [219, 234, 254, 255],
+        "callout-purple": [243, 232, 255, 255],
+        "callout-pink": [252, 231, 243, 255],
+        "callout-red": [255, 226, 226, 255],
+        "callout-brown-text": [87, 49, 15, 255],
     ]
     static let dark: [String: [Double]] = [
         "background": [10, 10, 10, 255],
@@ -246,6 +267,15 @@ enum SidebarPreviewPalette {
         "tag-pink-fg": [252, 206, 232, 255],
         "tag-red-bg": [255, 199, 199, 41],
         "tag-red-fg": [255, 201, 201, 255],
+        "callout-brown": [44, 34, 26, 255],
+        "callout-orange": [68, 19, 6, 255],
+        "callout-yellow": [67, 32, 4, 255],
+        "callout-green": [3, 46, 21, 255],
+        "callout-blue": [22, 37, 86, 255],
+        "callout-purple": [60, 3, 102, 255],
+        "callout-pink": [81, 4, 36, 255],
+        "callout-red": [70, 8, 9, 255],
+        "callout-brown-text": [245, 197, 162, 255],
     ]
 }
 #endif

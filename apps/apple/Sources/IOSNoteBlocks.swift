@@ -12,11 +12,29 @@ struct IOSNoteBlock: Identifiable, Sendable {
         case item(depth: Int)
         case quote, code, table, image, callout, formula, divider, preserved
     }
+    enum Marker: Equatable { case bullet(Int), number(Int), task(Bool) }
+    var checked: Bool? {
+        let marker = prefix.trimmingCharacters(in: .whitespaces).lowercased()
+        if marker.hasSuffix("[x]") { return true }
+        return marker.hasSuffix("[ ]") ? false : nil
+    }
+
     var id = UUID()
     var source: String
     var before: String
     var kind: Kind
 
+    /// Web serializes paragraphs that contain mixed HTML marks as a single HTML element.
+    /// Keep the outer attributes verbatim when its text is edited.
+    private static let htmlTextBlock = try! NSRegularExpression(
+        pattern: #"^\s*<(p|h[1-6])\b[^>]*>((?:(?!</?(?:p|h[1-6])\b).)*)</\1>\s*$"#,
+        options: [.caseInsensitive, .dotMatchesLineSeparators])
+    static func htmlText(in source: String) -> (kind: Kind, range: NSRange)? {
+        guard source.first(where: { !$0.isWhitespace }) == "<",
+              let match = htmlTextBlock.firstMatch(in: source, range: NSRange(location: 0, length: source.utf16.count)) else { return nil }
+        let tag = (source as NSString).substring(with: match.range(at: 1)).lowercased()
+        return (Int(tag.dropFirst()).map(Kind.heading) ?? .paragraph, match.range(at: 2))
+    }
     var prefix: String {
         let pattern: String
         switch kind {
@@ -48,13 +66,38 @@ struct IOSNoteBlock: Identifiable, Sendable {
     struct InlineFormat {
         let block: UUID
         let location: Int
-        let prefix, suffix: String
+        var styles: [IOSInlineStyle: Bool]
+        let html: Bool
     }
     var nextFormat: InlineFormat?
     var focused: UUID?
     var focusedPart = 0
     var touch: CGPoint?
     var caret = NSRange(location: 0, length: 0)
+
+    var focusRevision = 0
+
+    func focus(_ block: UUID?, part: Int, at range: NSRange) {
+        nextFormat = nil
+        focused = block
+        focusedPart = part
+        caret = range
+        touch = nil
+        focusRevision &+= 1
+    }
+    struct Snapshot {
+        let blocks: [IOSNoteBlock]
+        let tail: String
+        let focused: UUID?
+        let part: Int
+        let selection: NSRange
+    }
+    func snapshot() -> Snapshot { Snapshot(blocks: blocks, tail: tail, focused: focused, part: focusedPart, selection: caret) }
+    func restore(_ saved: Snapshot) {
+        blocks = saved.blocks
+        tail = saved.tail
+        focus(saved.focused, part: saved.part, at: saved.selection)
+    }
 
     struct Parsed: Sendable {
         var blocks: [IOSNoteBlock]
@@ -142,7 +185,10 @@ struct IOSNoteBlock: Identifiable, Sendable {
                 } else if line.hasPrefix("$$") {
                     kind = .formula
                 } else {
-                    kind = node is HTMLBlock ? .preserved : .paragraph
+                    if node is HTMLBlock {
+                        let raw = ns.substring(with: NSUnionRange(lines[first], lines[last]))
+                        kind = IOSNoteBlock.htmlText(in: raw)?.kind ?? .preserved
+                    } else { kind = .paragraph }
                 }
             }
             spans.append((first, last, kind))
@@ -211,12 +257,12 @@ struct IOSNoteBlock: Identifiable, Sendable {
         guard let i = index(id), i > 0 else { return false }
         let previous = blocks[i - 1]
         guard previous.kind == .paragraph || previous.level != nil || previous.depth != nil else { return false }
-        let content = blocks.remove(at: i).payload
-        blocks[i - 1].source += content
-        focusedPart = 0
-        touch = nil
-        focused = previous.id
-        caret = NSRange(location: previous.source.utf16.count, length: 0)
+        let next = blocks.remove(at: i)
+        let content = previous.usesHTMLFields && !next.usesHTMLFields
+            ? IOSInlineMarkup(next.payload).htmlField(at: NSRange(location: 0, length: 0)).source : next.payload
+        let join = NSRange(location: NSMaxRange(previous.textRange), length: 0)
+        blocks[i - 1].source = (previous.source as NSString).replacingCharacters(in: join, with: content)
+        focus(previous.id, part: 0, at: join)
         return true
     }
 
@@ -225,44 +271,15 @@ struct IOSNoteBlock: Identifiable, Sendable {
         let block = blocks[i]
         let text = block.source as NSString
         guard NSMaxRange(range) <= text.length else { return }
-        var left = text.substring(to: range.location)
-        var right = text.substring(from: NSMaxRange(range))
-        // Carry enclosing inline markup across a paragraph break, including a
-        // link's destination, without serializing the rest of the note.
-        if !right.isEmpty, left.count > block.prefix.count {
-            var opening = ""
-            var closing = ""
-            let lines = block.source.components(separatedBy: "\n")
-            func offset(_ point: SourceLocation) -> Int? {
-                guard lines.indices.contains(point.line - 1) else { return nil }
-                let line = lines[point.line - 1]
-                let byte = point.column - 1
-                guard (0...line.utf8.count).contains(byte),
-                    let index = String.Index(line.utf8.index(line.utf8.startIndex, offsetBy: byte), within: line)
-                else { return nil }
-                return lines.prefix(point.line - 1).reduce(0) { $0 + $1.utf16.count + 1 } + line[..<index].utf16.count
-            }
-            func inspect(_ node: any Markup) {
-                if node is Strong || node is Emphasis || node is Strikethrough || node is Link,
-                    node.childCount > 0, let outer = node.range, let first = node.child(at: 0)?.range,
-                    let last = node.child(at: node.childCount - 1)?.range,
-                    let a = offset(outer.lowerBound), let b = offset(first.lowerBound),
-                    let c = offset(last.upperBound), let d = offset(outer.upperBound),
-                    a <= b, b < range.location, NSMaxRange(range) < c, c <= d
-                {
-                    opening += text.substring(with: NSRange(location: a, length: b - a))
-                    closing = text.substring(with: NSRange(location: c, length: d - c)) + closing
-                }
-                for child in node.children { inspect(child) }
-            }
-            inspect(Document(parsing: block.source))
-            if !opening.isEmpty {
-                let before = String(left.reversed().prefix { $0.isWhitespace }.reversed())
-                let after = String(right.prefix { $0.isWhitespace })
-                left = left.dropLast(before.count) + closing + before
-                right = after + opening + right.dropFirst(after.count)
-            }
-        }
+        let field = block.textRange
+        guard range.location >= field.location, NSMaxRange(range) <= NSMaxRange(field) else { return }
+        let markup = IOSInlineMarkup(text.substring(with: field))
+        let from = range.location - field.location
+        let to = from + range.length
+        let html = IOSNoteBlock.htmlText(in: block.source) != nil
+        let left = text.substring(to: field.location) + markup.fragment(NSRange(location: 0, length: from)) + text.substring(from: NSMaxRange(field))
+        let fragment = markup.fragment(NSRange(location: to, length: field.length - to))
+        let right = html && !fragment.isEmpty ? "<p>" + fragment + "</p>" : fragment
         let newline = source.contains("\r\n") ? "\r\n" : "\n"
         let list = block.depth != nil && !block.payload.isEmpty
         let prefix = list ? block.prefix.replacingOccurrences(of: "[x]", with: "[ ]", options: .caseInsensitive) : ""
@@ -280,7 +297,7 @@ struct IOSNoteBlock: Identifiable, Sendable {
         focused = next.id
         focusedPart = 0
         touch = nil
-        caret = NSRange(location: prefix.utf16.count, length: 0)
+        caret = NSRange(location: next.textRange.location, length: 0)
     }
 
     private func orderedPeers(at i: Int) -> [Int] {
@@ -295,9 +312,19 @@ struct IOSNoteBlock: Identifiable, Sendable {
         while end < blocks.count && belongs(end) { end += 1 }
         return (start..<end).filter { blocks[$0].depth == depth }
     }
-    func listMarker(for block: IOSNoteBlock) -> String {
-        guard let depth = block.depth, block.ordinal != nil, let i = index(block.id) else {
-            return block.depth == 0 ? "•" : "◦"
+    func listMarker(for block: IOSNoteBlock) -> IOSNoteBlock.Marker {
+        if let checked = block.checked { return .task(checked) }
+        guard let depth = block.depth, let i = index(block.id) else { return .bullet(1) }
+        if block.ordinal == nil {
+            var ancestors = depth, level = 1
+            for parent in blocks[..<i].reversed() {
+                guard ancestors > 0, let d = parent.depth else { break }
+                if d < ancestors {
+                    if parent.ordinal == nil { level += 1 }
+                    ancestors = d
+                }
+            }
+            return .bullet(level)
         }
         // Markdown permits every source line of an ordered list to use "1.".
         var n = i
@@ -311,7 +338,7 @@ struct IOSNoteBlock: Identifiable, Sendable {
             first = n
             distance += 1
         }
-        return String((blocks[first].ordinal ?? 1) + distance) + "."
+        return .number((blocks[first].ordinal ?? 1) + distance)
     }
 
     func move(_ id: UUID, beside target: UUID, after: Bool) -> Bool {
@@ -374,6 +401,7 @@ extension IOSNoteBlock {
         return regex.matches(in: source, range: region ?? entire).map { $0.range(at: group) }
     }
     var textRange: NSRange {
+        if (level != nil || kind == .paragraph), let html = Self.htmlText(in: source) { return html.range }
         if level != nil {
             if let value = captures(#"^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+[ \t]*)?$"#).first { return value }
             if let value = captures(#"^(.*?)\r?\n {0,3}(?:=+|-+)[ \t]*$"#).first { return value }
@@ -381,41 +409,53 @@ extension IOSNoteBlock {
         let start = prefix.utf16.count
         return NSRange(location: start, length: source.utf16.count - start)
     }
-    struct Cell {
-        var range: NSRange
-        var header: Bool
-        var columns = 1
+}
+
+extension IOSNoteBlock {
+    struct CodeField {
+        let range: NSRange
+        let indent: Int
+        var beforeText = "", afterText = ""
+
+        static let opening = try! NSRegularExpression(pattern: #"\A( {0,3})(`{3,}|~{3,})[^\r\n]*(\r?\n|\z)"#)
+        static let breaks = (0...4).map { width in
+            try! NSRegularExpression(pattern: width == 4 ? #"\r?\n(?: {0,3}\t| {0,4})"# : "\\r?\\n {0,\(width)}")
+        }
     }
-    var rows: [[Cell]] {
+
+    var codeText: String {
+        let field = codeField, text = (source as NSString).substring(with: field.range)
+        return CodeField.breaks[field.indent].stringByReplacingMatches(in: text, range: NSRange(location: 0, length: text.utf16.count), withTemplate: "\n")
+    }
+
+    var codeField: CodeField {
         let ns = source as NSString
-        if source.trimmingCharacters(in: .whitespaces).hasPrefix("<") {
-            return captures(#"<tr\b[^>]*>(.*?)</tr>"#).map { row in
-                let whole = captures(#"<t[dh]\b[^>]*>(.*?)</t[dh]>"#, group: 0, in: row)
-                let contents = captures(#"<t[dh]\b[^>]*>(.*?)</t[dh]>"#, in: row)
-                return zip(whole, contents).map { tag, value in
-                    let opening = ns.substring(with: tag)
-                    let span = Int(MarkdownTarget.attribute("colspan", in: opening) ?? "") ?? 1
-                    return Cell(range: value, header: opening.lowercased().hasPrefix("<th"), columns: min(32, max(1, span)))
-                }
+        let full = NSRange(location: 0, length: ns.length)
+        let newline = source.contains("\r\n") ? "\r\n" : "\n"
+        guard let open = CodeField.opening.firstMatch(in: source, range: full) else {
+            let indent = source.range(of: #"^(?: {0,3}\t| {0,4})"#, options: .regularExpression).map { source[$0].utf16.count } ?? 0
+            return CodeField(range: NSRange(location: indent, length: ns.length - indent), indent: 4)
+        }
+        let fence = ns.substring(with: open.range(at: 2))
+        let start = NSMaxRange(open.range)
+        let indent = open.range(at: 1).length
+        var end = ns.length, closeAtStart = false
+        if start < end {
+            var last = 0, lastEnd = 0
+            ns.getLineStart(&last, end: nil, contentsEnd: &lastEnd, for: NSRange(location: end - 1, length: 0))
+            let line = ns.substring(with: NSRange(location: last, length: lastEnd - last))
+            let spaces = line.prefix { $0 == " " }.count
+            let closing = line.dropFirst(spaces).prefix { $0 == fence.first }
+            if last >= start, spaces <= 3, closing.count >= fence.count,
+               line.dropFirst(spaces + closing.count).allSatisfy({ $0 == " " || $0 == "\t" }) {
+                end = last
+                closeAtStart = end == start
+                if end > start, ns.character(at: end - 1) == 10 { end -= 1 }
+                if end > start, ns.character(at: end - 1) == 13 { end -= 1 }
             }
         }
-        var rows: [[Cell]] = []
-        for (index, line) in captures(#"(?m)^([^\r\n]+)"#).enumerated() where index != 1 {
-            let bars = captures(#"(?<!\\)\|"#, group: 0, in: line)
-            var start = line.location
-            var row: [Cell] = []
-            for end in bars.map(\.location) + [NSMaxRange(line)] {
-                let raw = NSRange(location: start, length: end - start)
-                let token = ns.substring(with: raw)
-                if !token.trimmingCharacters(in: .whitespaces).isEmpty || (start != line.location && end != NSMaxRange(line)) {
-                    let trim = token.trimmingCharacters(in: .whitespaces)
-                    let skip = token.prefix(while: { $0.isWhitespace }).utf16.count
-                    row.append(Cell(range: NSRange(location: start + skip, length: trim.utf16.count), header: index == 0))
-                }
-                start = end + 1
-            }
-            rows.append(row)
-        }
-        return rows
+        let spaces = ns.substring(with: NSRange(location: start, length: min(indent, end - start))).prefix { $0 == " " }.count
+        return CodeField(range: NSRange(location: start + spaces, length: end - start - spaces), indent: indent,
+                         beforeText: open.range(at: 3).length == 0 ? newline : "", afterText: closeAtStart ? newline : "")
     }
 }

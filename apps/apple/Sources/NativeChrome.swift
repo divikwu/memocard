@@ -335,7 +335,7 @@ private struct NativeMainChrome: View {
         NavigationStack {
             ZStack {
                 documentContent()
-                    .modifier(NativeTopScrollEdge(soft: usesBottomNavigation && extendsUnderBars))
+                    .modifier(NativePhoneScrollEdges(enabled: usesBottomNavigation && extendsUnderBars))
                     .opacity(settingsState.surface == nil ? 1 : 0)
                     .accessibilityHidden(settingsState.surface != nil)
                     .allowsHitTesting(settingsState.surface == nil)
@@ -471,24 +471,6 @@ private struct NativeMainChrome: View {
                                 .foregroundStyle(host.appearance.primaryText)
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 8)
-                            }
-                        }
-                        .background {
-                            if usesBottomNavigation, extendsUnderBars {
-                                let color = pageBackground
-                                VStack(spacing: 0) {
-                                    LinearGradient(stops: [
-                                        .init(color: color.opacity(0), location: 0),
-                                        .init(color: color.opacity(0.15), location: 0.25),
-                                        .init(color: color.opacity(0.8), location: 0.7),
-                                        .init(color: color, location: 1),
-                                    ], startPoint: .top, endPoint: .bottom)
-                                    .frame(height: host.page == .tags ? 0 : 72)
-                                    color
-                                }
-                                .padding(.top, host.page == .tags ? 0 : -48)
-                                .ignoresSafeArea(.container, edges: .bottom)
-                                .allowsHitTesting(false)
                             }
                         }
                     }
@@ -1097,12 +1079,13 @@ private struct NativeBottomActionStyle: ButtonStyle {
     }
 }
 
-private struct NativeTopScrollEdge: ViewModifier {
-    let soft: Bool
+private struct NativePhoneScrollEdges: ViewModifier {
+    let enabled: Bool
 
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content.scrollEdgeEffectStyle(soft ? .soft : nil, for: .top)
+            content.scrollEdgeEffectStyle(enabled ? .soft : nil, for: .top)
+                .scrollEdgeEffectHidden(enabled, for: .bottom)
         } else { content }
     }
 }

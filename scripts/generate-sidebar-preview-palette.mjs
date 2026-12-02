@@ -66,7 +66,7 @@ export async function sampleSidebarPreviewPalette() {
     const fieldsFor = (roles, colors) => Object.entries(roles).map(([field, role]) =>
       `        ${field}: UIColor { $0.userInterfaceStyle == .dark ? ${uiColor(colors.dark[role])} : ${uiColor(colors.light[role])} }`
     ).join(",\n");
-    const surfaceRoles = { background: "background", card: "card", collection: "collection", control: "control", action: "action", controlSelected: "control-selected" };
+    const surfaceRoles = { background: "background", card: "card", collection: "collection", control: "control", action: "action", controlSelected: "control-selected", muted: "muted", calloutBrown: "callout-brown", calloutBrownText: "callout-brown-text" };
     const inkRoles = { text: "foreground", secondary: "muted-foreground", controlText: "control-text", icon: "icon-primary", secondaryIcon: "icon-secondary", disabledIcon: "icon-disabled", disabledText: "sidebar-disabled", error: "error" };
     const accentRoles = { text: "text-accent", icon: "icon-accent", fill: "primary", onFill: "primary-foreground" };
     const surfaces = [], inks = [], accents = [];
@@ -107,7 +107,7 @@ export async function sampleSidebarPreviewPalette() {
       "}",
       "",
       "struct IOSThemeSurfaces {",
-      "    let background, card, collection, control, action, controlSelected: UIColor",
+      `    let ${Object.keys(surfaceRoles).join(", ")}: UIColor`,
       "",
       ...surfaces,
       "}",

@@ -77,6 +77,42 @@
 			"path" = "IOSNoteBlocks.swift";
 			"sourceTree" = "<group>";
 		};
+		"1743F57F2863BB6A93EB055C" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "IOSNoteQuote.swift";
+			"sourceTree" = "<group>";
+		};
+		"0CB91F8082BAC6DADD085290" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "IOSNoteTable.swift";
+			"sourceTree" = "<group>";
+		};
+		"89C81F98B16EEFBB28B047BB" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "IOSDetailTable.swift";
+			"sourceTree" = "<group>";
+		};
+		"3BAE16CFB43493921E69708E" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "IOSInlineFormatting.swift";
+			"sourceTree" = "<group>";
+		};
+		"F3DA3D10C39B96DDEB12954A" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "IOSFormatToolbar.swift";
+			"sourceTree" = "<group>";
+		};
+		"B6E1640BA1C8584AA24F4B8E" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "IOSBodyCommands.swift";
+			"sourceTree" = "<group>";
+		};
 		"0336FACA2E03489E3D68FC2D" = {
 			"isa" = "PBXFileReference";
 			"lastKnownFileType" = "sourcecode.swift";
@@ -125,10 +161,10 @@
 			"path" = "IOSLibraryViews.swift";
 			"sourceTree" = "<group>";
 		};
-		"CFB7DF76FC7AB27D8F182A71" = {
+		"62D55D788A113AAAEC4919A2" = {
 			"isa" = "PBXFileReference";
 			"lastKnownFileType" = "sourcecode.swift";
-			"path" = "IOSWaterfallCollection.swift";
+			"path" = "IOSLibraryCollection.swift";
 			"sourceTree" = "<group>";
 		};
 		"E76F848A7915B3AF74D18E4B" = {
@@ -190,6 +226,12 @@
 				"FC3ACD5DB7C2DE57FABE8A77",
 				"E3181C679E2DE07D945BC6C5",
 				"CF404E21B649E0D917F2EF89",
+				"1743F57F2863BB6A93EB055C",
+				"0CB91F8082BAC6DADD085290",
+				"89C81F98B16EEFBB28B047BB",
+				"3BAE16CFB43493921E69708E",
+				"F3DA3D10C39B96DDEB12954A",
+				"B6E1640BA1C8584AA24F4B8E",
 				"0336FACA2E03489E3D68FC2D",
 				"AC654891D111FE9D7424BCAE",
 				"F359414058ADE7C75FCFE625",
@@ -198,7 +240,7 @@
 				"0F89F7DF6750C8D0C3FE10E1",
 				"EF9DAFA91FB9DD2DE53F6E0C",
 				"9B411E35E0B54BBCF01AAAC6",
-				"CFB7DF76FC7AB27D8F182A71",
+				"62D55D788A113AAAEC4919A2",
 				"E76F848A7915B3AF74D18E4B",
 				"8A9247500DD3F423C37BC011",
 				"21F964A5DD88010900C83DCC",
@@ -355,6 +397,30 @@
 			"isa" = "PBXBuildFile";
 			"fileRef" = "CF404E21B649E0D917F2EF89";
 		};
+		"232908BF7A95E26943B2C1AE" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "1743F57F2863BB6A93EB055C";
+		};
+		"0AFC420EFF3DC5A6B60192CA" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "0CB91F8082BAC6DADD085290";
+		};
+		"B7E278AB717F76217D307EEC" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "89C81F98B16EEFBB28B047BB";
+		};
+		"90AAF22E328B88337EBBE39A" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "3BAE16CFB43493921E69708E";
+		};
+		"C15E43C0573952F9864A4971" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F3DA3D10C39B96DDEB12954A";
+		};
+		"48FA1E39E3E51BF3B87943ED" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "B6E1640BA1C8584AA24F4B8E";
+		};
 		"306E4C16B7BC1816721BC62B" = {
 			"isa" = "PBXBuildFile";
 			"fileRef" = "0336FACA2E03489E3D68FC2D";
@@ -387,9 +453,9 @@
 			"isa" = "PBXBuildFile";
 			"fileRef" = "9B411E35E0B54BBCF01AAAC6";
 		};
-		"1CE1A3C5FABD3797B38185BE" = {
+		"04C91730F061285D256AB6AB" = {
 			"isa" = "PBXBuildFile";
-			"fileRef" = "CFB7DF76FC7AB27D8F182A71";
+			"fileRef" = "62D55D788A113AAAEC4919A2";
 		};
 		"ED003A66FE1DB6ED7941AEB4" = {
 			"isa" = "PBXBuildFile";
@@ -454,6 +520,12 @@
 				"35A8B2A24089FE27820AC1D0",
 				"998DEF07E778FB47190AB2EF",
 				"3B6B307E0B682CBC2370DEC8",
+				"232908BF7A95E26943B2C1AE",
+				"0AFC420EFF3DC5A6B60192CA",
+				"B7E278AB717F76217D307EEC",
+				"90AAF22E328B88337EBBE39A",
+				"C15E43C0573952F9864A4971",
+				"48FA1E39E3E51BF3B87943ED",
 				"306E4C16B7BC1816721BC62B",
 				"324B741F5562561F1366C7EC",
 				"6F932122353F0609AE7372FC",
@@ -462,7 +534,7 @@
 				"B9620E2D0AAC85202949261E",
 				"A024D294B2CD6901B6FF340E",
 				"547B5579E7A417BF15EFA8FF",
-				"1CE1A3C5FABD3797B38185BE",
+				"04C91730F061285D256AB6AB",
 				"ED003A66FE1DB6ED7941AEB4",
 				"6E6369EE7EA7FE313FA11528",
 				"27DD9987372DCF234170E8DD",

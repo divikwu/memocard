@@ -86,18 +86,11 @@ final class NativeHost: ObservableObject {
     }
     private(set) var resultQuery: IOSCollectionQuery?
     private var recentPages: [(query: IOSCollectionQuery, page: IOSPage)] = []
-    @Published private var collectionSkeletonSince: ContinuousClock.Instant?
-    var showCollectionSkeleton: Bool { collectionSkeletonSince != nil }
+    @Published private(set) var showCollectionSkeleton = false
 
     private var homeScroll = IOSCollectionScrollPosition()
     private var notesScroll = IOSCollectionScrollPosition()
     var collectionScroll: IOSCollectionScrollPosition { page == .home ? homeScroll : notesScroll }
-    var departingHeaderOffset: CGFloat {
-        // Keep the outgoing header at its screen position when the other tab restores its scroll.
-        let previous = page == .home ? notesScroll : homeScroll
-        return collectionScroll.distanceFromTop - previous.distanceFromTop
-    }
-
     var collectionQuery: IOSCollectionQuery? {
         switch page {
         case .home: .home(pinned: homePinned)
@@ -175,13 +168,13 @@ final class NativeHost: ObservableObject {
         Task {
             let result = await resolution.result
             guard !busy, vault == nil else { return }
-            await finishBookmarkRestore(result, expected: expected, useHomeIndex: true)
+            await finishBookmarkRestore(result, expected: expected, atLaunch: true)
             if !busy { isOpeningVault = false }
         }
     }
 
     func restore(_ bookmark: Data, expected: String?) async {
-        await finishBookmarkRestore(Result { try Self.resolveBookmark(bookmark) }, expected: expected, useHomeIndex: false)
+        await finishBookmarkRestore(Result { try Self.resolveBookmark(bookmark) }, expected: expected, atLaunch: false)
     }
 
     private nonisolated static func resolveBookmark(_ bookmark: Data) throws -> (url: URL, stale: Bool) {
@@ -192,10 +185,10 @@ final class NativeHost: ObservableObject {
     }
 
     private func finishBookmarkRestore(_ resolution: Result<(url: URL, stale: Bool), Error>,
-                                       expected: String?, useHomeIndex: Bool) async {
+                                       expected: String?, atLaunch: Bool) async {
         do {
             let (url, stale) = try resolution.get()
-            try await connect(url, expected: expected, useHomeIndex: useHomeIndex && !stale)
+            try await connect(url, expected: expected, atLaunch: atLaunch, staleBookmark: stale)
         } catch { problem = "请重新选择笔记库文件夹。\n" + error.localizedDescription }
     }
 
@@ -215,7 +208,7 @@ final class NativeHost: ObservableObject {
         }
     }
 
-    private func connect(_ url: URL, expected: String?, create: Bool = false, useHomeIndex: Bool = false) async throws {
+    private func connect(_ url: URL, expected: String?, create: Bool = false, atLaunch: Bool = false, staleBookmark: Bool = false) async throws {
         guard !busy else { return }
         busy = true
         isOpeningVault = true
@@ -240,17 +233,16 @@ final class NativeHost: ObservableObject {
                 else { self.refresh(debounce: true) }
             }
         }
-        if useHomeIndex, let expected, let scope,
+        if atLaunch, !staleBookmark, let expected, let scope,
            let index = await Task.detached(priority: .userInitiated, operation: {
                IOSHomeIndex.load(scope: scope, expectedVaultID: expected)
            }).value {
-            resetLibraryViews()
             vault = candidate
             status = IOSStatus(vaultId: expected, vaultName: url.lastPathComponent, coverage: index.status.coverage)
-            showRecentHomePage(IOSPage(notes: index.notes))
             revision += 1
             candidate.changedDuringStartupReconciliation = changedDuringOpen
             candidate.startHomeReconciliation()
+            seedHomePage(IOSPage(notes: index.notes))
             refresh()
             deliverPendingURL()
             return
@@ -264,13 +256,13 @@ final class NativeHost: ObservableObject {
         UserDefaults.standard.set(try JSONEncoder().encode(entries), forKey: "ios.vault.bookmarks")
         UserDefaults.standard.set(data, forKey: "vaultBookmark")
         UserDefaults.standard.set(info.vaultId, forKey: "ios.vault.id")
-        resetLibraryViews()
+        if !atLaunch { resetLibraryViews() }
         vault = candidate
         status = info
         tags = details.tags
         preferences = details.preferences
         pins = details.pins
-        showRecentHomePage(firstPage)
+        seedHomePage(firstPage)
         revision += 1
         warmAllNotes(in: candidate)
         persistHomeIndex(in: candidate, status: info, page: firstPage)
@@ -327,7 +319,7 @@ final class NativeHost: ObservableObject {
         homeScroll = IOSCollectionScrollPosition()
         notesScroll = IOSCollectionScrollPosition()
         recentPages.removeAll()
-        collectionSkeletonSince = nil
+        showCollectionSkeleton = false
         editRequest = UUID()
         loading = false
         editorTrail = []
@@ -427,12 +419,22 @@ final class NativeHost: ObservableObject {
         }
     }
 
+    private func seedHomePage(_ page: IOSPage) {
+        let query = IOSCollectionQuery.home(pinned: false)
+        if collectionQuery == query {
+            showRecentHomePage(page)
+        } else {
+            rememberPage(page, for: query)
+            if collectionQuery != nil { reloadCollectionSelection() }
+        }
+    }
+
     private func showRecentHomePage(_ page: IOSPage) {
         let query = IOSCollectionQuery.home(pinned: false)
         homeScroll.select(query)
         listRequest = UUID()
         loading = false
-        collectionSkeletonSince = nil
+        showCollectionSkeleton = false
         rememberPage(page, for: query)
         resultQuery = query
         result = page
@@ -493,7 +495,7 @@ final class NativeHost: ObservableObject {
         allNotesWarmup = nil
         listRequest = UUID()
         loading = false
-        collectionSkeletonSince = nil
+        showCollectionSkeleton = false
         recentPages.removeAll()
         result.notes.removeAll { $0.id == id }
         searchPage.notes.removeAll { $0.id == id }
@@ -502,7 +504,7 @@ final class NativeHost: ObservableObject {
     func reloadCollectionSelection(keepingResults: Bool = false) {
         let selection = UUID()
         listRequest = selection
-        collectionSkeletonSince = nil
+        showCollectionSkeleton = false
         if let query = collectionQuery, vault != nil {
             collectionScroll.select(query)
             if let cached = recentPages.first(where: { $0.query == query }) {
@@ -539,15 +541,15 @@ final class NativeHost: ObservableObject {
         loading = true
         let skeletonDelay = resultQuery == query || !result.notes.isEmpty ? nil : Task {
             try await Task.sleep(for: .milliseconds(200))
-            if listRequest == request, collectionQuery == query, collectionSkeletonSince == nil {
-                collectionSkeletonSince = .now
+            if listRequest == request, collectionQuery == query {
+                showCollectionSkeleton = true
             }
         }
         defer {
             skeletonDelay?.cancel()
             if listRequest == request {
                 loading = false
-                collectionSkeletonSince = nil
+                showCollectionSkeleton = false
             }
         }
         do {
@@ -558,9 +560,6 @@ final class NativeHost: ObservableObject {
                 next = try await vault.notePage(params)
             }
             skeletonDelay?.cancel()
-            if listRequest == request, let shownAt = collectionSkeletonSince {
-                try await Task.sleep(until: shownAt.advanced(by: .milliseconds(180)), clock: .continuous)
-            }
             try Task.checkCancellation()
             guard self.vault === vault, request == listRequest, collectionQuery == query else { return }
             if more { next.notes = result.notes + next.notes }
@@ -643,8 +642,7 @@ final class NativeHost: ObservableObject {
     func navigate(_ next: LibraryPage, tag: String? = nil, keepNotesFilters: Bool = false) {
         let changingPage = page != next
         let switchingTabs = changingPage && collectionQuery != nil && (next == .home || next == .notes)
-        let origins = switchingTabs && tag == nil && vault != nil && collectionMatchesSelection && !UIAccessibility.isReduceMotionEnabled
-            ? collectionScroll.departureFrames() : nil
+        let animate = switchingTabs && tag == nil && vault != nil && collectionMatchesSelection && !UIAccessibility.isReduceMotionEnabled
         if changingPage, collectionQuery != nil { collectionScroll.capture() }
         if overlay == nil { editRequest = UUID() }
         else { present(nil) }
@@ -655,7 +653,7 @@ final class NativeHost: ObservableObject {
             quickFilter = nil
         }
         reloadCollectionSelection()
-        if changingPage, collectionQuery != nil { collectionScroll.prepareArrival(from: origins) }
+        if changingPage, collectionQuery != nil { collectionScroll.requestsCardTransition = animate }
     }
     func present(_ id: String?) {
         editRequest = UUID()

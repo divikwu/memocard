@@ -10,9 +10,9 @@ enum IOSTypography {
 
     static func height(forFontSize size: CGFloat) -> CGFloat { size * lineHeight / fontSize }
 
-    static func noteFont(_ choice: String, size: CGFloat, bold: Bool = false) -> UIFont {
+    static func noteFont(_ choice: String, size: CGFloat, bold: Bool = false, weight: UIFont.Weight = .regular) -> UIFont {
         if choice == "serif" { return serifFont(size: size, traits: bold ? .traitBold : []) }
-        let weight: UIFont.Weight = bold ? .bold : .regular
+        let weight: UIFont.Weight = bold ? .bold : weight
         return choice == "mono" ? .monospacedSystemFont(ofSize: size, weight: weight) : .systemFont(ofSize: size, weight: weight)
     }
 
@@ -169,6 +169,20 @@ struct IOSAppearance: Equatable {
     var action: Color { Color(uiColor: surfaces.action) }
     var control: Color { Color(uiColor: surfaces.control) }
     var controlSelected: Color { Color(uiColor: surfaces.controlSelected) }
+    var muted: Color { Color(uiColor: surfaces.muted) }
+    static let inlineCodeFill = paletteColor("tag-default-bg")!
+    static let highlightFill = paletteColor("callout-yellow")!
+    func calloutFill(_ key: String?) -> UIColor {
+        guard let key else { return surfaces.muted }
+        if key == "default" { return .clear }
+        if key == "brown" { return surfaces.calloutBrown }
+        return Self.paletteColor("callout-" + key) ?? surfaces.muted
+    }
+    func calloutText(_ key: String?) -> UIColor {
+        guard let key, key != "default" else { return foreground.text }
+        if key == "brown" { return surfaces.calloutBrownText }
+        return Self.paletteColor("tag-" + (key == "gray" ? "default" : key) + "-fg") ?? foreground.text
+    }
     static func tagFill(_ key: String?) -> Color {
         tagToken(key, role: "bg")
     }
@@ -176,12 +190,14 @@ struct IOSAppearance: Equatable {
         tagToken(key, role: "fg")
     }
     private static func tagToken(_ key: String?, role: String) -> Color {
-        let token = "tag-\(key ?? "default")-\(role)"
-        return Color(uiColor: UIColor { traits in
-            let palette = traits.userInterfaceStyle == .dark ? SidebarPreviewPalette.dark : SidebarPreviewPalette.light
-            let rgba = palette[token] ?? palette["tag-default-\(role)"]!
+        Color(uiColor: paletteColor("tag-\(key ?? "default")-\(role)") ?? paletteColor("tag-default-\(role)")!)
+    }
+    private static func paletteColor(_ token: String) -> UIColor? {
+        guard let light = SidebarPreviewPalette.light[token], let dark = SidebarPreviewPalette.dark[token] else { return nil }
+        return UIColor { traits in
+            let rgba = traits.userInterfaceStyle == .dark ? dark : light
             return UIColor(red: rgba[0] / 255, green: rgba[1] / 255, blue: rgba[2] / 255, alpha: rgba[3] / 255)
-        })
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="UTF-8"><title>Native theme fixture sampler</title></head><body>
-<div class="web-app ui-theme" id="palette-theme"></div>
+<div class="web-app ui-theme" id="palette-theme"><div class="ui-note-markdown"><aside></aside></div></div>
 <script type="module">
   import "../styles.css";
   import "../preview-appearance.css";
@@ -8,10 +8,23 @@
   import "../web/appearance/themes/classic.css";
   import "../web/appearance/themes/minimal.css";
   import "../business/tag.css";
+  import "../business/note-content.css";
   import { readIOSPalette, IOS_PALETTE_KEYS } from "../../src/lib/ios-palette.ts";
   import { readIOSThemeRadius } from "../../src/lib/ios-theme.ts";
   import { DEFAULT_WEB_APPEARANCE } from "../web/WebAppearance.tsx";
   import { getPreviewRadius } from "../preview-appearance.ts";
-  window.sidebarPaletteSampler = { readIOSPalette, readIOSThemeRadius, keys: IOS_PALETTE_KEYS, appearance: DEFAULT_WEB_APPEARANCE, radius: getPreviewRadius(DEFAULT_WEB_APPEARANCE.radius).radius };
+  const noteColors = ["brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"];
+  function readPalette() {
+    const aside = document.querySelector(".ui-note-markdown aside");
+    const colors = {};
+    for (const color of noteColors) {
+      aside.dataset.callout = aside.dataset.calloutTextColor = color;
+      colors[`callout-${color}`] = getComputedStyle(aside).backgroundColor;
+    }
+    aside.dataset.calloutTextColor = "brown";
+    colors["callout-brown-text"] = getComputedStyle(aside).color;
+    return readIOSPalette(colors);
+  }
+  window.sidebarPaletteSampler = { readIOSPalette: readPalette, readIOSThemeRadius, keys: [...IOS_PALETTE_KEYS, ...noteColors.map(color => `callout-${color}`), "callout-brown-text"], appearance: DEFAULT_WEB_APPEARANCE, radius: getPreviewRadius(DEFAULT_WEB_APPEARANCE.radius).radius };
 </script>
 </body></html>

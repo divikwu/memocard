@@ -6,6 +6,7 @@ struct MemoCardApp: App {
     @StateObject private var host: NativeHost
 
     init() {
+        UserDefaults.standard.register(defaults: ["ios.collection.adaptiveGridHeight": true])
         IOSTypography.configureNavigationText()
         let host = NativeHost()
         _host = StateObject(wrappedValue: host)
