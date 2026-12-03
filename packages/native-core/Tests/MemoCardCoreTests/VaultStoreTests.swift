@@ -267,6 +267,68 @@ final class VaultStoreTests: XCTestCase {
         await expectCode("UNAUTHORIZED") { _ = try await reopened.homeIndexScope(expectedBinding: binding) }
     }
 
+    func testStartupNoteReadsCurrentFileAndDefersMissingPathsToReconciliation() async throws {
+        let core = try await store(create: false)
+        let changed = try await save(core, body: "Before")
+        let moved = try await save(core, body: "Moving")
+        let deleted = try await save(core, body: "Deleting")
+        let changedID = try XCTUnwrap(changed["id"] as? String)
+        let movedID = try XCTUnwrap(moved["id"] as? String)
+        let deletedID = try XCTUnwrap(deleted["id"] as? String)
+        await core.close()
+        let bytes = Data("---\ncover: ../assets/cover.png # memocard:type=image\n---\nAfter external edit".utf8)
+        try Data(#"{"cover":{"type":"image"}}"#.utf8).write(to: vault.appendingPathComponent(propertyDefinitionPath))
+        try bytes.write(to: vault.appendingPathComponent(try XCTUnwrap(changed["relativePath"] as? String)))
+        try FileManager.default.moveItem(at: vault.appendingPathComponent(try XCTUnwrap(moved["relativePath"] as? String)),
+                                         to: vault.appendingPathComponent("Renamed.md"))
+        try FileManager.default.removeItem(at: vault.appendingPathComponent(try XCTUnwrap(deleted["relativePath"] as? String)))
+
+        let reopened = try VaultStore(localDataURL: local), binding = UUID()
+        try await reopened.open(url: vault, create: false, binding: binding)
+        let data = try await reopened.readStartupNote(id: changedID, expectedBinding: binding, includeCardPreview: true)
+        let note = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(data)) as? [String: Any])
+        XCTAssertEqual(note["id"] as? String, changedID)
+        XCTAssertEqual(note["body"] as? String, "After external edit")
+        XCTAssertEqual(note["contentHash"] as? String, sha256(bytes))
+        XCTAssertEqual((note["cardPreview"] as? [String: Any])?["images"] as? [String], ["../assets/cover.png"])
+        for id in [movedID, deletedID] {
+            let missing = try await reopened.readStartupNote(id: id, expectedBinding: binding)
+            XCTAssertNil(missing)
+        }
+        await expectCode("UNAUTHORIZED") { _ = try await reopened.readStartupNote(id: changedID, expectedBinding: UUID()) }
+        let scans = await reopened.scanCount, reads = await reopened.sourceReadCount
+        XCTAssertEqual(scans, 0)
+        XCTAssertEqual(reads, 2) // The selected Markdown file and the stored property definitions.
+        _ = try await reopened.reconcileHomeIndex(expectedBinding: binding)
+        let relocated = try await call(reopened, "getNote", ["id": movedID])
+        XCTAssertEqual(relocated["relativePath"] as? String, "Renamed.md")
+        await expectCode("NOTE_NOT_FOUND") { _ = try await self.call(reopened, "getNote", ["id": deletedID]) }
+        await expectCode("HASH_CONFLICT") {
+            _ = try await self.save(reopened, id: changedID, body: "Stale edit", hash: changed["contentHash"] as? String)
+        }
+        try FileManager.default.moveItem(at: vault.appendingPathComponent("Renamed.md"), to: vault.appendingPathComponent("RENAMED.md"))
+        let oldSpelling = try await reopened.readStartupNote(id: movedID, expectedBinding: binding)
+        XCTAssertNil(oldSpelling)
+    }
+
+    func testStartupPreviewDefersConflictingLibraryPropertyTypes() async throws {
+        let core = try await store(create: false)
+        try Data("---\ncover: cover.png # memocard:type=image\n---\nPhoto".utf8).write(to: vault.appendingPathComponent("Photo.md"))
+        try Data("---\ncover: ordinary text\n---\nText".utf8).write(to: vault.appendingPathComponent("Text.md"))
+        let page = try await call(core, "queryNotes")
+        let notes = try XCTUnwrap(page["notes"] as? [[String: Any]])
+        let id = try XCTUnwrap(notes.first { $0["relativePath"] as? String == "Photo.md" }?["id"] as? String)
+        await core.close()
+        let binding = UUID()
+        try await core.open(url: vault, create: false, binding: binding)
+        let early = try await core.readStartupNote(id: id, expectedBinding: binding, includeCardPreview: true)
+        XCTAssertNil(early, "The library's mixed cover types resolve to text once indexing finishes.")
+        let current = try await call(core, "getNote", ["id": id, "includeCardPreview": true])
+        let preview = try XCTUnwrap(current["cardPreview"] as? [String: Any])
+        XCTAssertEqual(preview["images"] as? [String], [])
+        XCTAssertEqual(preview["text"] as? String, "cover.png")
+    }
+
     func testIncompleteCompatibleScanKeepsReadableIdentitiesAcrossQueriesAndReopen() async throws {
         let good = vault.appendingPathComponent("Good.md"), bad = vault.appendingPathComponent("Bad.md")
         let original = Data("Readable note #keep".utf8)
@@ -1798,7 +1860,8 @@ final class VaultStoreTests: XCTestCase {
 
     func testHomeCardPropertiesFollowVisibleLayoutAndAreOptIn() async throws {
         let core = try await store()
-        _ = try writeNote(id: UUID().uuidString.lowercased(), body: "Body", extra: """
+        let id = UUID().uuidString.lowercased()
+        _ = try writeNote(id: id, body: "Body", extra: """
         a: First by name
         z: First by layout
         hidden: Hidden text
@@ -1819,6 +1882,11 @@ final class VaultStoreTests: XCTestCase {
         let preview = (home["notes"] as? [[String: Any]])?.first?["cardPreview"] as? [String: Any]
         XCTAssertEqual(preview?["text"] as? String, "First by layout")
         XCTAssertEqual(preview?["images"] as? [String], ["../assets/second.png", "../assets/front.png"])
+        let plainNote = try await call(core, "getNote", ["id": id])
+        XCTAssertNil(plainNote["cardPreview"])
+        let detail = try await call(core, "getNote", ["id": id, "includeCardPreview": true])
+        let detailPreview = try XCTUnwrap(detail["cardPreview"] as? [String: Any])
+        XCTAssertEqual(detailPreview["images"] as? [String], preview?["images"] as? [String])
     }
 
     func testPropertyLayoutPersistsAcrossClientsWithoutRewritingNotesAndRejectsStaleVersions() async throws {
@@ -2775,9 +2843,13 @@ final class VaultStoreTests: XCTestCase {
 
     func testDuplicateIDsAreBothPreservedAndExcluded() async throws {
         let store = try await store()
+        let binding = UUID()
+        try await store.open(url: vault, create: false, binding: binding)
         let id = UUID().uuidString.lowercased()
         let first = try writeNote(id: id)
         let second = try writeNote(id: id.uppercased(), filename: "duplicate", body: "Different")
+        let preview = try await store.readStartupNote(id: id, expectedBinding: binding)
+        XCTAssertNil(preview)
         let page = try await call(store, "queryNotes")
         XCTAssertEqual((page["notes"] as? [Any])?.count, 0)
         XCTAssertEqual((page["coverage"] as? [String: Any])?["issues"] as? Int, 2)
@@ -3090,7 +3162,9 @@ final class VaultStoreTests: XCTestCase {
 
     @MainActor
     func testNoteImageReusesCardThumbnailAndOnlyUpgradesWhenNeeded() async throws {
-        let core = try await store()
+        _ = try await store()
+        let cache = temporary.appendingPathComponent("thumbnails")
+        let core = try VaultStore(localDataURL: local, cardThumbnailCacheURL: cache)
         let binding = UUID()
         try await core.open(url: vault, create: false, binding: binding)
         let context = try XCTUnwrap(CGContext(data: nil, width: 900, height: 600, bitsPerComponent: 8,
@@ -3104,19 +3178,20 @@ final class VaultStoreTests: XCTestCase {
 
         let cover = try await core.cardThumbnail(target: "../assets/Cover.png", sourcePath: "notes/Note.md",
                                                   wiki: false, maxPixels: 600, expectedBinding: binding)
+        XCTAssertEqual(cover?.width, 600)
+        _ = try await persistedThumbnail(in: cache, width: 600)
         let small = try await core.noteImage(target: "../assets/Cover.png", sourcePath: "notes/Note.md",
                                              wiki: false, maxPixels: 384, expectedBinding: binding) { _ in
             XCTFail("A sufficient card thumbnail is the final image.")
         }
-        XCTAssertTrue(cover === small)
+        XCTAssertEqual(small?.width, 600)
 
-        let previewShown = XCTestExpectation(description: "Wide image displays the cached preview before upgrading")
+        var previewWidths: [Int] = []
         let large = try await core.noteImage(target: "../assets/Cover.png", sourcePath: "notes/Note.md",
                                              wiki: false, maxPixels: 768, expectedBinding: binding) { preview in
-            XCTAssertTrue(preview === cover)
-            previewShown.fulfill()
+            previewWidths.append(preview.width)
         }
-        XCTAssertEqual(XCTWaiter.wait(for: [previewShown], timeout: 0.1), .completed)
+        XCTAssertEqual(previewWidths, [600])
         XCTAssertEqual(large?.width, 768)
 
         let cold = try await core.noteImage(target: "../assets/Cold.png", sourcePath: "notes/Note.md",
@@ -3124,6 +3199,23 @@ final class VaultStoreTests: XCTestCase {
             XCTFail("A cold load should go directly to the requested size.")
         }
         XCTAssertEqual(cold?.width, 384)
+        _ = try await persistedThumbnail(in: cache, width: 768)
+        _ = try await persistedThumbnail(in: cache, width: 384)
+    }
+
+    private func persistedThumbnail(in cache: URL, width: Int) async throws -> URL {
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(3)
+        repeat {
+            let files = (try? FileManager.default.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil)) ?? []
+            if let file = files.first(where: {
+                $0.pathExtension == "thumbnail" && CardThumbnailDiskCache.image(at: $0, maxPixels: width)?.width == width
+            }) {
+                return file
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        } while clock.now < deadline
+        return try XCTUnwrap(nil, "Expected a persisted \(width)-pixel thumbnail.")
     }
 
     func testCardThumbnailDiskCacheSurvivesReopenAndInvalidatesChangedSource() async throws {
@@ -3148,25 +3240,10 @@ final class VaultStoreTests: XCTestCase {
                                                      maxPixels: pixels, expectedBinding: binding)
             return try XCTUnwrap(image)
         }
-        func persistedThumbnail(width: Int) async throws -> URL {
-            let clock = ContinuousClock()
-            let deadline = clock.now + .seconds(3)
-            repeat {
-                let files = (try? FileManager.default.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil)) ?? []
-                if let file = files.first(where: {
-                    $0.pathExtension == "thumbnail" && CardThumbnailDiskCache.image(at: $0, maxPixels: 64)?.width == width
-                }) {
-                    return file
-                }
-                try await Task.sleep(for: .milliseconds(10))
-            } while clock.now < deadline
-            return try XCTUnwrap(nil, "Expected a persisted \(width)-pixel thumbnail.")
-        }
-
         try png(width: 32).write(to: attachment, options: .atomic)
         let original = try await thumbnail()
         XCTAssertEqual(original.width, 32)
-        let cached = try await persistedThumbnail(width: 32)
+        let cached = try await persistedThumbnail(in: cache, width: 32)
 
         // A distinct, valid cached rendition proves the next store reads the disk entry.
         try png(width: 24).write(to: cached, options: .atomic)
@@ -3174,12 +3251,12 @@ final class VaultStoreTests: XCTestCase {
         XCTAssertEqual(reopened.width, 24)
         let smaller = try await thumbnail(pixels: 8)
         XCTAssertEqual(smaller.width, 8)
-        _ = try await persistedThumbnail(width: 8)
+        _ = try await persistedThumbnail(in: cache, width: 8)
 
         try Data("corrupt thumbnail".utf8).write(to: cached, options: .atomic)
         let repaired = try await thumbnail()
         XCTAssertEqual(repaired.width, 32)
-        let repairedFile = try await persistedThumbnail(width: 32)
+        let repairedFile = try await persistedThumbnail(in: cache, width: 32)
         XCTAssertEqual(repairedFile, cached)
 
         let modificationDate = try XCTUnwrap(attachment.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
@@ -3187,12 +3264,14 @@ final class VaultStoreTests: XCTestCase {
         try FileManager.default.setAttributes([.modificationDate: modificationDate], ofItemAtPath: attachment.path)
         let replacement = try await thumbnail()
         XCTAssertEqual(replacement.width, 48)
-        let replacementFile = try await persistedThumbnail(width: 48)
+        let replacementFile = try await persistedThumbnail(in: cache, width: 48)
         XCTAssertNotEqual(replacementFile, cached)
     }
 
     func testImportedImageReferenceResolvesFromCurrentNestedNotePath() async throws {
         let store = try await store()
+        let binding = UUID()
+        try await store.open(url: vault, create: false, binding: binding)
         let id = UUID().uuidString.lowercased()
         let original = try writeNote(id: id)
         let nested = vault.appendingPathComponent("notes/folder/deeper/moved.md")
@@ -3207,6 +3286,10 @@ final class VaultStoreTests: XCTestCase {
         let resolved = nested.deletingLastPathComponent().appendingPathComponent(markdownPath).standardizedFileURL
         XCTAssertEqual(resolved, vault.appendingPathComponent(assetPath))
         XCTAssertEqual(try Data(contentsOf: resolved), Data(base64Encoded: base64))
+        for (target, wiki) in [(markdownPath, false), (assetPath, true), (resolved.lastPathComponent, true)] {
+            let path = try await store.noteImagePath(target: target, sourcePath: "notes/folder/deeper/moved.md", wiki: wiki, expectedBinding: binding)
+            XCTAssertEqual(path, assetPath)
+        }
         let newNote = try await call(store, "importAttachment", ["name": "pixel.png", "base64": base64,
             "noteId": UUID().uuidString.lowercased()])
         XCTAssertEqual(newNote["markdownPath"] as? String, "../" + (newNote["relativePath"] as! String))

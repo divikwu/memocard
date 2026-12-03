@@ -9,6 +9,7 @@ import sys
 root = Path(__file__).resolve().parents[1]
 objects = {}
 project_build_settings = {
+    'ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS': 'YES',
     'CLANG_ANALYZER_LOCALIZABILITY_NONLOCALIZED': 'YES',
     'CLANG_ENABLE_OBJC_WEAK': 'YES',
     'CLANG_WARN__DUPLICATE_METHOD_MATCH': 'YES',
@@ -122,16 +123,20 @@ def serialize(v,level=0):
     return json.dumps(v)
 project_dir = root / 'apps/apple/MemoCard.xcodeproj'
 project_file = project_dir / 'project.pbxproj'
-outputs = {project_file: '// !$*UTF8*$!\n'+serialize({'archiveVersion':'1','classes':{},'objectVersion':'56','objects':objects,'rootObject':project})+'\n'}
+outputs = {project_file: '// !$*UTF8*$!\n'+serialize({'archiveVersion':'1','classes':{},'objectVersion':'60','objects':objects,'rootObject':project})+'\n'}
 scheme_dir = project_dir / 'xcshareddata/xcschemes'
 for platform,target in [('iOS',ios_target),('Service',service_target)]:
     name='MemoCard'+platform
     product_name='MemoCardService.app' if platform == 'Service' else 'MemoCard.app'
     ref=f'<BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{target}" BuildableName="{product_name}" BlueprintName="{name}" ReferencedContainer="container:MemoCard.xcodeproj"/>'
     test_ref=f'<BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{test_target}" BuildableName="MemoCardiOSUITests.xctest" BlueprintName="MemoCardiOSUITests" ReferencedContainer="container:MemoCard.xcodeproj"/>'
-    test_action=f'<TestAction buildConfiguration="Release" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.IDEFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv="YES"><Testables><TestableReference skipped="NO">{test_ref}</TestableReference></Testables></TestAction>' if platform == 'iOS' else ''
+    scheme_version = '1.3' if platform == 'iOS' else '1.7'
+    test_config = 'Release' if platform == 'iOS' else 'Debug'
+    test_plan = '' if platform == 'iOS' else ' shouldAutocreateTestPlan="YES"'
+    testables = f'<Testables><TestableReference skipped="NO">{test_ref}</TestableReference></Testables>' if platform == 'iOS' else ''
+    test_action = f'<TestAction buildConfiguration="{test_config}" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv="YES"{test_plan}>{testables}</TestAction>'
     outputs[scheme_dir / (name + '.xcscheme')] = f'''<?xml version="1.0" encoding="UTF-8"?>
-<Scheme LastUpgradeVersion="2700" version="1.3"><BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES"><BuildActionEntries><BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">{ref}</BuildActionEntry></BuildActionEntries></BuildAction>{test_action}<LaunchAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.IDEFoundation.Launcher.LLDB" launchStyle="0" useCustomWorkingDirectory="NO" ignoresPersistentStateOnLaunch="NO" debugDocumentVersioning="YES" allowLocationSimulation="YES"><BuildableProductRunnable runnableDebuggingMode="0">{ref}</BuildableProductRunnable></LaunchAction><ProfileAction buildConfiguration="Release" shouldUseLaunchSchemeArgsEnv="YES" savedToolIdentifier="" useCustomWorkingDirectory="NO" debugDocumentVersioning="YES"><BuildableProductRunnable runnableDebuggingMode="0">{ref}</BuildableProductRunnable></ProfileAction><AnalyzeAction buildConfiguration="Debug"/><ArchiveAction buildConfiguration="Release" revealArchiveInOrganizer="YES"/></Scheme>
+<Scheme LastUpgradeVersion="2710" version="{scheme_version}"><BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES"><BuildActionEntries><BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">{ref}</BuildActionEntry></BuildActionEntries></BuildAction>{test_action}<LaunchAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" launchStyle="0" useCustomWorkingDirectory="NO" ignoresPersistentStateOnLaunch="NO" debugDocumentVersioning="YES" debugServiceExtension="internal" allowLocationSimulation="YES"><BuildableProductRunnable runnableDebuggingMode="0">{ref}</BuildableProductRunnable></LaunchAction><ProfileAction buildConfiguration="Release" shouldUseLaunchSchemeArgsEnv="YES" savedToolIdentifier="" useCustomWorkingDirectory="NO" debugDocumentVersioning="YES"><BuildableProductRunnable runnableDebuggingMode="0">{ref}</BuildableProductRunnable></ProfileAction><AnalyzeAction buildConfiguration="Debug"/><ArchiveAction buildConfiguration="Release" revealArchiveInOrganizer="YES"/></Scheme>
 '''
 
 parser = argparse.ArgumentParser(description=__doc__)

@@ -13,15 +13,15 @@ struct IOSBlockEditor<Header: View>: View {
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
     var body: some View {
-        let rows = document.displayRows
-        let leadingImage = session.imageLed && rows.first?.pictures.isEmpty == false ? rows.first : nil
+        let layout = document.imageLayout(imageNote: session.imageLed, covers: session.coverImages, paths: session.imagePaths)
+        let targets = layout.gallery.map(\.target)
         LazyVStack(alignment: .leading, spacing: 0) {
-            if let leadingImage {
-                blockRow(leadingImage, initialAspectRatio: session.preparedAspectRatio(for: leadingImage.pictures.flatMap(\.images)))
-                    .id(leadingImage.id)
+            if !targets.isEmpty {
+                IOSBlockImageRow(host: host, path: session.path ?? "", photos: layout.gallery, spacing: 0,
+                                 reorder: reorder, move: move, initialAspectRatio: session.preparedAspectRatio(for: targets))
             }
-            header(leadingImage != nil)
-            ForEach(rows.dropFirst(leadingImage == nil ? 0 : 1)) { row in
+            header(!targets.isEmpty)
+            ForEach(layout.rows) { row in
                 blockRow(row).id(row.id)
             }
             Color.clear.frame(height: 48).contentShape(Rectangle())
@@ -32,9 +32,10 @@ struct IOSBlockEditor<Header: View>: View {
         .onAppear { document.load(session.body) }
         .onDisappear { reorder.cancel() }
         .onChange(of: session.body) { _, body in document.load(body) }
+        .task(id: [session.path ?? ""] + targets) { await session.resolveImagePaths(for: targets) }
     }
 
-    @ViewBuilder private func blockRow(_ row: IOSBlockDisplayRow, initialAspectRatio: CGFloat? = nil) -> some View {
+    @ViewBuilder private func blockRow(_ row: IOSBlockDisplayRow) -> some View {
         if row.pictures.isEmpty {
             let gap = spacing(before: row.block)
             VStack(alignment: .leading, spacing: 0) {
@@ -52,8 +53,8 @@ struct IOSBlockEditor<Header: View>: View {
                 }
             }
         } else {
-            IOSBlockImageRow(host: host, path: session.path ?? "", row: row, spacing: spacing(before: row.block),
-                             reorder: reorder, move: move, initialAspectRatio: initialAspectRatio)
+            IOSBlockImageRow(host: host, path: session.path ?? "", photos: row.pictures, spacing: spacing(before: row.block),
+                             reorder: reorder, move: move)
         }
     }
 
@@ -298,7 +299,7 @@ private struct IOSBlockRow: View {
             case .paragraph, .heading, .item:
                 input(block.textRange)
             case .image:
-                IOSMarkdown(host: host, source: block.source, path: session.path ?? "", intrinsicImages: true)
+                IOSMarkdown(host: host, source: block.source, path: session.path ?? "", intrinsicImages: true, showsImages: !session.imageLed)
             case .divider:
                 Rectangle().fill(Color(uiColor: .separator)).frame(height: 1 / displayScale).frame(maxWidth: .infinity)
                     .accessibilityElement(children: .ignore).accessibilityLabel("分隔线")
@@ -742,79 +743,113 @@ private struct BlockHTML: View {
     }
 }
 
-private struct IOSBlockDisplayRow: Identifiable {
+struct IOSBlockDisplayRow: Identifiable {
     let block: IOSNoteBlock
-    var pictures: [IOSBlockPictures]
+    var pictures: [IOSBlockPhoto]
     var id: UUID { block.id }
 }
 
 extension IOSNoteBlocks {
-    fileprivate var displayRows: [IOSBlockDisplayRow] {
+    func imageLayout(imageNote: Bool, covers: [String], paths: [String: String]) -> (gallery: [IOSBlockPhoto], rows: [IOSBlockDisplayRow]) {
+        var gallery: [IOSBlockPhoto] = []
         var rows: [IOSBlockDisplayRow] = []
-        for block in blocks {
-            let pictures = block.kind == .image ? IOSBlockPictures(block) : nil
-            if let pictures, pictures.caption == nil, let previous = rows.last?.pictures.last, previous.caption == nil {
-                rows[rows.count - 1].pictures.append(pictures)
+        var positions: [String: Int] = [:]
+        func collect(_ photo: IOSBlockPhoto) {
+            let key = paths[photo.target] ?? photo.target
+            if let index = positions[key] {
+                if gallery[index].caption == nil { gallery[index].caption = photo.caption }
+                if gallery[index].blockID == nil { gallery[index].blockID = photo.blockID }
             } else {
-                rows.append(IOSBlockDisplayRow(block: block, pictures: pictures.map { [$0] } ?? []))
+                positions[key] = gallery.count
+                gallery.append(photo)
             }
         }
-        return rows
-    }
-
-    var leadingImageTargets: [String] {
-        guard blocks.first?.kind == .image else { return [] }
-        return displayRows.first?.pictures.flatMap(\.images) ?? []
+        let references = imageNote ? imageReferencesByLine() : [:]
+        var line = 1
+        var followsGalleryImage = false
+        if imageNote { for target in covers { collect(IOSBlockPhoto(target: target)) } }
+        for block in blocks {
+            var pictures = block.kind == .image ? IOSBlockPhoto.standalone(in: block) : []
+            if imageNote {
+                line += block.before.filter(\.isNewline).count
+                let start = line
+                line += block.source.filter(\.isNewline).count
+                let embedded = block.source.isEmpty ? [] : (start...line).flatMap { references[$0] ?? [] }
+                if pictures.isEmpty, block.kind == .image, embedded.allSatisfy(\.standalone) {
+                    pictures = embedded.map { IOSBlockPhoto(target: $0.target, blockID: block.id) }
+                }
+                if !pictures.isEmpty {
+                    pictures.forEach(collect)
+                    followsGalleryImage = true
+                    continue
+                }
+                if followsGalleryImage, block.kind == .paragraph, block.source.allSatisfy(\.isWhitespace), block.id != focused { continue }
+                followsGalleryImage = false
+                for reference in embedded {
+                    collect(IOSBlockPhoto(target: reference.target, caption: reference.caption))
+                }
+            } else if !pictures.isEmpty, pictures.allSatisfy({ $0.caption == nil }),
+                      let previous = rows.last, !previous.pictures.isEmpty, previous.pictures.allSatisfy({ $0.caption == nil }) {
+                rows[rows.count - 1].pictures += pictures
+                continue
+            }
+            rows.append(IOSBlockDisplayRow(block: block, pictures: pictures))
+        }
+        return (gallery, rows)
     }
 }
 
-private struct IOSBlockPictures {
-    let blockID: UUID
-    let images: [String]
-    let caption: String?
+struct IOSBlockPhoto {
+    let target: String
+    var caption: String?
+    var blockID: UUID?
 
-    init?(_ block: IOSNoteBlock) {
-        blockID = block.id
-        let tags = block.captures(#"(<img\b[^>]*>)"#).map { (block.source as NSString).substring(with: $0) }
-        if let first = tags.first {
-            images = tags.compactMap { MarkdownTarget.attribute("src", in: $0) }
-            guard !images.isEmpty else { return nil }
-            caption = block.captures(#"(?is)<figcaption[^>]*>(.*?)</figcaption>"#).first.map {
-                (block.source as NSString).substring(with: $0)
-            } ?? MarkdownTarget.attribute("data-image-caption", in: first)
-        } else {
-            guard let targets = MarkdownTarget.standaloneImages(in: block.source) else { return nil }
-            images = targets
-            caption = nil
+    fileprivate static func standalone(in block: IOSNoteBlock) -> [Self] {
+        let source = block.source as NSString
+        let tags = block.captures(#"(?i)(<img\b[^>]*>)"#).map { source.substring(with: $0) }
+        if !tags.isEmpty {
+            let remainder = block.source.replacingOccurrences(of: #"(?is)<figcaption\b[^>]*>.*?</figcaption>|</?figure\b[^>]*>|<img\b[^>]*>"#, with: "", options: .regularExpression)
+            guard remainder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+            let groupCaption = block.captures(#"(?is)<figcaption[^>]*>(.*?)</figcaption>"#).first.map {
+                MarkdownTarget.decodedEntities(source.substring(with: $0))
+            }
+            return tags.compactMap { tag in
+                guard let target = MarkdownTarget.attribute("src", in: tag) else { return nil }
+                let caption = MarkdownTarget.attribute("data-image-caption", in: tag) ?? groupCaption
+                return Self(target: target, caption: caption?.isEmpty == false ? caption : nil, blockID: block.id)
+            }
         }
+        return (MarkdownTarget.standaloneImages(in: block.source) ?? []).map { Self(target: $0, blockID: block.id) }
     }
 }
 
 private struct IOSBlockImageRow: View {
     let host: NativeHost
     let path: String
-    let row: IOSBlockDisplayRow
+    let photos: [IOSBlockPhoto]
     let spacing: CGFloat
     let reorder: BlockReorder
     let move: (UUID, UUID, Bool) -> Void
-    let initialAspectRatio: CGFloat?
+    var initialAspectRatio: CGFloat?
     @State private var page = 0
 
     var body: some View {
-        let pageBlocks = row.pictures.flatMap { pictures in pictures.images.map { _ in pictures.blockID } }
-        let active = pageBlocks.indices.contains(page) ? pageBlocks[page] : row.id
+        let active = photos.indices.contains(page) ? photos[page] : photos.first
         VStack(spacing: 8) {
-            IOSNoteImages(host: host, path: path, images: row.pictures.flatMap(\.images),
+            IOSNoteImages(host: host, path: path, images: photos.map(\.target), captions: photos.map(\.caption),
                           initialAspectRatio: initialAspectRatio,
                           onPageChange: { page = $0 })
-            if let caption = row.pictures.first?.caption {
+            if let caption = active?.caption {
                 Text(caption).font(.subheadline).foregroundStyle(host.appearance.secondaryText)
             }
         }
         .padding(.top, spacing)
         .background {
-            BlockDragArea(reorder: reorder, id: active, canLift: true) { id, after in
-                move(id, after ? (row.pictures.last?.blockID ?? row.id) : row.id, after)
+            if let blockID = active?.blockID {
+                BlockDragArea(reorder: reorder, id: blockID, canLift: true) { id, after in
+                    let bound = after ? photos.last(where: { $0.blockID != nil }) : photos.first(where: { $0.blockID != nil })
+                    move(id, bound?.blockID ?? blockID, after)
+                }
             }
         }
     }

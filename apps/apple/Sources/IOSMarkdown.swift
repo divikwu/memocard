@@ -81,13 +81,14 @@ extension MarkdownTarget {
         return blocks.flatMap(\.images)
     }
 
-    static func readerSource(_ text: String) -> String {
+    static func readerSource(_ text: String, preservingHTML: Bool = false) -> String {
         let pattern =
             #"(?ms)^ {0,3}(\x60{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[^\n]*(?:\n|$)|\z)|(\x60+)[^\n]*?\2|!?\[\[[^\]\n]+\]\]|<img\b[^>]*>|!\[\]\(|<aside\b[^>]*>|</aside>|<figure\b[^>]*>|</figure>|</?figcaption>|</?(?:mark|u|sub|sup)\b[^>]*>"#
         guard let re = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return text }
         let result = NSMutableString(string: text)
         for match in re.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
             let token = (text as NSString).substring(with: match.range)
+            if preservingHTML && token.hasPrefix("<") { continue }
             let lower = token.lowercased()
             let replacement: String
             if token.hasPrefix("![[") || token.hasPrefix("[[") {
@@ -230,6 +231,7 @@ struct IOSMarkdown: View {
     let host: NativeHost
     let source, path: String
     var intrinsicImages = false
+    var showsImages = true
     @ScaledMetric(relativeTo: .body) private var size = IOSTypography.fontSize
     @State private var parsedBlocks: [ReadingBlock] = []
     @State private var folded: Set<Int> = []
@@ -372,7 +374,7 @@ struct IOSMarkdown: View {
                 if let marker = block.marker { Text(marker).foregroundStyle(host.appearance.secondaryText) }
                 VStack(alignment: .leading, spacing: 6) {
                     if !block.text.characters.isEmpty { readingText(block.text, paragraphGap: paragraphGap) }
-                    if !block.images.isEmpty {
+                    if showsImages && !block.images.isEmpty {
                         IOSNoteImages(host: host, path: path, images: block.images)
                     }
                 }
@@ -385,8 +387,8 @@ struct IOSCardContent: Codable, Equatable {
     var text = ""
     var images: [String] = []
     var imageLed = false
-    static func read(_ note: IOSNote, propertyImages: [String]? = nil) -> Self {
-        let covers = propertyImages ?? note.cardPreview?.images ?? []
+    static func read(_ note: IOSNote) -> Self {
+        let covers = note.cardPreview?.images ?? []
         let media =
             note.body.contains("![") || note.body.localizedCaseInsensitiveContains("<img")
             || !covers.isEmpty

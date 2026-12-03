@@ -169,11 +169,11 @@ public actor VaultStore {
         return root.appendingPathComponent(relativePath)
     }
 
-    private func requireReadableAttachment(_ url: URL) throws {
+    private nonisolated func requireReadableAttachment(_ url: URL) throws {
         guard try fileType(url) == .typeRegular else {
             throw VaultError(code: "PATH_NOT_ALLOWED", message: "附件必须是普通文件。")
         }
-        guard try isAvailable(url) else {
+        guard try availability(of: url) != .pending else {
             throw VaultError(code: "FILE_PENDING", message: "附件尚未下载。", retryable: true)
         }
     }
@@ -190,12 +190,26 @@ public actor VaultStore {
                             expectedBinding: expectedBinding, priority: .userInitiated, showPreview: showPreview)
     }
 
-    public func noteImageAspectRatio(target: String, sourcePath: String, wiki: Bool, expectedBinding: UUID) throws -> Double? {
+    public func noteImageAspectRatio(target: String, sourcePath: String, wiki: Bool, expectedBinding: UUID) async throws -> Double? {
         try Task.checkCancellation()
         try requireBinding(expectedBinding)
         let (root, _) = try active()
         guard let path = try imageAttachmentPath(target, sourcePath: sourcePath, wiki: wiki, root: root) else { return nil }
-        return try coordinateRead(attachmentURL(path, root: root), inside: root) { url in
+        let ratio = try await readImageAspectRatio(at: attachmentURL(path, root: root), inside: root)
+        try Task.checkCancellation()
+        try requireBinding(expectedBinding)
+        return ratio
+    }
+
+    public func noteImagePath(target: String, sourcePath: String, wiki: Bool, expectedBinding: UUID) throws -> String? {
+        try requireBinding(expectedBinding)
+        return try imageAttachmentPath(target, sourcePath: sourcePath, wiki: wiki, root: active().0)
+    }
+
+    // A file provider can hold a coordinated header read while the user opens another note or collection.
+    private nonisolated func readImageAspectRatio(at url: URL, inside root: URL) async throws -> Double? {
+        try coordinateRead(url, inside: root) { url in
+            try Task.checkCancellation()
             try requireReadableAttachment(url)
             let options = [kCGImageSourceShouldCache: false] as CFDictionary
             guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
@@ -418,6 +432,42 @@ public actor VaultStore {
         return localScope
     }
 
+    /// Plain Markdown vaults assign identity by path. Read the selected source while the other files are being indexed.
+    public func readStartupNote(id: String, expectedBinding: UUID, includeCardPreview: Bool = false) throws -> Data? {
+        try requireBinding(expectedBinding)
+        try Task.checkCancellation()
+        let id = try canonicalID(id)
+        let (root, metadata) = try active()
+        guard compatible, !fm.fileExists(atPath: renameJournalURL.path), let identity = identities.first(where: { $0.id == id }),
+              identities.filter({ $0.id == id || $0.path == identity.path }).count == 1 else { return nil }
+        let url = root.appendingPathComponent(identity.path)
+        guard url.pathExtension.lowercased() == "md", !identity.path.split(separator: "/").contains(where: { $0.hasPrefix(".") }),
+              (try? validate(url, inside: root)) != nil, (try? fileType(url)) == .typeRegular,
+              let available = try? availability(of: url), available != .pending else { return nil }
+        // A moved, unavailable or conflicting file needs the normal lookup and its coverage checks.
+        let item: ParsedNote? = try? coordinateRead(url, inside: root) { file in
+            let values = try file.resourceValues(forKeys: [.canonicalPathKey, .contentModificationDateKey])
+            guard let path = values.canonicalPath, URL(fileURLWithPath: path).standardizedFileURL.path == url.standardizedFileURL.path,
+                  try fileType(file) == .typeRegular else { return nil }
+            var entry = root
+            for part in identity.path.split(separator: "/") {
+                entry.appendPathComponent(String(part))
+                guard try entry.resourceValues(forKeys: [.isHiddenKey]).isHidden == false else { return nil }
+            }
+            try requireNoConflict(file)
+            let bytes = try readSource(file)
+            let modified = values.contentModificationDate ?? Date(timeIntervalSince1970: 0)
+            return try parseObsidianNote(bytes, relativePath: identity.path, vaultID: metadata.vaultId, identity: identity, modified: modified)
+        }
+        guard let item else { return nil }
+        var note = item.note
+        if includeCardPreview {
+            guard let previews = try? cardPreviewProperties([item], in: nil) else { return nil }
+            note.cardPreview = previews[id]
+        }
+        return try encode(note)
+    }
+
     public func reconcileHomeIndex(expectedBinding: UUID) async throws -> Data {
         try requireBinding(expectedBinding)
         try Task.checkCancellation()
@@ -451,7 +501,7 @@ public actor VaultStore {
                 var wait = ["createNote", "updateNote", "saveNote", "updateNoteProperty", "getNoteProperties", "resolveLink", "deleteNote", "restoreNote"].contains(operation)
                 if operation == "getNote", let id = (try? JSONSerialization.jsonObject(with: params)) as? [String: Any] {
                     let requestedID = id["id"] as? String
-                    wait = initialScan?.result.notes.contains(where: { $0.note.id == requestedID }) != true
+                    wait = id["includeCardPreview"] as? Bool == true || initialScan?.result.notes.contains(where: { $0.note.id == requestedID }) != true
                         || (compatible && !identities.contains(where: { $0.id == requestedID }))
                 }
                 if wait {
@@ -477,8 +527,9 @@ public actor VaultStore {
                 return try getStatus()
             case "queryNotes": return try queryNotes(try decode(Query.self, params))
             case "getNote":
-                struct Request: Decodable { let id: String }
-                return try encode(getNote(id: try decode(Request.self, params).id))
+                struct Request: Decodable { let id: String; var includeCardPreview: Bool? }
+                let request = try decode(Request.self, params)
+                return try encode(getNote(id: request.id, includeCardPreview: request.includeCardPreview == true))
             case "createNote":
                 struct Request: Decodable { let id: String?; let title: String?; let body: String }
                 let request = try decode(Request.self, params)
@@ -880,11 +931,11 @@ public actor VaultStore {
                 }
                 guard type == .typeRegular else { state.result.coverage.issues += 1; continue }
                 guard url.pathExtension.lowercased() == "md" else { continue }
-                guard try isAvailable(url) else { state.result.coverage.pending += 1; continue }
+                let availability = try availability(of: url)
+                guard availability != .pending else { state.result.coverage.pending += 1; continue }
                 let path = relative(url, root: root)
                 // Cloud versions still use coordination; local files must match identity and both clocks.
-                let isCloud = try url.resourceValues(forKeys: [.isUbiquitousItemKey]).isUbiquitousItem == true
-                let candidateStamp = isCloud ? nil : try SourceStamp(url, localAPFS: localAPFS)
+                let candidateStamp = availability == .local ? try SourceStamp(url, localAPFS: localAPFS) : nil
                 let stamp = candidateStamp?.device == localDevice ? candidateStamp : nil
                 if let stamp, let cached = parsedCache[path], cached.vaultID == metadata.vaultId, cached.sourceStamp == stamp {
                     try requireNoConflict(url)
@@ -1102,7 +1153,7 @@ public actor VaultStore {
         // indexedAt changes on every scan and must not invalidate an unchanged snapshot.
         // Source hashes cover the whole Markdown; do not encode every body again to fingerprint a page.
         let quickFilters = Set((query.quickFilters ?? []) + (query.quickFilter.map { [$0] } ?? []))
-        let previews = (try? cardPreviewProperties(snapshot)) ?? [:]
+        let previews = (try? cardPreviewProperties(snapshot.notes, in: snapshot.notes)) ?? [:]
         struct Fingerprint: Encodable { let id: String; let hash: String; let path: String; let source: String; let updatedAt: String?; let hasCover: Bool? }
         let fingerprints = snapshot.notes.map {
             Fingerprint(id: $0.note.id, hash: $0.note.contentHash, path: $0.note.relativePath, source: $0.note.sourceUrl, updatedAt: byUpdate ? $0.note.updatedAt : nil, hasCover: quickFilters.contains(.images) ? previews[$0.note.id]?.images.isEmpty == false : nil)
@@ -1201,18 +1252,20 @@ public actor VaultStore {
         return result
     }
 
-    private func getNote(id: String) throws -> Note {
-        try getNote(id: id, snapshot: scan())
+    private func getNote(id: String, includeCardPreview: Bool = false) throws -> Note {
+        try getNote(id: id, snapshot: scan(), includeCardPreview: includeCardPreview)
     }
 
-    private func getNote(id: String, snapshot: Snapshot) throws -> Note {
+    private func getNote(id: String, snapshot: Snapshot, includeCardPreview: Bool = false) throws -> Note {
         let id = try canonicalID(id)
         if snapshot.duplicateIDs.contains(id) { throw VaultError(code: "DUPLICATE_ID", message: "多份文件使用同一个 ID，请先处理重复文件。") }
-        guard let note = snapshot.notes.first(where: { $0.note.id == id })?.note else {
+        guard let item = snapshot.notes.first(where: { $0.note.id == id }) else {
             throw VaultError(code: snapshot.coverage.complete ? "NOTE_NOT_FOUND" : "NOTE_UNAVAILABLE",
                              message: snapshot.coverage.complete ? "找不到此笔记。" : "部分文件尚不可读取，暂时无法确认此笔记。",
                              retryable: !snapshot.coverage.complete)
         }
+        var note = item.note
+        if includeCardPreview { note.cardPreview = try? cardPreviewProperties([item], in: snapshot.notes)?[id] }
         return note
     }
 
@@ -1599,15 +1652,21 @@ public actor VaultStore {
     private func libraryProperties(_ snapshot: Snapshot) throws -> [NoteProperty] {
         try snapshot.notes.filter { $0.note.deletedAt == nil }.sorted { $0.note.relativePath < $1.note.relativePath }.flatMap(cachedNoteProperties)
     }
-    private func cardPreviewProperties(_ snapshot: Snapshot) throws -> [String: CardPreviewProperties] {
-        let page = snapshot.notes.map { ($0.note.id, (try? cachedNoteProperties($0)) ?? []) }.filter { !$0.1.isEmpty }
+    private func cardPreviewProperties(_ items: [ParsedNote], in library: [ParsedNote]?) throws -> [String: CardPreviewProperties]? {
+        let page = items.map { ($0.note.id, (try? cachedNoteProperties($0)) ?? []) }.filter { !$0.1.isEmpty }
         guard !page.isEmpty else { return [:] }
         let names = Set(page.flatMap { $0.1.map(\.name) })
         let (root, _) = try active()
         let config = try readPropertyDefinitions(root)
         let layout = try readPropertyLayout()
         let inferred = names.filter { config.values[$0] == nil }
-        let all = inferred.isEmpty ? [] : snapshot.notes.filter { $0.note.deletedAt == nil }.flatMap { item in
+        // A conflicting type elsewhere in the library turns an inferred property into text.
+        // At startup only text and explicitly configured types are already unambiguous.
+        if library == nil, page.contains(where: { _, properties in
+            properties.contains { inferred.contains($0.name) && $0.type != "text" && $0.type != "unsupported"
+                && layout.visibility["property:" + $0.name] != "hidden" }
+        }) { return nil }
+        let all = inferred.isEmpty ? [] : (library ?? items).filter { $0.note.deletedAt == nil }.flatMap { item in
             ((try? cachedNoteProperties(item)) ?? []).filter { inferred.contains($0.name) }
         }
         let stored = config.values.filter { names.contains($0.key) && ["text", "image"].contains($0.value.type) }
@@ -2364,19 +2423,20 @@ public actor VaultStore {
     }
 
     private func readSource(_ url: URL) throws -> Data {
-        guard try isAvailable(url) else { throw VaultError(code: "FILE_PENDING", message: "文件尚未下载。", retryable: true) }
+        guard try availability(of: url) != .pending else { throw VaultError(code: "FILE_PENDING", message: "文件尚未下载。", retryable: true) }
         let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard size <= 8 * 1024 * 1024 else { throw VaultError(code: "NOTE_TOO_LARGE", message: "M1 单条 Markdown 最大支持 8 MiB。") }
         sourceReadCount += 1
         return try Data(contentsOf: url)
     }
 
-    private func isAvailable(_ url: URL) throws -> Bool {
-        let values = try url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
-        guard values.isUbiquitousItem == true else { return true }
-        if values.ubiquitousItemDownloadingStatus == .current { return true }
-        try? fm.startDownloadingUbiquitousItem(at: url)
-        return false
+    private enum FileAvailability { case local, downloaded, pending }
+
+    private nonisolated func availability(of url: URL) throws -> FileAvailability {
+        guard try url.resourceValues(forKeys: [.isUbiquitousItemKey]).isUbiquitousItem == true else { return .local }
+        if try url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]).ubiquitousItemDownloadingStatus == .current { return .downloaded }
+        try? FileManager.default.startDownloadingUbiquitousItem(at: url)
+        return .pending
     }
 
     private func requireNoConflict(_ url: URL) throws {
@@ -2385,7 +2445,7 @@ public actor VaultStore {
         }
     }
 
-    private func fileType(_ url: URL) throws -> FileAttributeType? {
+    private nonisolated func fileType(_ url: URL) throws -> FileAttributeType? {
         var value = stat()
         guard lstat(url.path, &value) == 0 else {
             if errno == ENOENT { throw CocoaError(.fileReadNoSuchFile) }
@@ -2399,7 +2459,7 @@ public actor VaultStore {
         }
     }
 
-    private func isInside(_ candidate: URL, _ root: URL) -> Bool {
+    private nonisolated func isInside(_ candidate: URL, _ root: URL) -> Bool {
         candidate.path == root.path || candidate.path.hasPrefix(root.path + "/")
     }
 
@@ -2408,7 +2468,7 @@ public actor VaultStore {
         String(url.standardizedFileURL.path.dropFirst(root.path.count + 1))
     }
 
-    private func validate(_ url: URL, inside root: URL) throws {
+    private nonisolated func validate(_ url: URL, inside root: URL) throws {
         let candidate = url.standardizedFileURL
         let resolved = realpath(root.path, nil)
         defer { free(resolved) }
@@ -2429,7 +2489,7 @@ public actor VaultStore {
         }
     }
 
-    private func coordinateRead<T>(_ url: URL, inside root: URL, _ body: (URL) throws -> T) throws -> T {
+    private nonisolated func coordinateRead<T>(_ url: URL, inside root: URL, _ body: (URL) throws -> T) throws -> T {
         try validate(url, inside: root)
         var coordinationError: NSError?
         var result: Result<T, Error>?

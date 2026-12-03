@@ -309,7 +309,7 @@ struct NativeDesignedPanel: View {
                             HStack(spacing: 0) {
                                 if showClear {
                                     Button { text.wrappedValue = "" } label: {
-                                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44).contentShape(Rectangle())
                                     }
                                     .accessibilityLabel("清除搜索")
                                 }
