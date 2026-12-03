@@ -639,8 +639,8 @@ struct IOSNoteCard: View {
                     if !thumbnails.isEmpty { thumbnails.removeAll() }
                     return
                 }
-                let visibleRequests = Set([foreground] + neighbors)
-                thumbnails = thumbnails.filter { visibleRequests.contains($0.key) }
+                let visibleSources = Set(([foreground] + neighbors).map(\.source))
+                thumbnails = thumbnails.filter { visibleSources.contains($0.key.source) }
                 guard thumbnails[foreground] == nil else { return }
                 await loadImage(foreground, priority: .userInitiated)
             }
@@ -768,14 +768,21 @@ struct IOSNoteCard: View {
 
     private func thumbnail(for source: ImageSource) -> UIImage? {
         thumbnails[ImageRequest(source: source, revision: imageRevision)]
-            ?? host.vault?.cachedCardImage(path: source.notePath, target: source.target, revision: imageRevision)
+            ?? thumbnails.first(where: { $0.key.source == source })?.value
+            ?? host.vault?.cachedCardImage(path: source.notePath, target: source.target)
     }
 
     private func loadImage(_ request: ImageRequest, priority: TaskPriority) async {
         let source = request.source
         guard !Task.isCancelled, let vault = host.vault, vault.binding == source.binding else { return }
         let image = await vault.cardImage(path: source.notePath, target: source.target, revision: request.revision, priority: priority)
-        guard !Task.isCancelled, host.vault === vault, let image else { return }
+        guard !Task.isCancelled, host.vault === vault else { return }
+        // Replace this source only after validation, including a missing image.
+        thumbnails = thumbnails.filter { $0.key.source != source }
+        guard let image else {
+            if measuredCover?.request.source == source { measuredCover = nil }
+            return
+        }
         if adaptiveWidth != nil, request == imageRequest(at: 0),
            measuredCover?.request != request || measuredCover?.size != image.size {
             measuredCover = (request, image.size)

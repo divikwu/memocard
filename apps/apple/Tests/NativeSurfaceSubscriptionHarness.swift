@@ -1,4 +1,5 @@
 import Combine
+import MemoCardCore
 import Darwin
 import SwiftUI
 import UIKit
@@ -98,7 +99,9 @@ enum NativeSurfaceSubscriptionProbe {
         #if !SURFACE_SUBSCRIPTION_BASELINE
         verifyCollectionUpdates()
         verifyBodySourceEdits()
+        guard try! await verifyBodyFocusScheduling() else { return false }
         try! await verifyTabSelectionDuringLaunch()
+        try! await verifyCardImageRefresh()
         let fieldChanges = await verifyFieldsAndLifecycle()
         print("NATIVE_SURFACE_PROBE_STAGE fields-complete count=\(fieldChanges)")
         await verifyPresentation()
@@ -211,6 +214,207 @@ enum NativeSurfaceSubscriptionProbe {
         precondition(host.page == .notes && host.resultQuery == .notes(tags: [], filter: nil)
                      && host.result.notes.map(\.relativePath) == ["Launch.md"], "Restoring the vault lost the selected tab")
         if let id = host.status?.vaultId { try await host.removeBookmark(id) }
+    }
+
+    private static func verifyBodyFocusScheduling() async throws -> Bool {
+        var root: UIViewController?
+        guard await waitForUI("body focus window", until: {
+            root = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                .flatMap(\.windows).first(where: \.isKeyWindow)?.rootViewController
+            return root?.view.window?.windowScene?.activationState == .foregroundActive
+        }), let root else { return false }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let vault = try IOSVault(url: folder, local: folder.appending(path: "local"))
+        let session = IOSEditSession(vault: vault, autoCommit: false)
+        let source = "**bold** plain"
+        let font = UIFont.systemFont(ofSize: 16)
+        let layout = BlockTextLayout(source, font: font, height: 24, color: .label, alignment: .natural,
+                                     literal: false, codeBlock: false, sourceBreaks: nil, pipeCell: false, editing: true)
+        var updatingView = false
+        var synchronousSelection = false
+        var selections: [NSRange] = []
+        func field(editing: Bool, caret: NSRange = NSRange(location: 0, length: 0), tap: CGPoint? = nil) -> IOSBlockText {
+            IOSBlockText(value: source, font: font, height: 24, color: .label, alignment: .natural,
+                         inlineRadius: 0, tags: [:], literal: false, codeLineNumberColor: nil, sourceBreaks: nil,
+                         pipeCell: false, editing: editing, caret: caret, focusRevision: 0, session: session, tap: tap,
+                         change: { _, _, _ in }, encode: { $0 }, format: { _ in nil }, select: {
+                             synchronousSelection = synchronousSelection || updatingView
+                             selections.append($0)
+                         }, enter: nil, merge: { false }, begin: { _, _, _ in }, finish: {})
+        }
+        let controller = UIHostingController(rootView: field(editing: false))
+        guard let previousWindow = root.view.window, let scene = previousWindow.windowScene else { return false }
+        let container = UIViewController()
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = container
+        window.makeKeyAndVisible()
+        container.addChild(controller)
+        controller.view.frame = CGRect(x: 0, y: 80, width: 300, height: 80)
+        container.view.addSubview(controller.view)
+        controller.didMove(toParent: container)
+        defer {
+            controller.view.endEditing(true)
+            controller.willMove(toParent: nil)
+            controller.view.removeFromSuperview()
+            controller.removeFromParent()
+            window.isHidden = true
+            previousWindow.makeKey()
+        }
+        var input: IOSBodyTextView?
+        guard await waitForUI("body focus field", until: {
+            controller.view.layoutIfNeeded()
+            input = textView(in: controller.view) as? IOSBodyTextView
+            return input?.window != nil && input?.text == layout.output.string
+        }), let input, let coordinator = input.delegate as? IOSBlockText.Coordinator else { return false }
+        func render(_ next: IOSBlockText) {
+            updatingView = true
+            defer { updatingView = false }
+            controller.rootView = next
+            controller.view.setNeedsLayout()
+            controller.view.layoutIfNeeded()
+        }
+        func drainFocusRequests() async {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+        // Activating an attached field must not write its tapped selection from updateUIView.
+        let tap = CGPoint(x: 70, y: 12)
+        render(field(editing: true, tap: tap))
+        guard await waitForUI("deferred body tap", until: { input.isFirstResponder && !selections.isEmpty }) else { return false }
+        guard !synchronousSelection else {
+            print("BODY_FOCUS_FAILED selection was published during view update")
+            return false
+        }
+        guard let position = input.closestPosition(to: tap) else { return false }
+        let visible = NSRange(location: input.offset(from: input.beginningOfDocument, to: position), length: 0)
+        precondition(visible.location > 0 && input.selectedRange == visible)
+        precondition(selections.last == layout.range(visible), "Tapped caret lost its Markdown source mapping")
+
+        // Actual user selection changes still propagate immediately.
+        input.selectedRange = NSRange(location: 1, length: 2)
+        precondition(selections.last == layout.range(input.selectedRange))
+
+        // An outgoing block must not reclaim focus after a newer view update.
+        input.resignFirstResponder()
+        coordinator.focus(input)
+        render(field(editing: false))
+        await drainFocusRequests()
+        precondition(!input.isFirstResponder, "An inactive block reclaimed focus")
+
+        let caret = NSRange(location: 3, length: 0)
+        render(field(editing: true, caret: caret))
+        guard await waitForUI("restored body caret", until: { input.isFirstResponder && input.selectedRange == layout.visible(caret) }) else { return false }
+        precondition(!synchronousSelection)
+        input.resignFirstResponder()
+        coordinator.focus(input)
+        session.holdsBodyFocus = true
+        await drainFocusRequests()
+        precondition(!input.isFirstResponder, "A pending focus stole focus from the format menu")
+        session.holdsBodyFocus = false
+        coordinator.focus(input)
+        controller.view.removeFromSuperview()
+        await drainFocusRequests()
+        precondition(!input.isFirstResponder, "A detached field received focus")
+        print("NATIVE_SURFACE_PROBE_STAGE body-focus-complete")
+        return true
+    }
+
+    private static func verifyCardImageRefresh() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let root = folder.appending(path: "vault", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let vault = try IOSVault(url: root, local: folder.appending(path: "local"))
+        try await vault.core.open(url: root, create: true, binding: vault.binding)
+        let source = "Note.md", target = "Cover.png"
+        try "![cover](Cover.png)".write(to: root.appending(path: source), atomically: true, encoding: .utf8)
+        let attachment = root.appending(path: target)
+        func writeImage(_ size: CGSize, color: UIColor) throws {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let data = UIGraphicsImageRenderer(size: size, format: format).pngData { context in
+                color.setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+            }
+            try data.write(to: attachment, options: .atomic)
+        }
+        try writeImage(CGSize(width: 24, height: 32), color: .red)
+        let original = await vault.cardImage(path: source, target: target, revision: 1, priority: .userInitiated)
+        precondition(original?.size == CGSize(width: 24, height: 32))
+        await vault.core.invalidateSnapshot()
+        precondition(vault.cachedCardImage(path: source, target: target) === original,
+                     "Refreshing must keep the previous image available to newly mounted cards")
+        let unchanged = await vault.cardImage(path: source, target: target, revision: 2, priority: .userInitiated)
+        precondition(unchanged === original, "Unchanged attachments must reuse the displayed UIImage")
+        precondition(vault.cachedCardImage(path: "other/Note.md", target: target) == nil)
+        precondition(vault.cachedCardImage(path: source, target: "Other.png") == nil)
+
+        try writeImage(CGSize(width: 48, height: 24), color: .blue)
+        precondition(vault.cachedCardImage(path: source, target: target) === original)
+        let replacement = await vault.cardImage(path: source, target: target, revision: 3, priority: .userInitiated)
+        precondition(replacement?.size == CGSize(width: 48, height: 24) && replacement !== original,
+                     "Keeping a placeholder must not skip validation of a replaced attachment")
+        let latePrefetch = await vault.cardImage(path: source, target: target, revision: 2, priority: .utility)
+        precondition(latePrefetch === replacement, "Older requests must not roll back a newer rendition")
+        let cancelled = Task { await vault.cardImage(path: source, target: target, revision: 4, priority: .utility) }
+        cancelled.cancel()
+        _ = await cancelled.value
+        precondition(vault.cachedCardImage(path: source, target: target) === replacement)
+
+        let reopened = try IOSVault(url: root, local: folder.appending(path: "other-local"))
+        precondition(reopened.cachedCardImage(path: source, target: target) == nil,
+                     "Images must stay scoped to their vault session")
+        try FileManager.default.removeItem(at: attachment)
+        await vault.core.invalidateSnapshot()
+        let removed = await vault.cardImage(path: source, target: target, revision: 5, priority: .userInitiated)
+        precondition(removed == nil && vault.cachedCardImage(path: source, target: target) == nil,
+                     "A missing attachment must not keep displaying an old image after validation")
+        let obsolete = await vault.cardImage(path: source, target: target, revision: 3, priority: .utility)
+        precondition(obsolete == nil)
+
+        // Controlled readers exercise completion ordering, not just sequential cache hits.
+        let pendingTarget = "Pending.png"
+        let cached = await vault.cardImage(path: source, target: pendingTarget, revision: 1) { original?.cgImage }
+        let pending = await vault.cardImage(path: source, target: pendingTarget, revision: 2) {
+            throw VaultError(code: "FILE_PENDING", message: "Not downloaded", retryable: true)
+        }
+        precondition(pending === cached && vault.cachedCardImage(path: source, target: pendingTarget) === cached,
+                     "A pending download must retain the last displayed image")
+        let retry = await vault.cardImage(path: source, target: pendingTarget, revision: 2) { replacement?.cgImage }
+        precondition(retry?.size == replacement?.size && retry !== cached,
+                     "A transient failure must not mark the revision as validated")
+
+        for deletion in [false, true] {
+            let oldRevision = deletion ? 5 : 3
+            let newRevision = oldRevision + 1
+            var completion: CheckedContinuation<CGImage?, Never>?
+            let older = Task {
+                await vault.cardImage(path: source, target: pendingTarget, revision: oldRevision) {
+                    await withCheckedContinuation { completion = $0 }
+                }
+            }
+            let started = await waitForUI("older thumbnail request", until: { completion != nil })
+            precondition(started)
+            let newer = await vault.cardImage(path: source, target: pendingTarget, revision: newRevision) {
+                if deletion { return nil }
+                throw VaultError(code: "FILE_PENDING", message: "Not downloaded", retryable: true)
+            }
+            completion?.resume(returning: original?.cgImage)
+            let late = await older.value
+            precondition(late === newer && vault.cachedCardImage(path: source, target: pendingTarget) === newer,
+                         "An in-flight older request must not overwrite a newer result or retryable placeholder")
+            if deletion { precondition(newer == nil) }
+            else {
+                precondition(newer === retry)
+                let recovered = await vault.cardImage(path: source, target: pendingTarget, revision: newRevision) { replacement?.cgImage }
+                precondition(recovered === retry)
+            }
+        }
+        await vault.core.close()
+        print("NATIVE_SURFACE_PROBE_STAGE card-image-refresh-complete")
     }
 
     private static func verifyCollectionUpdates() {

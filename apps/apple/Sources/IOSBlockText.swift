@@ -362,20 +362,21 @@ struct IOSBlockText: UIViewRepresentable {
         private var proposedEdit: (range: NSRange, text: String)?
         weak var tapGesture: UITapGestureRecognizer?
         func focus(_ view: IOSBodyTextView, retry: Bool = true) {
-            guard owner.editing, !owner.session.holdsBodyFocus, view.window != nil else { return }
-            didFocus = view.becomeFirstResponder()
-            guard didFocus else {
-                if retry {
-                    DispatchQueue.main.async { [weak self, weak view] in
-                        if let view { self?.focus(view, retry: false) }
-                    }
+            // UIKit reports selection changes synchronously. Finish SwiftUI's view update
+            // before restoring focus, so the delegate can safely write the selection back.
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let self, let view, owner.editing, !owner.session.holdsBodyFocus,
+                      view.window != nil, view.markedTextRange == nil else { return }
+                didFocus = view.becomeFirstResponder()
+                guard didFocus else {
+                    if retry { focus(view, retry: false) }
+                    return
                 }
-                return
-            }
-            if let tap = owner.tap, let position = view.closestPosition(to: tap) {
-                view.selectedTextRange = view.textRange(from: position, to: position)
-            } else if let layout {
-                view.selectedRange = layout.visible(owner.caret)
+                if let tap = owner.tap, let position = view.closestPosition(to: tap) {
+                    view.selectedTextRange = view.textRange(from: position, to: position)
+                } else if let layout {
+                    view.selectedRange = layout.visible(owner.caret)
+                }
             }
         }
 
