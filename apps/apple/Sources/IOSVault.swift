@@ -114,12 +114,24 @@ struct IOSBookmark: Codable, Identifiable {
 
 /// Each session has an immutable core binding. Views and edits retain the session they read.
 final class IOSVault {
+    private final class CardImage {
+        let image: UIImage?
+        let revision: Int
+        let validated: Bool
+        init(_ image: UIImage?, revision: Int, validated: Bool) {
+            self.image = image
+            self.revision = revision
+            self.validated = validated
+        }
+    }
+
     let core: VaultStore
     let binding = UUID()
     let url: URL
-    private let cardImages: NSCache<NSString, UIImage> = {
-        let cache = NSCache<NSString, UIImage>()
+    private let cardImages: NSCache<NSString, CardImage> = {
+        let cache = NSCache<NSString, CardImage>()
         cache.totalCostLimit = 32 * 1024 * 1024
+        cache.countLimit = 256
         return cache
     }()
     @MainActor var homeIndexScope: String?
@@ -170,23 +182,55 @@ final class IOSVault {
         return page
     }
 
-    private func cardImageKey(path: String, target: String, revision: Int) -> NSString {
-        "\(revision)\u{0}\(path)\u{0}\(target)" as NSString
+    private func cardImageKey(path: String, target: String) -> NSString {
+        "\(path)\u{0}\(target)" as NSString
     }
 
-    func cachedCardImage(path: String, target: String, revision: Int) -> UIImage? {
-        cardImages.object(forKey: cardImageKey(path: path, target: target, revision: revision))
+    // Keep the last rendition visible while a new revision validates the attachment.
+    @MainActor func cachedCardImage(path: String, target: String) -> UIImage? {
+        cardImages.object(forKey: cardImageKey(path: path, target: target))?.image
     }
 
-    func cardImage(path: String, target: String, revision: Int, priority: TaskPriority) async -> UIImage? {
-        if let cached = cachedCardImage(path: path, target: target, revision: revision) { return cached }
+    @MainActor func cardImage(path: String, target: String, revision: Int, priority: TaskPriority) async -> UIImage? {
         let link = MarkdownTarget.link(target)
-        guard let image = try? await core.cardThumbnail(target: link.target, sourcePath: path, wiki: link.wiki,
-                                                       maxPixels: 600, expectedBinding: binding, priority: priority),
-              !Task.isCancelled else { return nil }
-        let decoded = UIImage(cgImage: image)
-        cardImages.setObject(decoded, forKey: cardImageKey(path: path, target: target, revision: revision),
-                             cost: image.bytesPerRow * image.height)
+        return await cardImage(path: path, target: target, revision: revision) {
+            try await core.cardThumbnail(target: link.target, sourcePath: path, wiki: link.wiki,
+                                         maxPixels: 600, expectedBinding: binding, priority: priority)
+        }
+    }
+
+    // Keep cache ordering independent of the asynchronous attachment reader.
+    @MainActor func cardImage(path: String, target: String, revision: Int,
+                              load: () async throws -> CGImage?) async -> UIImage? {
+        guard !Task.isCancelled else { return nil }
+        let key = cardImageKey(path: path, target: target)
+        if let cached = cardImages.object(forKey: key),
+           cached.revision > revision || (cached.revision == revision && cached.validated && cached.image != nil) {
+            return cached.image
+        }
+        let image: CGImage?
+        var retryableFailure = false
+        do { image = try await load() }
+        catch is CancellationError {
+            image = nil
+            retryableFailure = true
+        }
+        catch let error as VaultError where error.retryable {
+            image = nil
+            retryableFailure = true
+        } catch { image = nil }
+        guard !Task.isCancelled else { return nil }
+        let cached = cardImages.object(forKey: key)
+        // An older prefetch must not replace a newer refresh that finished first.
+        if let cached, cached.revision > revision { return cached.image }
+        let decoded = retryableFailure ? cached?.image : image.map { image in
+            if let previous = cached?.image, previous.cgImage === image { return previous }
+            return UIImage(cgImage: image)
+        }
+        // An iCloud download still in progress is not an attachment deletion. Keep the
+        // rendition, but leave this revision retryable and reject older completions.
+        cardImages.setObject(CardImage(decoded, revision: revision, validated: !retryableFailure), forKey: key,
+                             cost: decoded?.cgImage.map { $0.bytesPerRow * $0.height } ?? 1)
         return decoded
     }
 
