@@ -5241,7 +5241,7 @@
         },
         {
           "source": "apps/apple/Sources/IOSEditor.swift",
-          "line": 745
+          "line": 751
         }
       ]
     },
@@ -5285,7 +5285,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSEditor.swift",
-          "line": 733
+          "line": 739
         }
       ]
     },

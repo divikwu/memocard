@@ -457,14 +457,14 @@ struct IOSEditor: View {
         chromeState = host.nativeSurfaceStore.state(for: "chrome")
     }
 
-    var body: some View {
+    private var editorContent: some View {
         let bodyPadding: CGFloat = 16
         let bodyMaxWidth = (Double(host.appearance["measure"]) ?? 45) * IOSTypography.fontSize
         let tableScrollInset = bodyPadding + max(0, (bodyViewportWidth - bodyMaxWidth) / 2)
         let headings = editing || session.holdsBodyFocus ? [] : document.blocks.filter {
             $0.level != nil && !$0.payload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
-        ScrollViewReader { proxy in
+        return ScrollViewReader { proxy in
             ScrollView {
                 IOSBlockEditor(host: host, session: session, document: document, fonts: noteFonts,
                                tableScrollInset: tableScrollInset, selection: $selection) { imageAboveTitle in
@@ -525,6 +525,10 @@ struct IOSEditor: View {
                 }
             }
         }
+    }
+
+    private var editorSurface: some View {
+        editorContent
         .onChange(of: document.focused) { _, _ in session.formatMenu = nil }
         .onChange(of: document.caret) { _, _ in session.formatMenu = nil }
         .onChange(of: titleFocused) { _, focused in
@@ -582,6 +586,10 @@ struct IOSEditor: View {
                 }
             }
         }
+    }
+
+    var body: some View {
+        editorSurface
         .photosPicker(isPresented: $choosingPhoto, selection: $photos, selectionBehavior: .ordered, matching: .images, preferredItemEncoding: .current)
         .onChange(of: photos) { _, items in
             guard !items.isEmpty else { return }
@@ -613,9 +621,7 @@ struct IOSEditor: View {
                 table = false
             }
         }
-        .sheet(isPresented: $properties, onDismiss: {
-            if let tag = pendingBodyTag { pendingBodyTag = nil; locateTag(tag) }
-        }) {
+        .sheet(isPresented: $properties, onDismiss: locatePendingBodyTag) {
             IOSProperties(host: host, session: session) { name in
                 pendingBodyTag = name
                 properties = false
@@ -838,6 +844,13 @@ struct IOSEditor: View {
         session.holdsBodyFocus = true
         session.bodyInput?.resignFirstResponder()
     }
+
+    private func locatePendingBodyTag() {
+        guard let tag = pendingBodyTag else { return }
+        pendingBodyTag = nil
+        locateTag(tag)
+    }
+
     private func locateTag(_ name: String) {
         guard let tag = editableInlineTags(in: session.body).first(where: { $0.name == name }) else { return }
         let range = NSRange(location: tag.range.location + 1, length: tag.range.length - 1)
