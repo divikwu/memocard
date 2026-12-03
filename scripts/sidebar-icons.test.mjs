@@ -6,16 +6,23 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { propertyIconGroups } from "../apps/ui/ui/business/property-icon-groups.ts";
-import { buildSidebarIcons, settingsSvgs } from "./generate-sidebar-icons.mjs";
+import { buildSidebarIcons, editorSvgs, settingsSvgs } from "./generate-sidebar-icons.mjs";
 
 const assets = "apps/apple/Resources/Assets.xcassets";
 
-test("exports navigation, tag and settings icons with vector template metadata", async () => {
+test("exports navigation, tag, settings and editor icons with vector template metadata", async () => {
   const directory = await mkdtemp(join(tmpdir(), "memocard-icons-test-"));
   try {
     await buildSidebarIcons({ outputRoot: directory });
     const names = await readdir(join(directory, assets));
-    assert.deepEqual(names.sort(), ["calendar", "right", "down", "home", "notebook", "hash", "search", ...Object.values(propertyIconGroups).flat().map(([name]) => `tag-${name}`)].map(symbol => `Sidebar-${symbol}.imageset`).concat([...Object.keys(settingsSvgs), "Vault-add", "Layout-cards", "Layout-list", "Collection-filter", "Property-sort"].map(name => `${name}.imageset`)).sort());
+    const sidebar = ["calendar", "right", "down", "home", "notebook", "hash", "search",
+      ...Object.values(propertyIconGroups).flat().map(([name]) => `tag-${name}`)];
+    const expected = [
+      ...sidebar.map(name => `Sidebar-${name}`),
+      ...Object.keys(settingsSvgs), ...Object.keys(editorSvgs),
+      "Vault-add", "Layout-cards", "Layout-list", "Collection-filter", "Property-sort",
+    ];
+    assert.deepEqual(names.sort(), expected.map(name => `${name}.imageset`).sort());
     for (const name of names) {
       const path = join(directory, assets, name);
       assert.match(await readFile(join(path, "icon.svg"), "utf8"), /<svg[^>]*viewBox="0 0 24 24"/);

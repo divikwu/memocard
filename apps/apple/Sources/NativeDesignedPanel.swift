@@ -182,7 +182,8 @@ struct NativeDesignedPanel: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         .overlayPreferenceValue(CaptureCaretAnchor.self) { anchor in
                             if let anchor, let query = tagInput.query, drag == 0, surface?.busy != true, preview == nil {
-                                CaptureTagSuggestions(input: tagInput, tags: captureSuggestions, query: query,
+                                InlineTagSuggestions(identifier: "capture-tag-suggestions", choose: tagInput.choose,
+                                    dismiss: tagInput.dismissSuggestions, tags: captureSuggestions, query: query,
                                     caret: geometry[anchor], size: geometry.size,
                                     cardTop: geometry.size.height - displayedHeight,
                                     toolbarHeight: captureToolbarHeight + 8)
@@ -410,9 +411,16 @@ struct NativeDesignedPanel: View {
                 }
                 Spacer(minLength: 4)
                 if let record = surface?.primary {
+                    let disabled = record.disabled == true || tagInput.isComposing
+                    if tagInput.isComposing {
+                        Text("请先选字").font(.footnote).foregroundStyle(theme.secondaryText)
+                    }
                     let font = UIFont.systemFont(ofSize: recordFontSize, weight: .medium)
                     let title = NSAttributedString(string: record.title, attributes: [.font: font])
-                    Button { send(record.id) } label: {
+                    Button {
+                        guard !tagInput.hasMarkedText else { return }
+                        send(record.id)
+                    } label: {
                         HStack(spacing: 4) {
                             if surface?.busy == true { ProgressView() }
                             IOSGlyphCenteredLine(inkCenter: IOSTypography.glyphInkCenter(title)) {
@@ -421,10 +429,10 @@ struct NativeDesignedPanel: View {
                         }
                         .fontWeight(.medium).padding(.horizontal, 12).padding(.vertical, 5)
                         .frame(minWidth: 60, minHeight: 36)
-                        .foregroundStyle(record.disabled == true ? theme.secondaryText : color("primary-foreground"))
-                        .background(record.disabled == true ? theme.control : color("primary"), in: Capsule())
+                        .foregroundStyle(disabled ? theme.secondaryText : color("primary-foreground"))
+                        .background(disabled ? theme.control : color("primary"), in: Capsule())
                         .frame(minHeight: 44).contentShape(Rectangle())
-                    }.disabled(record.disabled == true).accessibilityLabel(record.title)
+                    }.disabled(disabled).accessibilityLabel(record.title)
                         .keyboardShortcut(.return, modifiers: .command)
                 }
             }

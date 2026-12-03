@@ -41,7 +41,7 @@ struct PropertyChoiceRow: View {
                 if bodyOnly { Text("正文").foregroundStyle(theme.secondaryText) }
             }.frame(minHeight: 44).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).disabled(bodyOnly)
+        .buttonStyle(.plain)
         .accessibilityLabel(name).accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -58,11 +58,13 @@ struct IOSPropertyOptions: View {
     let title: String
     @ObservedObject var host: NativeHost
     let bodyTags: [String]
+    let locateBodyTag: (String) -> Void
     let save: ([String: Any]) async throws -> Void
     let changeTag: (String, String?) async throws -> Void
     @Environment(\.dismiss) private var dismiss
     @ScaledMetric(relativeTo: .body) private var tagVerticalSpacing = IOSTypography.tagVerticalSpacing
     @State private var query = ""
+    @State private var composing = false
     @State private var editing: PropertyOption?
     @State private var busy = false
     @State private var failure: String?
@@ -119,8 +121,10 @@ struct IOSPropertyOptions: View {
                             }
                         }
                         ForEach(bodyOnly, id: \.self) { name in
-                            PropertyPill(value: name, color: colors[name])
-                                .accessibilityLabel(name + "，正文标签")
+                            Button { locateBodyTag(name) } label: {
+                                PropertyPill(value: name, color: colors[name])
+                            }.buttonStyle(.plain).accessibilityLabel("定位正文标签 " + name)
+                                .accessibilityHint("选中正文中首次出现的标签名称")
                         }
                         TextField(selected.isEmpty && bodyOnly.isEmpty ? "搜索或输入名称" : "搜索", text: $query)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -128,6 +132,7 @@ struct IOSPropertyOptions: View {
                             .frame(width: selected.isEmpty && bodyOnly.isEmpty || searching ? 160 : 56)
                             .accessibilityIdentifier("property-value")
                             .onSubmit {
+                                guard !composing else { return }
                                 if canCreate { pick(needle, create: true) }
                                 else if let match = rows.first, match.name == needle, !bodyOnly.contains(needle) { pick(needle) }
                             }
@@ -136,7 +141,7 @@ struct IOSPropertyOptions: View {
                     .contentShape(Rectangle()).onTapGesture { searching = true }
                 }
                 Section {
-                    if canCreate {
+                    if canCreate && !composing {
                         Button { pick(needle, create: true) } label: {
                             HStack { Text("创建"); PropertyPill(value: needle, color: nil) }
                         }.accessibilityLabel("创建 " + needle)
@@ -144,7 +149,9 @@ struct IOSPropertyOptions: View {
                     ForEach(rows) { option in
                         HStack(spacing: 8) {
                             PropertyChoiceRow(name: option.name, color: option.color, selected: selected.contains(option.name),
-                                              bodyOnly: bodyOnly.contains(option.name)) { pick(option.name) }
+                                              bodyOnly: bodyOnly.contains(option.name)) {
+                                if bodyOnly.contains(option.name) { locateBodyTag(option.name) } else { pick(option.name) }
+                            }
                             if !field.isContentType {
                                 Button {
                                     searching = false
@@ -173,8 +180,21 @@ struct IOSPropertyOptions: View {
                         } label: { Image(systemName: "ellipsis") }.accessibilityLabel("属性操作")
                     }
                 }
-                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() }.accessibilityIdentifier("property-options-done") }
+                if isTags && !needle.isEmpty {
+                    ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isTags && canCreate && !composing ? "创建并完成" : "完成") {
+                        if isTags && canCreate { pick(needle, create: true, finish: true) } else { dismiss() }
+                    }.disabled(composing).accessibilityIdentifier("property-options-done")
+                }
             }
+            .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidChangeNotification)) { notification in
+                if searching, editing == nil, let field = notification.object as? UITextField, field.isFirstResponder {
+                    composing = field.markedTextRange != nil
+                }
+            }
+            .onChange(of: searching) { _, focused in if !focused { composing = false } }
             .disabled(busy).interactiveDismissDisabled(busy)
             .confirmationDialog("从笔记库删除这个属性？", isPresented: $deletingProperty, titleVisibility: .visible) {
                 Button("删除属性", role: .destructive) {
@@ -187,7 +207,10 @@ struct IOSPropertyOptions: View {
             .sheet(item: $editing) { option in
                 PropertyOptionSettings(option: option, names: Set(all.map(\.name)), isTag: isTags) { replacement in
                     if isTags {
-                        if replacement?.name != option.name { try await changeTag(option.name, replacement?.name) }
+                        if replacement?.name != option.name {
+                            try await changeTag(option.name, replacement?.name)
+                            if !query.isEmpty { query = replacement?.name ?? "" }
+                        }
                         if let replacement { host.setTagColor(replacement.color, for: replacement.name) }
                     } else {
                         let next = all.compactMap { $0.name == option.name ? replacement : $0 }
@@ -214,7 +237,7 @@ struct IOSPropertyOptions: View {
         return change
     }
 
-    private func pick(_ name: String, create: Bool = false, remove: Bool = false) {
+    private func pick(_ name: String, create: Bool = false, remove: Bool = false, finish: Bool = false) {
         let single = field.type == "select"
         var next = selected
         if remove { next.removeAll { $0 == name } }
@@ -236,7 +259,7 @@ struct IOSPropertyOptions: View {
             }
             query = ""
             searching = false
-            if single { dismiss() }
+            if single || finish { dismiss() }
         }
     }
 
@@ -295,7 +318,10 @@ private struct PropertyOptionSettings: View {
                             Image(systemName: "info.circle.fill").foregroundStyle(theme.secondaryIcon)
                         }.buttonStyle(.plain).accessibilityLabel("编辑范围")
                     }
-                } footer: { if let invalid { Text(invalid).foregroundStyle(theme.errorText) } }
+                } footer: {
+                    if let invalid { Text(invalid).foregroundStyle(theme.errorText) }
+                    else if isTag { Text("重命名会更新整个笔记库中使用此标签的笔记。") }
+                }
                 Section {
                     Button(role: .destructive) { confirming = true } label: {
                         Label("删除", systemImage: "trash")

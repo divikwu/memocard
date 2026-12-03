@@ -39,7 +39,7 @@ struct IOSNoteBlock: Identifiable, Sendable {
         let pattern: String
         switch kind {
         case .heading: pattern = #"^ {0,3}#{1,6}(?:[ \t]+|$)"#
-        case .item: pattern = #"^[ \t]*(?:[-+*]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?"#
+        case .item: pattern = #"^[ \t]*(?:[-+*]|\d+[.)])(?:[ \t]+(?:\[[ xX]\](?:[ \t]+|$))?|$)"#
         default: return ""
         }
         return source.range(of: pattern, options: .regularExpression).map { String(source[$0]) } ?? ""
@@ -195,6 +195,19 @@ struct IOSNoteBlock: Identifiable, Sendable {
         }
         for child in Document(parsing: value).children { visit(child) }
         var result: [IOSNoteBlock] = []
+
+        // Each empty editor paragraph contributes two line breaks to the original Markdown.
+        func appendBlankParagraphs(from gap: String, reserving breaksToKeep: Int) -> String {
+            let lineBreaks = gap.indices.filter { gap[$0].isNewline }
+            var start = gap.startIndex
+            for index in stride(from: 1, to: lineBreaks.count - breaksToKeep, by: 2) {
+                let end = gap.index(after: lineBreaks[index])
+                result.append(.init(source: "", before: String(gap[start..<end]), kind: .paragraph))
+                start = end
+            }
+            return String(gap[start...])
+        }
+
         var cursor = 0
         func append(_ end: Int, from start: Int, kind: IOSNoteBlock.Kind) {
             guard start >= cursor, end >= start else { return }
@@ -202,6 +215,15 @@ struct IOSNoteBlock: Identifiable, Sendable {
             if !gap.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 result.append(.init(source: gap, before: "", kind: .preserved))
                 gap = ""
+            } else {
+                switch kind {
+                case .item where result.last?.depth != nil: break
+                default:
+                    if result.isEmpty, gap.filter(\.isNewline).count >= 2 {
+                        result.append(.init(source: "", before: "", kind: .paragraph))
+                    }
+                    gap = appendBlankParagraphs(from: gap, reserving: 1)
+                }
             }
             result.append(
                 .init(source: ns.substring(with: NSRange(location: start, length: end - start)), before: gap, kind: kind))
@@ -220,9 +242,17 @@ struct IOSNoteBlock: Identifiable, Sendable {
             append(NSMaxRange(lines[final]), from: lines[first].location, kind: kind)
         }
         var tail = ns.substring(from: cursor)
-        if !tail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || result.isEmpty {
+        if !tail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             result.append(.init(source: tail, before: "", kind: .paragraph))
             tail = ""
+        } else {
+            let onlyWhitespace = result.isEmpty
+            if onlyWhitespace { result.append(.init(source: "", before: "", kind: .paragraph)) }
+            tail = appendBlankParagraphs(from: tail, reserving: 0)
+            if onlyWhitespace && result.count == 1 {
+                result[0].source = tail
+                tail = ""
+            }
         }
         return Parsed(blocks: result, tail: tail)
     }
@@ -237,6 +267,13 @@ struct IOSNoteBlock: Identifiable, Sendable {
     }
     func update(_ id: UUID, to text: String) {
         guard let i = index(id) else { return }
+        if blocks[i].kind == .paragraph, blocks[i].source.isEmpty,
+           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, blocks.indices.contains(i + 1) {
+            let gap = blocks[i + 1].before
+            let breaks = gap.filter(\.isNewline)
+            // Filling a recovered empty row must keep the following paragraph separate on reload.
+            if breaks.count == 1 { blocks[i + 1].before = String(breaks) + gap }
+        }
         blocks[i].source = text
     }
 
@@ -265,6 +302,59 @@ struct IOSNoteBlock: Identifiable, Sendable {
         focus(previous.id, part: 0, at: join)
         return true
     }
+
+    func removeEmptyBlock(at i: Int) {
+        let block = blocks[i]
+        func position(in block: IOSNoteBlock, atEnd: Bool) -> (id: UUID, part: Int, offset: Int)? {
+            let parts = block.formatParts
+            guard let part = atEnd ? parts.last : parts.first,
+                  let range = block.kind == .formula ? block.formulaField.range : block.formatField(part) else { return nil }
+            return (block.id, part, atEnd ? NSMaxRange(range) : range.location)
+        }
+        let earlier = blocks[..<i], later = blocks.dropFirst(i + 1)
+        let target = earlier.last.flatMap { position(in: $0, atEnd: true) }
+            ?? later.first.flatMap { position(in: $0, atEnd: false) }
+            ?? earlier.dropLast().reversed().lazy.compactMap { position(in: $0, atEnd: true) }.first
+            ?? later.dropFirst().lazy.compactMap { position(in: $0, atEnd: false) }.first
+        if target == nil && (block.kind != .paragraph || blocks.count == 1) {
+            let paragraph = IOSNoteBlock(source: "", before: block.before, kind: .paragraph)
+            blocks[i] = paragraph
+            focus(paragraph.id, part: 0, at: NSRange(location: 0, length: 0))
+            return
+        }
+        blocks.remove(at: i)
+        if blocks.indices.contains(i) {
+            if i == 0 {
+                blocks[i].before = block.before
+            } else if blocks[i].before.filter(\.isNewline).count < 2 {
+                // Keep the surrounding blocks distinct when one separator was a single newline.
+                blocks[i].before = block.before.filter(\.isNewline).count >= 2 ? block.before : block.before + blocks[i].before
+            }
+        }
+        focus(target?.id, part: target?.part ?? 0, at: NSRange(location: target?.offset ?? 0, length: 0))
+    }
+
+    func removeEmptyCalloutParagraph(at i: Int, part: Int) -> Bool {
+        let block = blocks[i]
+        let fields = block.calloutFields
+        guard fields.indices.contains(part), fields[part].range.length == 0 else { return false }
+        if fields.count == 1 {
+            let empty = #"\A\s*<aside\b[^>]*>\s*(?:<p\b[^>]*>\s*</p>\s*)?</aside>\s*\z"#
+            guard !block.captures(empty, group: 0).isEmpty else { return false }
+            removeEmptyBlock(at: i)
+        } else {
+            let raw = block.source as NSString
+            let full = NSRange(location: 0, length: raw.length)
+            guard let match = Self.emptyCalloutParagraph.matches(in: block.source, range: full)
+                .first(where: { $0.range(at: 1) == fields[part].range }) else { return false }
+            update(block.id, to: raw.replacingCharacters(in: match.range, with: ""))
+            let offset = part == 0 ? fields[1].range.location - match.range.length : NSMaxRange(fields[part - 1].range)
+            focus(block.id, part: max(0, part - 1), at: NSRange(location: offset, length: 0))
+        }
+        return true
+    }
+
+    private static let emptyCalloutParagraph = try! NSRegularExpression(pattern: #"<p\b[^>]*>()</p>"#, options: .caseInsensitive)
 
     func split(_ id: UUID, at range: NSRange) {
         guard let i = index(id) else { return }
@@ -412,20 +502,76 @@ extension IOSNoteBlock {
 }
 
 extension IOSNoteBlock {
+    struct FormulaField {
+        let range: NSRange
+        var afterText = ""
+        var singleLine = false
+    }
+
+    var formulaField: FormulaField {
+        if let range = captures(#"\A[ \t]*\$\$[ \t]*\r?\n(.*?)\r?\n[ \t]*\$\$[ \t]*\z"#).first {
+            return FormulaField(range: range)
+        }
+        if let lineBreak = captures(#"\A[ \t]*\$\$[ \t]*(\r?\n)[ \t]*\$\$[ \t]*\z"#).first {
+            return FormulaField(range: NSRange(location: NSMaxRange(lineBreak), length: 0),
+                                afterText: (source as NSString).substring(with: lineBreak))
+        }
+        if let range = captures(#"\A[ \t]*\$\$(.*?)\$\$[ \t]*\z"#).first {
+            return FormulaField(range: range, singleLine: !source.contains(where: \.isNewline))
+        }
+        return FormulaField(range: textRange)
+    }
+
     struct CodeField {
+        struct Info {
+            let language: String
+            let range: NSRange
+            let hasParameters: Bool
+        }
+
         let range: NSRange
         let indent: Int
         var beforeText = "", afterText = ""
+        var info: Info? = nil
 
-        static let opening = try! NSRegularExpression(pattern: #"\A( {0,3})(`{3,}|~{3,})[^\r\n]*(\r?\n|\z)"#)
+        static let opening = try! NSRegularExpression(pattern: #"\A( {0,3})(`{3,}|~{3,})[ \t]*([^ \t\r\n]*)([^\r\n]*)(\r?\n|\z)"#)
         static let breaks = (0...4).map { width in
             try! NSRegularExpression(pattern: width == 4 ? #"\r?\n(?: {0,3}\t| {0,4})"# : "\\r?\\n {0,\(width)}")
+        }
+
+        func text(in source: NSString, length: Int? = nil, newline: String = "\n") -> String {
+            let text = source.substring(with: NSRange(location: range.location, length: length ?? range.length))
+            return Self.breaks[indent].stringByReplacingMatches(in: text, range: NSRange(location: 0, length: text.utf16.count),
+                                                               withTemplate: newline)
         }
     }
 
     var codeText: String {
-        let field = codeField, text = (source as NSString).substring(with: field.range)
-        return CodeField.breaks[field.indent].stringByReplacingMatches(in: text, range: NSRange(location: 0, length: text.utf16.count), withTemplate: "\n")
+        codeField.text(in: source as NSString)
+    }
+
+    static func codeFence(for text: String) -> String {
+        let longest = text.split(whereSeparator: { $0 != "`" }).map(\.count).max() ?? 0
+        return String(repeating: "`", count: max(3, longest + 1))
+    }
+
+    func changingCodeLanguage(to language: String, newline: String) -> IOSNoteBlock {
+        let field = codeField
+        let original = source as NSString
+        var updated = self
+        if let info = field.info {
+            var replacement = language
+            if info.hasParameters {
+                if language.isEmpty { replacement = "text" }
+                else if info.range.length == 0 { replacement += " " }
+            }
+            updated.source = original.replacingCharacters(in: info.range, with: replacement)
+        } else if !language.isEmpty {
+            let text = field.text(in: original, newline: newline)
+            let fence = Self.codeFence(for: text)
+            updated.source = fence + language + newline + text + newline + fence
+        }
+        return updated
     }
 
     var codeField: CodeField {
@@ -455,7 +601,15 @@ extension IOSNoteBlock {
             }
         }
         let spaces = ns.substring(with: NSRange(location: start, length: min(indent, end - start))).prefix { $0 == " " }.count
+        let word = open.range(at: 3)
+        let token = ns.substring(with: word)
+        let parametersOnly = token.hasPrefix("{") || token.contains("=")
+        let parameters = ns.substring(with: open.range(at: 4)).trimmingCharacters(in: .whitespaces)
+        let info = CodeField.Info(language: parametersOnly ? "" : token,
+                                  range: parametersOnly ? NSRange(location: word.location, length: 0) : word,
+                                  hasParameters: parametersOnly || !parameters.isEmpty)
         return CodeField(range: NSRange(location: start + spaces, length: end - start - spaces), indent: indent,
-                         beforeText: open.range(at: 3).length == 0 ? newline : "", afterText: closeAtStart ? newline : "")
+                         beforeText: open.range(at: 5).length == 0 ? newline : "", afterText: closeAtStart ? newline : "",
+                         info: info)
     }
 }

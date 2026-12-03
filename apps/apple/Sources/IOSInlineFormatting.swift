@@ -5,6 +5,14 @@ enum IOSInlineStyle: String, CaseIterable {
     case bold = "粗体", italic = "斜体", strike = "删除线", underline = "下划线", highlight = "高亮"
     case superscript = "上标", subscriptStyle = "下标", code = "行内代码"
 
+    var oppositeBaseline: Self? {
+        switch self {
+        case .superscript: .subscriptStyle
+        case .subscriptStyle: .superscript
+        default: nil
+        }
+    }
+
     var tag: String {
         switch self {
         case .bold: "strong"
@@ -302,12 +310,13 @@ struct IOSInlineMarkup {
 
     func toggle(_ style: IOSInlineStyle?, at selection: NSRange, html: Bool = false) -> Edit? {
         guard selection.length > 0 else { return nil }
-        let remove = style.map { state($0, at: selection) == 1 } ?? true
+        let conflicting = style?.oppositeBaseline.map { state($0, at: selection) != 0 } ?? false
+        let remove = style.map { state($0, at: selection) == 1 && !conflicting } ?? true
         func change(_ useHTML: Bool) -> Edit? {
             rewriting(selection, htmlStyles: useHTML) { wraps in
                 var filtered = wraps.filter { wrap in
                     guard case .style(let old) = wrap.trait else { return true }
-                    return style != nil && old != style
+                    return style != nil && old != style && (remove || old != style?.oppositeBaseline)
                 }
                 if let style, !remove {
                     let wrapper = style.wrapper(html: useHTML)

@@ -4,6 +4,7 @@ struct IOSDetailTable<Field: View>: View {
     let table: IOSNoteTable
     let appearance: IOSAppearance
     let scale: CGFloat
+    let scrollInset: CGFloat
     @ViewBuilder let field: (Int, NSTextAlignment, Bool) -> Field
     @State private var viewport: CGFloat = 0
     @State private var tableWidth: CGFloat = 0
@@ -11,42 +12,41 @@ struct IOSDetailTable<Field: View>: View {
     var body: some View {
         let minimum = 98 * scale
         let shape = RoundedRectangle(cornerRadius: appearance.corners.compact)
-        VStack(alignment: .leading, spacing: 0) {
-            ScrollView(.horizontal) {
-                VStack(spacing: 0) {
-                    DetailTableLayout(table: table, width: max(0, viewport - 2), minimum: minimum, rowMinimum: 20 * scale + 17) {
-                        ForEach(table.cells) { cell in
-                            VStack(alignment: .leading, spacing: 4) {
-                                ForEach(cell.fields, id: \.self) { part in
-                                    HStack(alignment: .top, spacing: 6) {
-                                        if let marker = table.fields[part].marker { Text(marker) }
-                                        field(part, cell.alignment.textAlignment, cell.header)
-                                    }
+        ScrollView(.horizontal) {
+            VStack(spacing: 0) {
+                DetailTableLayout(table: table, width: max(0, viewport - 2), minimum: minimum, rowMinimum: 20 * scale + 17) {
+                    ForEach(table.cells) { cell in
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(cell.fields, id: \.self) { part in
+                                HStack(alignment: .top, spacing: 6) {
+                                    if let marker = table.fields[part].marker { Text(marker) }
+                                    field(part, cell.alignment.textAlignment, cell.header)
                                 }
                             }
-                            .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 9)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                            .background(cell.header ? appearance.muted : .clear)
-                            .overlay(alignment: .top) {
-                                if cell.row > 0 { Color.iosDivider.frame(height: 1) }
-                            }
+                        }
+                        .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 9)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .background(cell.header ? appearance.muted : .clear)
+                        .overlay(alignment: .top) {
+                            if cell.row > 0 { Color.iosDivider.frame(height: 1) }
                         }
                     }
-                    .padding(1)
-                    .clipShape(shape)
-                    .overlay { shape.strokeBorder(Color(uiColor: IOSSemanticColors.border), lineWidth: 1) }
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tableWidth = $0 }
-                    if let caption = table.caption, !caption.isEmpty {
-                        Text(caption).font(.system(size: 14 * scale)).foregroundStyle(appearance.secondaryText)
-                            .multilineTextAlignment(.center).padding(.top, 12).frame(width: tableWidth)
-                    }
+                }
+                .padding(1)
+                .clipShape(shape)
+                .overlay { shape.strokeBorder(Color(uiColor: IOSSemanticColors.border), lineWidth: 1) }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tableWidth = $0 }
+                if let caption = table.caption, !caption.isEmpty {
+                    Text(caption).font(.system(size: 14 * scale)).foregroundStyle(appearance.secondaryText)
+                        .multilineTextAlignment(.center).padding(.top, 12).frame(width: tableWidth)
                 }
             }
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            if viewport > 0, tableWidth > viewport + 0.5 {
-                Text("左右滚动查看完整表格").font(.caption).foregroundStyle(appearance.secondaryText).padding(.vertical, 6)
-            }
         }
+        .scrollIndicators(.hidden, axes: .horizontal)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        // The table rests against the text column, with room to scroll through its side margins.
+        .contentMargins(.horizontal, scrollInset, for: .scrollContent)
+        .padding(.horizontal, -scrollInset)
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewport = $0 }
     }

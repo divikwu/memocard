@@ -24,10 +24,15 @@ extension NativeHost {
         let menu: [NativeAction]
         var sections = editor == nil ? [NativeSection(id: "tabs", actions: pages), NativeSection(id: "destinations", actions: destinations),
                                             NativeSection(id: "quick-capture", actions: [quickCapture])] : []
-        if editor != nil {
-            menu = [
-                NativeAction(id: "save", title: "保存笔记", icon: "checkmark"),
-                NativeAction(id: "delete", title: "删除笔记", icon: "trash", disabled: editor?.hash == nil, destructive: true),
+        if let editor {
+            var noteActions: [NativeAction] = []
+            if editor.hash != nil {
+                let pinned = pins.pins[editor.id] != nil
+                noteActions.append(NativeAction(id: "pin", title: pinned ? "取消置顶" : "置顶笔记",
+                                                assetIcon: pinned ? "Editor-PinOff" : "Editor-Pin"))
+            }
+            menu = noteActions + [
+                NativeAction(id: "delete", title: "删除笔记", assetIcon: "Editor-Delete02", disabled: editor.hash == nil, destructive: true),
             ]
         } else if [.home, .notes, .tags].contains(page) {
             sections.append(NativeSection(id: "library-menu", actions: [
@@ -54,13 +59,6 @@ extension NativeHost {
             leading: NativeAction(
                 id: editor == nil ? "navigation" : "back", title: editor == nil ? "导航" : "返回",
                 icon: editor == nil ? "sidebar.left" : "chevron.left"),
-            pin: editor.flatMap { e in
-                e.hash == nil
-                    ? nil
-                    : NativeAction(
-                        id: "pin", title: pins.pins[e.id] == nil ? "固定到主页" : "取消固定",
-                        icon: pins.pins[e.id] == nil ? "pin" : "pin.fill")
-            },
             menu: menu,
             bottom: editor != nil || [.tags, .settings, .trash, .drafts].contains(page)
                 ? []
@@ -367,11 +365,6 @@ extension NativeHost {
             layout = action
             UserDefaults.standard.set(action, forKey: "ios.collection.layout")
             render()
-        case "save":
-            run {
-                try await self.editor?.flush()
-                self.render()
-            }
         case "back": run { try await self.closeEditor() }
         case "pin": if let id = editor?.id { setPinned(id) }
         case "delete": present("confirm-delete")

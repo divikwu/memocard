@@ -2,12 +2,54 @@ import MemoCardCore
 import SwiftUI
 import UIKit
 
+struct InlineTagInsertion {
+    let range: NSRange
+    let replacement: String
+    let caret: Int
+
+    static func active(in spans: [EditableInlineTag], at selection: NSRange) -> EditableInlineTag? {
+        guard selection.length == 0 else { return nil }
+        return spans.first { selection.location > $0.range.location && selection.location <= NSMaxRange($0.range) }
+    }
+
+    init(in source: NSString, at selection: NSRange, completing tag: EditableInlineTag? = nil, name: String? = nil) {
+        range = tag?.range ?? selection
+        let prefix = source.substring(to: range.location).last
+        let suffix = source.substring(from: NSMaxRange(range)).first
+        let needsLeadingSpace = tag == nil && prefix.map { !$0.isWhitespace && $0 != "(" } == true
+        let marker = needsLeadingSpace ? " #" : "#"
+        if let name {
+            let needsSpace = suffix.map { !$0.isWhitespace && (!$0.isPunctuation || "_-/".contains($0)) } ?? true
+            replacement = marker + name + (needsSpace ? " " : "")
+            caret = range.location + replacement.utf16.count + (suffix == " " ? 1 : 0)
+        } else {
+            let beforeWord = suffix.map { $0.isLetter || $0.isNumber || "_-/".contains($0) } == true
+            replacement = marker + (beforeWord ? " " : "")
+            caret = range.location + marker.utf16.count
+        }
+    }
+
+    static func typedHash(in source: NSString, at range: NSRange) -> Self? {
+        let prefix = source.substring(to: range.location).last
+        let suffix = source.substring(from: NSMaxRange(range)).first
+        let afterHan = prefix?.unicodeScalars.contains(where: { $0.properties.isIdeographic }) == true
+        let beforeWord = suffix.map { $0.isLetter || $0.isNumber || "_-/".contains($0) } == true
+        guard afterHan || (beforeWord && (prefix == nil || prefix?.isWhitespace == true || prefix == "(")) else { return nil }
+        let edit = Self(in: source, at: range)
+        let proposed = source.replacingCharacters(in: range, with: edit.replacement)
+        return editableInlineTags(in: proposed).contains { $0.range.location == edit.caret - 1 } ? edit : nil
+    }
+}
+
 /// Both the toolbar and the completion list edit the same first responder.
 @MainActor @Observable
 final class CaptureTagInput {
     fileprivate weak var editor: CaptureTextView?
     fileprivate(set) var query: String?
     fileprivate(set) var caret: CGRect = .zero
+    fileprivate(set) var isComposing = false
+
+    var hasMarkedText: Bool { editor?.markedTextRange != nil }
 
     func insertHash() {
         guard let editor, editor.isEditable else { return }
@@ -228,13 +270,12 @@ final class CaptureTextView: InlineTagTextView, UITextViewDelegate {
     }
 
     fileprivate var activeTag: EditableInlineTag? {
-        guard selectedRange.length == 0 else { return nil }
-        let cursor = selectedRange.location
-        return spans.first { cursor > $0.range.location && cursor <= NSMaxRange($0.range) }
+        InlineTagInsertion.active(in: spans, at: selectedRange)
     }
 
     fileprivate func updateCompletion() {
         guard !formatting else { return }
+        input?.isComposing = markedTextRange != nil
         guard isFirstResponder, markedTextRange == nil, let tag = activeTag, styledText == text,
               let position = selectedTextRange?.end else { input?.query = nil; return }
         let start = tag.range.location + 1
@@ -281,23 +322,9 @@ final class CaptureTextView: InlineTagTextView, UITextViewDelegate {
     }
 
     fileprivate func insertTag(_ name: String? = nil) {
-        let source = text as NSString
-        let tag = name == nil ? nil : activeTag
-        let range = tag?.range ?? selectedRange
-        let prefix = source.substring(to: range.location).last
-        let suffix = source.substring(from: NSMaxRange(range)).first
-        let needsLeadingSpace = tag == nil && prefix.map { !$0.isWhitespace && $0 != "(" } == true
-        let marker = needsLeadingSpace ? " #" : "#"
-        if let name {
-            let token = marker + name
-            let needsSpace = suffix.map { !$0.isWhitespace && (!$0.isPunctuation || "_-/".contains($0)) } ?? true
-            let value = token + (needsSpace ? " " : "")
-            replaceCharacters(range, with: value, caret: range.location + value.utf16.count + (suffix == " " ? 1 : 0))
-            input?.dismissSuggestions()
-        } else {
-            let separator = suffix.map { $0.isLetter || $0.isNumber || "_-/".contains($0) } == true ? " " : ""
-            replaceCharacters(range, with: marker + separator, caret: range.location + marker.utf16.count)
-        }
+        let edit = InlineTagInsertion(in: text as NSString, at: selectedRange, completing: name == nil ? nil : activeTag, name: name)
+        replaceCharacters(edit.range, with: edit.replacement, caret: edit.caret)
+        if name != nil { input?.dismissSuggestions() }
     }
 
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText value: String) -> Bool {
@@ -309,17 +336,8 @@ final class CaptureTextView: InlineTagTextView, UITextViewDelegate {
             updateCompletion()
             return false
         }
-        guard value == "#" else { return true }
-        let prefix = source.substring(to: range.location).last
-        let afterHan = prefix?.unicodeScalars.contains(where: { $0.properties.isIdeographic }) == true
-        let beforeWord = next.map { $0.isLetter || $0.isNumber || "_-/".contains($0) } == true
-        guard afterHan || (beforeWord && (prefix == nil || prefix?.isWhitespace == true || prefix == "(")) else { return true }
-        // Preserve the surrounding words and only introduce spacing in a Markdown tag context.
-        let marker = afterHan ? " #" : "#"
-        let proposed = source.replacingCharacters(in: range, with: marker + " ")
-        let hashOffset = range.location + marker.utf16.count - 1
-        guard editableInlineTags(in: proposed).contains(where: { $0.range.location == hashOffset }) else { return true }
-        insertTag()
+        guard value == "#", let edit = InlineTagInsertion.typedHash(in: source, at: range) else { return true }
+        replaceCharacters(edit.range, with: edit.replacement, caret: edit.caret)
         return false
     }
 
@@ -332,10 +350,21 @@ final class CaptureTextView: InlineTagTextView, UITextViewDelegate {
         updateCompletion()
     }
     func textViewDidChangeSelection(_ textView: UITextView) { updateCompletion() }
+    override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        super.setMarkedText(markedText, selectedRange: selectedRange)
+        updateCompletion()
+    }
+    override func unmarkText() {
+        super.unmarkText()
+        textViewDidChange(self)
+    }
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         if input?.query != nil { updateCompletion() }
     }
-    func textViewDidEndEditing(_ textView: UITextView) { input?.query = nil }
+    func textViewDidEndEditing(_ textView: UITextView) {
+        input?.query = nil
+        input?.isComposing = false
+    }
 }
 
 struct CaptureCaretAnchor: PreferenceKey {
@@ -354,10 +383,12 @@ private func suggestionTitle(_ name: String, matching query: String, font: UIFon
     return title
 }
 
-struct CaptureTagSuggestions: View {
+struct InlineTagSuggestions: View {
     @Environment(\.iosAppearance) private var theme
     @ScaledMetric(relativeTo: .body) private var fontSize = IOSTypography.fontSize
-    let input: CaptureTagInput
+    let identifier: String
+    let choose: (String) -> Void
+    let dismiss: () -> Void
     let tags: [IOSTag]
     let query: String
     let caret: CGRect
@@ -396,9 +427,9 @@ struct CaptureTagSuggestions: View {
             if height >= rowHeight + 8 {
                 ZStack(alignment: .topLeading) {
                     Color.clear.frame(height: max(0, cardTop)).contentShape(Rectangle())
-                        .onTapGesture { input.dismissSuggestions() }.accessibilityHidden(true)
-                    CaptureTagTable(names: names, query: query, rowHeight: rowHeight, font: font, textColor: theme.foreground.text,
-                                    selectionColor: theme.controlSelected, choose: input.choose)
+                        .onTapGesture(perform: dismiss).accessibilityHidden(true)
+                    CaptureTagTable(identifier: identifier, names: names, query: query, rowHeight: rowHeight, font: font,
+                                    textColor: theme.foreground.text, selectionColor: theme.controlSelected, choose: choose)
                         .frame(width: width, height: height)
                         .clipShape(shape)
                         .background {
@@ -417,6 +448,7 @@ struct CaptureTagSuggestions: View {
 }
 
 private struct CaptureTagTable: UIViewRepresentable {
+    let identifier: String
     let names: [String]
     let query: String
     let rowHeight: CGFloat
@@ -437,7 +469,7 @@ private struct CaptureTagTable: UIViewRepresentable {
         table.register(UITableViewCell.self, forCellReuseIdentifier: "tag")
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
-        table.accessibilityIdentifier = "capture-tag-suggestions"
+        table.accessibilityIdentifier = identifier
         return table
     }
     func updateUIView(_ table: UITableView, context: Context) {

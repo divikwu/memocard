@@ -26,6 +26,9 @@ final class IOSEditSession: Identifiable {
     }()
     var holdsBodyFocus = false
     var formatMenu: IOSFormatMenu?
+    var pendingFormatCommand: String?
+    struct TagSuggestion: Equatable { let query: String; let caret: CGRect }
+    var tagSuggestion: TagSuggestion?
     @ObservationIgnored weak var bodyInput: IOSBodyTextView?
     var imageLed = false
     private var leadingImageLayout: (path: String, images: [String], ratio: CGFloat)?
@@ -339,15 +342,87 @@ struct IOSNoteLoadingSkeleton: View {
     }
 }
 
+@MainActor @Observable
+private final class WholeBodyDraft: Identifiable {
+    let original: String
+    var text: String
+    var selection: NSRange
+    var composing = false
+    var conflict = false
+
+    init(_ source: String, selection: NSRange) {
+        original = source
+        text = source
+        self.selection = selection
+    }
+}
+
+private struct WholeBodyInput: UIViewRepresentable {
+    let draft: WholeBodyDraft
+
+    final class Input: UITextView, UITextViewDelegate {
+        var draft: WholeBodyDraft?
+        var initialSelection: NSRange?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil, let selection = initialSelection else { return }
+            initialSelection = nil
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.window != nil else { return }
+                self.becomeFirstResponder()
+                self.selectedRange = selection
+            }
+        }
+        func textViewDidChange(_ view: UITextView) {
+            draft?.composing = markedTextRange != nil
+            if markedTextRange == nil { draft?.text = text }
+        }
+        override func unmarkText() {
+            super.unmarkText()
+            textViewDidChange(self)
+        }
+        func textViewDidChangeSelection(_ view: UITextView) { draft?.selection = selectedRange }
+    }
+    func makeUIView(context: Context) -> Input {
+        let view = Input()
+        view.text = draft.text
+        view.draft = draft
+        view.delegate = view
+        view.initialSelection = draft.selection
+        view.textContainerInset = UIEdgeInsets(top: 16, left: 12, bottom: 16, right: 12)
+        view.font = .preferredFont(forTextStyle: .body)
+        view.adjustsFontForContentSizeCategory = true
+        view.smartDashesType = .no
+        view.smartQuotesType = .no
+        view.smartInsertDeleteType = .no
+        view.autocapitalizationType = .none
+        view.autocorrectionType = .no
+        view.accessibilityIdentifier = "editor-whole-body"
+        view.accessibilityLabel = "正文 Markdown"
+        return view
+    }
+    func updateUIView(_ view: Input, context: Context) {}
+}
+
 struct IOSEditor: View {
     let host: NativeHost
     @Bindable var session: IOSEditSession
+    @ObservedObject private var chromeState: NativeSurfaceState
     private var document: IOSNoteBlocks { session.document }
     @ScaledMetric(relativeTo: .title) private var titleSize: CGFloat = UIDevice.current.userInterfaceIdiom == .phone ? 28 : 32
     @ScaledMetric(relativeTo: .body) private var propertyTextSize = IOSTypography.fontSize
+    @ScaledMetric(relativeTo: .body) private var codeToolbarIconSize: CGFloat = 22
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var titleFocused: Bool
+    @State private var showsFinishButton = false
+    @State private var finishing = false
     @State private var outlineTarget: UUID?
-    @State private var imageFocusTarget: UUID?
+    @State private var bodyScrollTarget: UUID?
+    @State private var bodyViewportWidth: CGFloat = 0
     @State private var properties = false
+    @State private var pendingBodyTag: String?
+    @State private var wholeBody: WholeBodyDraft?
     @State private var choosingPhoto = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var typography = false
@@ -373,28 +448,53 @@ struct IOSEditor: View {
     }
     @State private var noteFonts: [String: String] = [:]
     private var fontKey: String { "ios.note.font." + (host.status?.vaultId ?? "") + "." + session.id }
-    var body: some View {
-        ScrollViewReader { proxy in
+    private static let saveCommand = "保存笔记"
+    private var editing: Bool { !session.holdsBodyFocus && (titleFocused || document.focused != nil) }
+
+    init(host: NativeHost, session: IOSEditSession) {
+        self.host = host
+        self.session = session
+        chromeState = host.nativeSurfaceStore.state(for: "chrome")
+    }
+
+    private var editorContent: some View {
+        let bodyPadding: CGFloat = 16
+        let bodyMaxWidth = (Double(host.appearance["measure"]) ?? 45) * IOSTypography.fontSize
+        let tableScrollInset = bodyPadding + max(0, (bodyViewportWidth - bodyMaxWidth) / 2)
+        let headings = editing || session.holdsBodyFocus ? [] : document.blocks.filter {
+            $0.level != nil && !$0.payload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return ScrollViewReader { proxy in
             ScrollView {
-                IOSBlockEditor(host: host, session: session, document: document, fonts: noteFonts, selection: $selection) { imageAboveTitle in
+                IOSBlockEditor(host: host, session: session, document: document, fonts: noteFonts,
+                               tableScrollInset: tableScrollInset, selection: $selection) { imageAboveTitle in
                     header(imageAboveTitle: imageAboveTitle)
                 }
-                .padding(.horizontal, 16).padding(.bottom, 32)
-                .frame(maxWidth: (Double(host.appearance["measure"]) ?? 45) * IOSTypography.fontSize)
+                .padding(.horizontal, bodyPadding).padding(.bottom, 32)
+                .frame(maxWidth: bodyMaxWidth)
                 .frame(maxWidth: .infinity).padding(.top, 12)
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bodyViewportWidth = $0 }
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: imageFocusTarget) { _, id in
+            .onChange(of: bodyScrollTarget) { _, id in
                 if let id {
                     proxy.scrollTo(id, anchor: .center)
-                    imageFocusTarget = nil
+                    bodyScrollTarget = nil
                 }
             }
             .onChange(of: outlineTarget) { _, id in
                 if let id {
-                    host.keyWindow?.endEditing(true)
                     proxy.scrollTo(id, anchor: .top)
                     outlineTarget = nil
+                }
+            }
+        }
+        .overlayPreferenceValue(CaptureCaretAnchor.self) { caret in
+            if let caret, let query = session.tagSuggestion?.query, session.formatMenu == nil, !session.holdsBodyFocus {
+                GeometryReader { geometry in
+                    InlineTagSuggestions(identifier: "body-tag-suggestions", choose: insertTag,
+                        dismiss: { session.tagSuggestion = nil }, tags: host.tags, query: query,
+                        caret: geometry[caret], size: geometry.size, cardTop: 0, toolbarHeight: 0)
                 }
             }
         }
@@ -404,46 +504,92 @@ struct IOSEditor: View {
                     session.formatMenu = nil
                     format(title, at: menu.anchor)
                 }, dismiss: { session.formatMenu = nil })
+                .id(menu.id)
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { bodyAccessory }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                if let pending = session.pendingFormatCommand {
+                    Text("选字后执行「" + pending + "」").font(.footnote)
+                        .padding(.horizontal, 12).padding(.vertical, 4).background(.regularMaterial, in: Capsule())
+                        .accessibilityIdentifier("editor-format-pending")
+                }
+                bodyAccessory
+                if !headings.isEmpty {
+                    outlineMenu(headings)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, bodyPadding)
+                        .frame(maxWidth: bodyMaxWidth)
+                        .frame(maxWidth: .infinity)
+                        .padding(.bottom, 12)
+                }
+            }
+        }
+    }
+
+    private var editorSurface: some View {
+        editorContent
         .onChange(of: document.focused) { _, _ in session.formatMenu = nil }
         .onChange(of: document.caret) { _, _ in session.formatMenu = nil }
+        .onChange(of: titleFocused) { _, focused in
+            if !focused, session.pendingFormatCommand == Self.saveCommand { session.pendingFormatCommand = nil }
+        }
+        .onChange(of: editing, initial: true) { _, editing in
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.24)) {
+                showsFinishButton = editing
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidChangeNotification)
+            .merge(with: NotificationCenter.default.publisher(for: UITextField.textDidChangeNotification))) { notice in
+            guard titleFocused, session.pendingFormatCommand == Self.saveCommand,
+                  let input = notice.object as? (UIView & UITextInput), input.isFirstResponder, input.markedTextRange == nil else { return }
+            DispatchQueue.main.async { finishEditing() }
+        }
+        #if DEBUG
+        .overlay(alignment: .topLeading) {
+            if UserDefaults.standard.bool(forKey: "qa.observeEditorKeyboard") { EditorKeyboardDismissals() }
+        }
+        #endif
         .toolbar {
-            if let chrome = host.nativeSurfaces["chrome"] {
+            if let chrome = chromeState.surface {
                 ToolbarItem(placement: .topBarTrailing) {
                     NativePageMenu(host: host, chrome: chrome) {
-                        let headings = document.blocks.filter { $0.level != nil }
-                        if !headings.isEmpty {
-                            Menu("大纲") {
-                                ForEach(headings) { heading in
-                                    Button(heading.payload) { outlineTarget = heading.id }
-                                }
+                        if session.hash == nil {
+                            Button {
+                                host.run { folders = try await session.vault.object("listFolders")["folders"] as? [String] ?? [] }
+                            } label: {
+                                Label("选择保存目录", image: "Editor-Folder01")
                             }
                         }
-                        Menu("文本格式") {
-                            ForEach(Self.commands, id: \.0) { group in
-                                Menu(group.0) { ForEach(group.1, id: \.self) { kind in Button(kind) { format(kind) } } }
-                            }
-                            Button("撤销") { format("撤销") }.disabled(!session.bodyHistory.canUndo)
-                            Button("重做") { format("重做") }.disabled(!session.bodyHistory.canRedo)
-                            if session.hash == nil {
-                                Button("选择保存目录") {
-                                    host.run { folders = try await session.vault.object("listFolders")["folders"] as? [String] ?? [] }
-                                }
-                            }
-                            Button("插入表格") { format("插入表格") }
-                            Menu("插入标签") {
-                                ForEach(host.tags) { tag in Button(tag.name) { insert("#" + tag.name + " ") } }
-                            }
+                        Button {
+                            typography = true
+                        } label: {
+                            Label("外观和布局", image: "Editor-SlidersHorizontal")
                         }
-                        Button("添加图片") { format("添加图片") }.disabled(host.busy)
-                        Button("外观和布局") { typography = true }
                         Divider()
                     }
                 }
             }
+            if showsFinishButton {
+                if #available(iOS 26.0, *) {
+                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(action: finishEditing) {
+                        Image(decorative: IOSEditorIcon.tick.rawValue)
+                            .resizable().scaledToFit().frame(width: 24, height: 24)
+                            .foregroundStyle(host.appearance.primaryIcon)
+                    }
+                    .disabled(finishing)
+                    .accessibilityLabel("保存并完成编辑")
+                    .accessibilityIdentifier("editor-finish")
+                }
+            }
         }
+    }
+
+    var body: some View {
+        editorSurface
         .photosPicker(isPresented: $choosingPhoto, selection: $photos, selectionBehavior: .ordered, matching: .images, preferredItemEncoding: .current)
         .onChange(of: photos) { _, items in
             guard !items.isEmpty else { return }
@@ -469,16 +615,47 @@ struct IOSEditor: View {
         }
         .sheet(isPresented: $table, onDismiss: resumeEditing) {
             IOSTableComposer {
-                if let anchor = returnAnchor, let (i, _) = anchor.resolve(document) {
-                    let offset = document.offset(of: i) + document.blocks[i].source.utf16.count
-                    insert("\n\n" + $0 + "\n\n", in: NSRange(location: offset, length: 0))
+                if let anchor = returnAnchor, session.insertBlock($0, kind: .table, at: anchor) {
                     returnAnchor = nil
-                } else if returnAnchor == nil { insert("\n\n" + $0 + "\n\n") }
-                else { host.problem = "正文已变化，请重新选择插入位置。" }
+                } else { host.problem = "正文已变化，请重新选择插入位置。" }
                 table = false
             }
         }
-        .sheet(isPresented: $properties) { IOSProperties(host: host, session: session) }
+        .sheet(isPresented: $properties, onDismiss: locatePendingBodyTag) {
+            IOSProperties(host: host, session: session) { name in
+                pendingBodyTag = name
+                properties = false
+            }
+        }
+        .sheet(item: $wholeBody, onDismiss: resumeEditing) { draft in
+            NavigationStack {
+                WholeBodyInput(draft: draft)
+                    .navigationTitle("正文全文（Markdown）").navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("取消") { wholeBody = nil } }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") {
+                                guard session.body == draft.original else { draft.conflict = true; return }
+                                if draft.text != draft.original {
+                                    session.editBody("编辑全文") {
+                                        document.load(draft.text)
+                                        let range = NSRange(location: min(NSMaxRange(draft.selection), draft.text.utf16.count), length: 0)
+                                        if !focusSource(range), let first = document.blocks.first, let field = first.formatField(0) {
+                                            document.focus(first.id, part: 0, at: NSRange(location: field.location, length: 0))
+                                        }
+                                        selection = range
+                                    }
+                                    returnAnchor = nil
+                                }
+                                wholeBody = nil
+                            }.disabled(draft.composing)
+                        }
+                    }
+                    .alert("正文已变化", isPresented: Bindable(draft).conflict) {
+                        Button("好") { }
+                    } message: { Text("请复制要保留的修改，关闭后重新打开全文。") }
+            }.interactiveDismissDisabled(draft.text != draft.original)
+        }
         .sheet(isPresented: $typography) {
             NavigationStack {
                 IOSForm {
@@ -511,17 +688,38 @@ struct IOSEditor: View {
         .onChange(of: session.hash) { host.render() }
     }
 
+    @ViewBuilder private func outlineMenu(_ headings: [IOSNoteBlock]) -> some View {
+        let menu = IOSNativeOutlineMenu(headings: headings, iconColor: host.appearance.primaryIcon) { outlineTarget = $0 }
+            .frame(width: 44, height: 44)
+
+        if #available(iOS 26.0, *) {
+            menu.glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            menu.background(.regularMaterial, in: Circle())
+        }
+    }
+
     @ViewBuilder private var bodyAccessory: some View {
-        if let id = document.focused, let i = document.index(id), let anchor {
+        if let id = document.focused, let i = document.index(id), document.blocks[i].kind == .code {
+            HStack(spacing: 16) {
+                Button {
+                    UIPasteboard.general.string = document.blocks[i].codeText
+                } label: {
+                    Label {
+                        Text("复制代码")
+                    } icon: {
+                        Image(decorative: IOSEditorIcon.copy.rawValue)
+                            .resizable().scaledToFit().frame(width: codeToolbarIconSize, height: codeToolbarIconSize)
+                    }
+                }
+                Button("转为正文") { format("正文") }
+            }.padding(.horizontal, 16).frame(minHeight: 44).editorGlass(in: Capsule()).padding(.vertical, 3)
+        } else if let id = document.focused, let i = document.index(id), let anchor {
             IOSFormatToolbar(session: session, anchor: anchor, paragraph: document.blocks[i].paragraphStyle,
                              perform: { format($0, at: $1) })
                 .opacity(session.holdsBodyFocus ? 0 : 1)
                 .allowsHitTesting(!session.holdsBodyFocus)
                 .accessibilityHidden(session.holdsBodyFocus)
-        } else if let id = document.focused, let i = document.index(id), document.blocks[i].kind == .code {
-            Button("复制代码", systemImage: "doc.on.doc") { UIPasteboard.general.string = document.blocks[i].codeText }
-                .padding(.horizontal, 16).frame(minHeight: 44).editorGlass(in: Capsule())
-                .padding(.vertical, 3)
         }
     }
 
@@ -539,6 +737,7 @@ struct IOSEditor: View {
             TextField("标题", text: $session.title, axis: .vertical)
                 .foregroundStyle(host.appearance.primaryText)
                 .font(Font(IOSTypography.noteFont(noteFonts["headingFont"] ?? host.appearance["headingFont"], size: titleSize, bold: true)))
+                .focused($titleFocused)
                 .accessibilityIdentifier("editor-title")
                 .padding(.top, imageAboveTitle ? visualSpacing - titleTopInset : 0)
             Button {
@@ -589,10 +788,94 @@ struct IOSEditor: View {
 
     private var anchor: IOSBodyAnchor? { IOSBodyAnchor(document, fallback: selection) }
 
+    private func finishEditing() {
+        guard editing, !finishing, !deferSaveForComposition() else { return }
+        if session.pendingFormatCommand == Self.saveCommand { session.pendingFormatCommand = nil }
+        finishing = true
+        Task {
+            defer { finishing = false }
+            do { try await session.flush() }
+            catch {
+                // The session shows the save error with retry actions beside the title.
+                return
+            }
+            guard host.editor === session, editing, !deferSaveForComposition() else { return }
+            titleFocused = false
+            session.bodyInput?.resignFirstResponder()
+        }
+    }
+
+    private func deferSaveForComposition() -> Bool {
+        if let input = session.bodyInput, input.markedTextRange != nil {
+            session.pendingFormatCommand = Self.saveCommand
+            input.afterComposition = { finishEditing() }
+            return true
+        }
+        if titleFocused, let window = host.keyWindow, hasMarkedText(in: window) {
+            session.pendingFormatCommand = Self.saveCommand
+            return true
+        }
+        return false
+    }
+
+    private func hasMarkedText(in view: UIView) -> Bool {
+        if view.isFirstResponder, let input = view as? UITextInput { return input.markedTextRange != nil }
+        return view.subviews.contains(where: hasMarkedText(in:))
+    }
+
+    private func insertTag(_ name: String) {
+        if let input = session.bodyInput, input.markedTextRange != nil {
+            session.pendingFormatCommand = "插入标签"
+            input.afterComposition = { insertTag(name) }
+            return
+        }
+        session.bodyInput?.syncSelection?()
+        guard let anchor else { insert("#" + name + " "); return }
+        let source = anchor.field as NSString
+        let active = InlineTagInsertion.active(in: editableInlineTags(in: anchor.field), at: anchor.selected)
+        let edit = InlineTagInsertion(in: source, at: anchor.selected, completing: active, name: name)
+        let updated = source.replacingCharacters(in: edit.range, with: edit.replacement)
+        session.replaceField(anchor, with: .init(source: updated, selection: NSRange(location: edit.caret, length: 0)), name: "插入标签")
+        session.tagSuggestion = nil
+    }
+
     private func suspendEditing(_ anchor: IOSBodyAnchor?) {
         returnAnchor = anchor
         session.holdsBodyFocus = true
         session.bodyInput?.resignFirstResponder()
+    }
+
+    private func locatePendingBodyTag() {
+        guard let tag = pendingBodyTag else { return }
+        pendingBodyTag = nil
+        locateTag(tag)
+    }
+
+    private func locateTag(_ name: String) {
+        guard let tag = editableInlineTags(in: session.body).first(where: { $0.name == name }) else { return }
+        let range = NSRange(location: tag.range.location + 1, length: tag.range.length - 1)
+        if !focusSource(range) {
+            suspendEditing(anchor)
+            wholeBody = WholeBodyDraft(session.body, selection: range)
+        }
+    }
+
+    @discardableResult private func focusSource(_ range: NSRange) -> Bool {
+        var end = 0
+        for block in document.blocks {
+            let start = end + block.before.utf16.count
+            end = start + block.source.utf16.count
+            guard range.location >= start, NSMaxRange(range) <= end else { continue }
+            let local = NSRange(location: range.location - start, length: range.length)
+            guard let part = block.formatParts.first(where: {
+                guard let field = block.formatField($0) else { return false }
+                return local.location >= field.location && NSMaxRange(local) <= NSMaxRange(field)
+            }) else { return false }
+            document.focus(block.id, part: part, at: local)
+            bodyScrollTarget = block.id
+            return true
+        }
+        return false
     }
     private func resumeEditing() {
         session.holdsBodyFocus = false
@@ -614,19 +897,24 @@ struct IOSEditor: View {
             }
         }
     }
-    private static let commands = [
-        ("文字", IOSInlineStyle.allCases.filter { $0 != .code }.map(\.rawValue) + ["清除文字样式"]),
-        ("段落", ["正文"] + IOSNoteBlock.headings + IOSNoteBlock.lists + ["引用", "提示框", "分隔线"]),
-        ("链接与代码", ["链接", "双链", "行内代码", "代码块", "行内公式", "块公式"]),
-    ]
     private func format(_ name: String, at displayed: IOSBodyAnchor? = nil) {
         if let input = session.bodyInput, input.markedTextRange != nil {
+            session.pendingFormatCommand = name
             input.afterComposition = { format(name) }
             return
         }
         // Dismissing the system selection menu may move UIKit's caret during the tap.
         if displayed == nil { session.bodyInput?.syncSelection?() }
         let target = displayed ?? anchor
+        if name == "选择本段" {
+            if let a = target, let (_, field) = a.resolve(document) { document.focus(a.block, part: a.part, at: field) }
+            return
+        }
+        if name == "选择全文" {
+            suspendEditing(target)
+            wholeBody = WholeBodyDraft(session.body, selection: NSRange(location: 0, length: session.body.utf16.count))
+            return
+        }
         if name == "撤销" { if session.bodyHistory.canUndo { session.bodyHistory.undo() }; return }
         if name == "重做" { if session.bodyHistory.canRedo { session.bodyHistory.redo() }; return }
         if name == "添加图片" {
@@ -658,7 +946,10 @@ struct IOSEditor: View {
             let point = range.location + a.selected.location
             let next = document.nextFormat
             var styles = next?.block == a.block && next?.location == point ? next?.styles ?? [:] : [:]
-            styles[style] = !(styles[style] ?? (model.state(style, at: a.selected) == 1))
+            let wasOn = styles[style] ?? (model.state(style, at: a.selected) == 1)
+            let conflict = style.oppositeBaseline.map { styles[$0] ?? (model.state($0, at: a.selected) == 1) } ?? false
+            styles[style] = !wasOn || conflict
+            if styles[style] == true, let opposite = style.oppositeBaseline { styles[opposite] = false }
             a.focus(document)
             document.nextFormat = .init(block: a.block, location: point, styles: styles, html: block.usesHTMLFields)
         } else if IOSInlineStyle(rawValue: name) != nil || name == "清除文字样式" {
@@ -673,9 +964,8 @@ struct IOSEditor: View {
             let text = model.source.replacingCharacters(in: a.selected, with: "$" + raw + "$")
             session.replaceField(a, with: .init(source: text, selection: NSRange(location: a.selected.location + 1, length: raw.utf16.count)), name: name)
         } else if name == "分隔线" {
-            let at = document.offset(of: i) + block.source.utf16.count
-            insert("\n\n---\n\n", in: NSRange(location: at, length: 0))
-        } else { session.changeParagraph(name, at: a) }
+            session.insertBlock("---", kind: .divider, at: a)
+        } else { session.changeParagraph(name == "转为正文" ? "正文" : name, at: a) }
     }
 
     private func applyLink(_ a: IOSBodyAnchor, target: String?, label: String, wiki: Bool) {
@@ -746,7 +1036,7 @@ struct IOSEditor: View {
         let paths = batch.paths.sorted { $0.key < $1.key }.map(\.value)
         guard !paths.isEmpty else { return }
         if let anchor = batch.anchor {
-            if session.insertImages(paths, at: anchor) { imageFocusTarget = document.focused }
+            if session.insertImages(paths, at: anchor) { bodyScrollTarget = document.focused }
             else { host.problem = "原段落已变化，请重新选择插图位置。" }
         } else {
             let images = paths.map { "![](" + $0 + ")" }.joined(separator: "\n\n")
@@ -754,6 +1044,72 @@ struct IOSEditor: View {
         }
     }
 }
+
+private struct IOSNativeOutlineMenu: UIViewRepresentable {
+    let headings: [IOSNoteBlock]
+    let iconColor: Color
+    let select: (UUID) -> Void
+
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(type: .system)
+        button.showsMenuAsPrimaryAction = true
+        button.preferredMenuElementOrder = .fixed
+        button.accessibilityLabel = "大纲"
+        button.accessibilityIdentifier = "editor-outline"
+        return button
+    }
+
+    func updateUIView(_ button: UIButton, context: Context) {
+        button.setImage(IOSEditorIcon.outline.image(size: 24, traits: button.traitCollection), for: .normal)
+        button.tintColor = UIColor(iconColor)
+
+        let baseLevel = headings.compactMap(\.level).min() ?? 1
+        let actions = headings.map { heading in
+            let indent = String(repeating: "\u{2003}", count: (heading.level ?? baseLevel) - baseLevel)
+            let label = heading.payload.split(whereSeparator: \.isNewline).joined(separator: " ")
+            let title = visibleTitle(indent + label, traits: button.traitCollection)
+            let action = UIAction(title: title) { _ in select(heading.id) }
+            action.accessibilityLabel = heading.payload
+            return action
+        }
+        let menu = UIMenu(title: "", children: actions)
+        if #available(iOS 17.4, *) {
+            let preferences = UIMenuDisplayPreferences()
+            preferences.maximumNumberOfTitleLines = 1
+            menu.displayPreferences = preferences
+        }
+        button.menu = menu
+    }
+
+    private func visibleTitle(_ title: String, traits: UITraitCollection) -> String {
+        if #available(iOS 17.4, *) { return title }
+        // Fit the text column of the compact menu on iOS 17.0–17.3.
+        let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
+        let attributes: [NSAttributedString.Key: Any] = [.font: font]
+        let availableWidth: CGFloat = 190
+        guard (title as NSString).size(withAttributes: attributes).width > availableWidth else { return title }
+        var prefix = ""
+        for character in title {
+            let candidate = prefix + String(character)
+            guard ((candidate + "…") as NSString).size(withAttributes: attributes).width <= availableWidth else { break }
+            prefix = candidate
+        }
+        return prefix + "…"
+    }
+}
+
+#if DEBUG
+private struct EditorKeyboardDismissals: View {
+    @State private var count = 0
+
+    var body: some View {
+        Text(String(count))
+            .font(.system(size: 1)).foregroundStyle(Color.clear).allowsHitTesting(false)
+            .accessibilityIdentifier("qa-editor-keyboard-dismissals")
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in count += 1 }
+    }
+}
+#endif
 
 private struct IOSTableComposer: View {
     let insert: (String) -> Void
