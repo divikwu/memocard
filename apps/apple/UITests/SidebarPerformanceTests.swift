@@ -784,12 +784,8 @@ final class SidebarPerformanceTests: XCTestCase {
         heading.typeText(title)
         let body = app.textViews["editor-body"].firstMatch
         body.tap()
-        app.buttons["页面操作"].tap()
-        let formats = app.buttons["文本格式"]
-        XCTAssertTrue(formats.waitForExistence(timeout: 3))
-        formats.tap()
-        app.buttons["文字"].tap()
-        app.collectionViews.buttons["粗体"].tap()
+        app.scrollViews["editor-format-scroll"].swipeLeft()
+        app.buttons["editor-format-粗体"].tap()
         XCTAssertTrue(body.waitForExistence(timeout: 5))
         app.typeText("Formatted")
         XCTAssertEqual(body.value as? String, "Formatted")
@@ -815,7 +811,835 @@ final class SidebarPerformanceTests: XCTestCase {
         app.descendants(matching: .any)["format-choice-" + title].firstMatch
     }
 
+    private func openNamedEditor(_ title: String) throws -> XCUIElement {
+        launchToNavigation()
+        try openRegisteredQAVault()
+        openNewNoteEditor()
+        let heading = app.descendants(matching: .any)["editor-title"].firstMatch
+        heading.tap()
+        heading.typeText(title)
+        let body = app.textViews["editor-body"].firstMatch
+        body.tap()
+        return body
+    }
+
+    private func reopenNote(_ title: String) {
+        app.buttons["返回"].tap()
+        let card = app.buttons["打开 " + title]
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+        card.tap()
+        XCTAssertTrue(app.textViews["editor-body"].firstMatch.waitForExistence(timeout: 6))
+    }
+
+    private func keepScreenshot(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    func testDetailSaveFinishesEditingAndPersists() throws {
+        let title = "Save Detail " + UUID().uuidString.prefix(8)
+        launchToNavigation()
+        try openRegisteredQAVault()
+        openNewNoteEditor()
+        let heading = app.descendants(matching: .any)["editor-title"].firstMatch
+        let body = app.textViews["editor-body"].firstMatch
+        let done = app.buttons["editor-finish"]
+        let more = app.buttons["页面操作"]
+        let toolbar = app.scrollViews["editor-format-scroll"]
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertFalse(done.exists)
+        more.tap()
+        let folder = app.buttons["选择保存目录"]
+        keepScreenshot("note-detail-new-menu-icons")
+        XCTAssertTrue(folder.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["外观和布局"].exists)
+        folder.tap()
+        let defaultFolder = app.buttons["笔记库默认目录"]
+        XCTAssertTrue(defaultFolder.waitForExistence(timeout: 5))
+        defaultFolder.tap()
+
+        heading.tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        heading.typeText(title)
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+
+        body.tap()
+        app.typeText("Saved from the toolbar")
+        body.tap()
+        let docked = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            keyboard.exists && keyboard.frame.midY < self.app.frame.maxY && toolbar.frame.maxY <= keyboard.frame.minY + 4
+        }, object: toolbar)
+        XCTAssertEqual(XCTWaiter.wait(for: [docked], timeout: 5), .completed)
+        XCTAssertEqual(done.label, "保存并完成编辑")
+        XCTAssertLessThan(more.frame.maxX, done.frame.minX)
+        keepScreenshot("note-finish-editing")
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(toolbar.exists)
+        XCTAssertEqual(body.value as? String, "Saved from the toolbar")
+        keepScreenshot("note-finish-reading")
+
+        body.tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5), "The button also ends editing without changes.")
+        body.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let start = origin.withOffset(CGVector(dx: app.frame.midX, dy: toolbar.frame.minY - 20))
+        let end = origin.withOffset(CGVector(dx: app.frame.midX, dy: app.frame.maxY - 40))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(done.exists || toolbar.exists)
+
+        app.terminate()
+        launchToNavigation()
+        let card = app.buttons["打开 " + title]
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+        card.tap()
+        XCTAssertTrue(body.waitForExistence(timeout: 6))
+        XCTAssertEqual(heading.value as? String, title)
+        XCTAssertEqual(body.value as? String, "Saved from the toolbar")
+        XCTAssertFalse(done.exists)
+    }
+
+    func testDetailSaveWaitsForPinyinInBodyAndTitle() throws {
+        let title = "Save IME " + UUID().uuidString.prefix(8)
+        let body = try openNamedEditor(title)
+        let heading = app.descendants(matching: .any)["editor-title"].firstMatch
+        let done = app.buttons["editor-finish"]
+        let pending = app.staticTexts["editor-format-pending"]
+        let candidate = app.cells.matching(identifier: "设计").firstMatch
+
+        for letter in "sheji" { app.keys[String(letter)].tap() }
+        XCTAssertTrue(candidate.waitForExistence(timeout: 5), "Use the Simplified Pinyin keyboard.")
+        done.tap()
+        XCTAssertTrue(pending.waitForExistence(timeout: 4))
+        XCTAssertTrue(candidate.exists && done.exists)
+        keepScreenshot("note-finish-pinyin")
+        candidate.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(body.value as? String, "设计")
+
+        heading.tap()
+        heading.typeKey(.rightArrow, modifierFlags: .command)
+        for letter in "sheji" { app.keys[String(letter)].tap() }
+        XCTAssertTrue(candidate.waitForExistence(timeout: 5))
+        done.tap()
+        XCTAssertTrue(pending.waitForExistence(timeout: 4))
+        XCTAssertTrue(candidate.exists && done.exists)
+        candidate.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(pending.exists)
+        XCTAssertEqual(heading.value as? String, title + "设计")
+        reopenNote(title + "设计")
+        XCTAssertEqual(body.value as? String, "设计")
+    }
+
+    func testBodyTagCompletionReplacesPrefixAndPersists() throws {
+        let title = "P1 Tag " + UUID().uuidString.prefix(8)
+        let body = try openNamedEditor(title)
+        app.typeText("#top")
+        XCTAssertEqual(body.value as? String, "#top")
+        let candidate = app.tables["body-tag-suggestions"].cells["topic1"]
+        XCTAssertTrue(candidate.waitForExistence(timeout: 5))
+        candidate.tap()
+        app.typeText("tail")
+        XCTAssertEqual(body.value as? String, "#topic1 tail")
+        reopenNote(title)
+        XCTAssertEqual(body.value as? String, "#topic1 tail")
+        keepScreenshot("p1-tag-reopened")
+        app.buttons["查看属性"].tap()
+        let tags = app.buttons["property-value-system:tags"]
+        XCTAssertTrue(tags.waitForExistence(timeout: 5))
+        XCTAssertEqual(tags.value as? String, "topic1")
+        keepScreenshot("p1-tag-properties")
+        dismissNoteProperties()
+        app.buttons["返回"].tap()
+        app.buttons["tab-search"].tap()
+        let search = app.textFields["搜索笔记或标签"]
+        search.tap()
+        search.typeText("topic1")
+        app.buttons["标签 topic1"].tap()
+        XCTAssertTrue(app.buttons["打开 " + title].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.buttons["筛选笔记"].value as? String, "已选 1 个标签")
+    }
+
+    func testBodyTagSuggestionsCompleteMidTokenAfterChineseText() throws {
+        let title = "P1 Tag Middle " + UUID().uuidString.prefix(8)
+        let body = try openNamedEditor(title)
+        app.typeText("设计")
+        app.typeText("#")
+        XCTAssertTrue(app.tables["body-tag-suggestions"].waitForExistence(timeout: 4))
+        app.typeText("topOld rest")
+        XCTAssertEqual(body.value as? String, "设计 #topOld rest")
+        for _ in 0..<8 { app.typeKey(.leftArrow, modifierFlags: []) }
+        let option = app.tables["body-tag-suggestions"].cells["topic1"]
+        XCTAssertTrue(option.waitForExistence(timeout: 5))
+        keepScreenshot("p1-tag-candidates")
+        option.tap()
+        app.typeText("keep ")
+        XCTAssertEqual(body.value as? String, "设计 #topic1 keep rest")
+        reopenNote(title)
+        XCTAssertEqual(body.value as? String, "设计 #topic1 keep rest")
+    }
+
+    private func typeUnconfirmedCaptureTag() throws -> XCUIElement {
+        let capture = app.buttons["quick-capture"]
+        try XCTSkipUnless(capture.label == "记下此刻的想法…", "Use an empty quick capture to preserve existing drafts.")
+        capture.tap()
+        app.buttons["capture-tag-picker"].tap()
+        for letter in "sheji" { app.keys[String(letter)].tap() }
+        // The system candidate has an identifier. The vault suggestions only have labels.
+        let chinese = app.cells.matching(identifier: "设计").firstMatch
+        XCTAssertTrue(chinese.waitForExistence(timeout: 5), "Use the Simplified Pinyin keyboard.")
+        return chinese
+    }
+
+    private func recordAndCheckCapture(tag: String, method: String) {
+        let input = app.textViews["快速输入内容"]
+        let text = input.value as? String ?? ""
+        XCTAssertEqual(text.trimmingCharacters(in: .whitespaces), "#" + tag)
+        if !text.hasSuffix(" ") { app.typeText(" ") }
+        let marker = "P1Capture" + method + UUID().uuidString.prefix(8)
+        app.typeText(marker)
+        let expected = "#" + tag + " " + marker
+        XCTAssertEqual(input.value as? String, expected)
+        app.buttons["记录"].doubleTap()
+        XCTAssertTrue(input.waitForNonExistence(timeout: 6))
+        let latest = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "打开 新内容")).firstMatch
+        XCTAssertTrue(latest.waitForExistence(timeout: 8))
+        latest.tap()
+        let body = app.textViews["editor-body"].firstMatch
+        XCTAssertTrue(body.waitForExistence(timeout: 5))
+        XCTAssertEqual(body.value as? String, expected)
+        keepScreenshot("p1-quick-reopened-" + method)
+        app.buttons["查看属性"].tap()
+        let tags = app.buttons["property-value-system:tags"]
+        XCTAssertTrue(tags.waitForExistence(timeout: 5))
+        XCTAssertEqual(tags.value as? String, tag)
+    }
+
+    func testQuickCaptureWaitsForPinyinConfirmation() throws {
+        launchToNavigation()
+        try openRegisteredQAVault()
+        let chinese = try typeUnconfirmedCaptureTag()
+        let record = app.buttons["记录"]
+        record.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.textViews["快速输入内容"].exists, "Recording must preserve the marked text and the keyboard.")
+        XCTAssertTrue(chinese.exists)
+        XCTAssertFalse(record.isEnabled)
+        XCTAssertTrue(app.staticTexts["请先选字"].exists)
+        keepScreenshot("p1-quick-marked")
+        chinese.tap()
+        let suggestion = app.tables["capture-tag-suggestions"].cells["设计"]
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 5))
+        suggestion.tap()
+        recordAndCheckCapture(tag: "设计", method: "Candidate")
+    }
+
+    func testQuickCapturePreservesSpaceAndLiteralPinyinConfirmations() throws {
+        launchToNavigation()
+        try openRegisteredQAVault()
+        for (key, tag, method) in [("space", "设计", "Space"), ("Return", "sheji", "Return")] {
+            _ = try typeUnconfirmedCaptureTag()
+            app.descendants(matching: .any)[key].firstMatch.tap()
+            recordAndCheckCapture(tag: tag, method: method)
+            dismissNoteProperties()
+            app.buttons["返回"].tap()
+        }
+    }
+
+    func testInlineMathKeepsTypingOrderAndReopensForEditing() throws {
+        let title = "P1 Math " + UUID().uuidString.prefix(8)
+        let body = try openNamedEditor(title)
+        app.typeText("Start End")
+        for _ in 0..<3 { app.typeKey(.leftArrow, modifierFlags: []) }
+        chooseMoreFormat("行内公式", in: "文字样式")
+        for key in ["x", "^", "2"] { app.typeText(key) }
+        XCTAssertEqual(body.value as? String, "Start $x^2$End")
+        app.typeKey(.rightArrow, modifierFlags: .command)
+        app.typeText("\n")
+        app.typeText("Check ")
+        chooseMoreFormat("行内公式", in: "文字样式")
+        if !app.keys["1"].isHittable { app.keys["more"].tap() }
+        for digit in ["1", "2", "3"] { app.keys[digit].tap() }
+        let second = app.textViews.matching(identifier: "editor-body").element(boundBy: 1)
+        XCTAssertEqual(second.value as? String, "Check $123$")
+        keepScreenshot("p1-math-editing")
+        reopenNote(title)
+        XCTAssertEqual(body.value as? String, "Start \u{fffc}End")
+        XCTAssertEqual(second.value as? String, "Check \u{fffc}")
+        keepScreenshot("p1-math-reopened")
+        let prefixWidth = ("Start " as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: 16)]).width
+        body.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: prefixWidth + 6, dy: body.frame.height / 2)).tap()
+        XCTAssertEqual(body.value as? String, "Start $x^2$End")
+        app.typeKey(.leftArrow, modifierFlags: .shift)
+        app.typeText("3")
+        XCTAssertEqual(body.value as? String, "Start $x^3$End")
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertEqual(body.value as? String, "Start $x^2$End")
+        app.typeKey("z", modifierFlags: [.command, .shift])
+        XCTAssertEqual(body.value as? String, "Start $x^3$End")
+        reopenNote(title)
+        keepScreenshot("p1-math-revised")
+        body.tap()
+        XCTAssertEqual(body.value as? String, "Start $x^3$End")
+    }
+
+    private func openMoreFormats(_ submenu: String? = nil) {
+        app.buttons["editor-format-更多格式"].tap()
+        if let submenu {
+            let category = formatChoice(submenu)
+            XCTAssertTrue(category.waitForExistence(timeout: 3))
+            category.tap()
+        }
+    }
+
+    private func chooseMoreFormat(_ name: String, in submenu: String? = nil) {
+        openMoreFormats(submenu)
+        let choice = formatChoice(name)
+        let menu = app.tables["editor-format-options"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 3))
+        let bounds = menu.frame.insetBy(dx: 0, dy: 8)
+        for _ in 0..<8 {
+            if choice.exists, bounds.contains(CGPoint(x: bounds.midX, y: choice.frame.midY)), choice.isHittable { break }
+            let above = choice.exists && choice.frame.midY < bounds.minY
+            let upper = menu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.28))
+            let lower = menu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78))
+            (above ? upper : lower).press(forDuration: 0.06, thenDragTo: above ? lower : upper, withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        choice.tap()
+        XCTAssertTrue(menu.waitForNonExistence(timeout: 3), "命令未执行：" + name)
+    }
+
+    private func bodyField(_ value: String) -> XCUIElement {
+        app.textViews.matching(NSPredicate(format: "identifier == %@ AND value == %@", "editor-body", value)).firstMatch
+    }
+
+    func testTypingSpaceAfterTurningBoldOffKeepsPlainText() throws {
+        let title = "Edit Bold " + UUID().uuidString.prefix(8)
+        let body = try openNamedEditor(title)
+        let bold = app.buttons["editor-format-粗体"]
+        app.typeText("Probe ")
+        app.scrollViews["editor-format-scroll"].swipeLeft()
+        bold.tap()
+        app.typeText("123")
+        bold.tap()
+        app.typeText(" ")
+        XCTAssertEqual(body.value as? String, "Probe 123 ")
+        app.typeText("4")
+        XCTAssertNotEqual(bold.value as? String, "已应用")
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertEqual(body.value as? String, "Probe 123 ")
+        app.typeKey("z", modifierFlags: [.command, .shift])
+        XCTAssertEqual(body.value as? String, "Probe 123 4")
+        app.typeText("\n")
+        app.typeText("Control ")
+        chooseMoreFormat("删除线", in: "文字样式")
+        app.typeText("123")
+        chooseMoreFormat("删除线", in: "文字样式")
+        app.typeText("4")
+        reopenNote(title)
+        XCTAssertEqual(body.value as? String, "Probe 123 4")
+        XCTAssertTrue(bodyField("Control 1234").exists)
+        keepScreenshot("edit-bold-reopened")
+    }
+
+    func testBaselineStylesAreExclusiveAfterReopen() throws {
+        let title = "Edit Script " + UUID().uuidString.prefix(8)
+        let body = try openNamedEditor(title)
+        app.typeText("Beta")
+        app.typeKey("a", modifierFlags: .command)
+        chooseMoreFormat("上标", in: "文字样式")
+        chooseMoreFormat("下标", in: "文字样式")
+        reopenNote(title)
+        body.tap()
+        app.typeKey("a", modifierFlags: .command)
+        openMoreFormats("文字样式")
+        XCTAssertTrue(formatChoice("下标").isSelected)
+        XCTAssertFalse(formatChoice("上标").isSelected)
+        keepScreenshot("edit-scripts-reopened")
+    }
+
+    func testTableAndRuleSplitAtCaretAndRestoreHistory() throws {
+        let title = "Edit Blocks " + UUID().uuidString.prefix(8)
+        _ = try openNamedEditor(title)
+        app.typeText("LeftRight")
+        for _ in "Right" { app.typeKey(.leftArrow, modifierFlags: []) }
+        chooseMoreFormat("插入表格", in: "段落与插入")
+        let first = app.textFields["第 1 列"].firstMatch
+        first.tap()
+        first.typeText("Item")
+        app.buttons["插入"].tap()
+        XCTAssertTrue(bodyField("Right").waitForExistence(timeout: 5))
+        XCTAssertTrue(bodyField("Left").exists)
+        app.typeText("A")
+        XCTAssertTrue(bodyField("AItem").exists)
+        bodyField("Right").tap()
+        app.typeKey(.leftArrow, modifierFlags: .command)
+        app.typeKey(.rightArrow, modifierFlags: [])
+        chooseMoreFormat("分隔线", in: "段落与插入")
+        app.typeText("X")
+        XCTAssertTrue(bodyField("Xight").exists)
+        app.typeKey("z", modifierFlags: .command)
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertTrue(bodyField("Right").exists)
+        app.typeKey("z", modifierFlags: [.command, .shift])
+        reopenNote(title)
+        XCTAssertTrue(bodyField("R").exists && bodyField("ight").exists)
+        let rule = app.descendants(matching: .any)["editor-horizontal-rule"].firstMatch
+        XCTAssertGreaterThan(rule.frame.width, app.frame.width * 0.8)
+        keepScreenshot("edit-blocks-reopened")
+    }
+
+    func testSpecialBlocksConvertToBodyWithoutLosingLines() throws {
+        let title = "Edit Convert " + UUID().uuidString.prefix(8)
+        let body = try openNamedEditor(title)
+        app.typeText("First")
+        app.buttons["editor-format-代码块"].tap()
+        app.typeKey(.rightArrow, modifierFlags: .command)
+        app.typeText("\nSecond")
+        reopenNote(title)
+        body.tap()
+        XCTAssertTrue(app.buttons["复制代码"].exists)
+        keepScreenshot("editor-code-toolbar")
+        app.buttons["转为正文"].tap()
+        XCTAssertTrue(app.buttons["editor-format-段落样式"].exists)
+        XCTAssertEqual(body.value as? String, "First\nSecond")
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["复制代码"].exists)
+        app.typeKey("z", modifierFlags: [.command, .shift])
+        chooseMoreFormat("提示框", in: "段落与插入")
+        openMoreFormats("文字样式")
+        XCTAssertFalse(app.buttons["editor-format-粗体"].exists)
+        XCTAssertTrue(formatChoice("粗体").isHittable)
+        app.tables["editor-format-options"].descendants(matching: .any)["editor-format-back"].firstMatch.tap()
+        formatChoice("转为正文").tap()
+        reopenNote(title)
+        XCTAssertEqual(body.value as? String, "First\nSecond")
+        keepScreenshot("edit-convert-reopened")
+    }
+
+    func testPropertyTagCreateRenameAndLocateBodyOccurrence() throws {
+        let suffix = String(UUID().uuidString.prefix(8)).lowercased()
+        let title = "Edit Tags " + suffix
+        _ = try openNamedEditor(title)
+        app.typeText("First #topic1 here")
+        app.typeText("\n")
+        app.typeText("Second #topic1 here")
+        app.buttons["查看属性"].tap()
+        let tags = app.buttons["property-value-system:tags"]
+        tags.tap()
+        let query = app.textFields["property-value"]
+        let name = "edit" + suffix
+        query.tap()
+        query.typeText(name)
+        app.buttons["创建并完成"].tap()
+        XCTAssertTrue(tags.waitForExistence(timeout: 6))
+        tags.tap()
+        query.tap()
+        query.typeText(name)
+        app.buttons["编辑 " + name].tap()
+        let field = app.textFields["名称"]
+        field.tap()
+        field.typeText("x")
+        app.buttons["option-settings-done"].tap()
+        XCTAssertTrue(app.buttons["移除 " + name + "x"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["创建 " + name].exists)
+        keepScreenshot("edit-tag-renamed")
+        app.buttons["定位正文标签 topic1"].tap()
+        XCTAssertTrue(app.buttons["editor-format-粗体"].waitForExistence(timeout: 6))
+        app.typeText("topic2")
+        reopenNote(title)
+        XCTAssertTrue(bodyField("First #topic2 here").exists && bodyField("Second #topic1 here").exists)
+        keepScreenshot("edit-tag-located")
+    }
+
+    func testMoreStaysVisibleAndWholeBodySelectionCanReplaceAndUndo() throws {
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
+        let title = "Edit Whole " + UUID().uuidString.prefix(8)
+        let body = try openNamedEditor(title)
+        app.typeText("First paragraph")
+        app.typeText("\n")
+        app.typeText("Second paragraph")
+        let more = app.buttons["editor-format-更多格式"]
+        XCTAssertTrue(more.isHittable)
+        XCTAssertLessThanOrEqual(more.frame.maxX, app.frame.maxX)
+        keepScreenshot("edit-toolbar-caret")
+        let position = more.frame
+        app.scrollViews["editor-format-scroll"].swipeLeft()
+        XCTAssertEqual(more.frame.minX, position.minX, accuracy: 0.5)
+        XCTAssertEqual(more.frame.midY, app.scrollViews["editor-format-scroll"].frame.midY, accuracy: 0.5)
+        keepScreenshot("toolbar-divider-spacing")
+        let link = app.buttons["editor-format-链接"].frame.insetBy(dx: 4, dy: 4)
+        let bold = app.buttons["editor-format-粗体"].frame.insetBy(dx: 4, dy: 4)
+        let italic = app.buttons["editor-format-斜体"].frame.insetBy(dx: 4, dy: 4)
+        XCTAssertEqual(bold.minX - link.maxX, 20, accuracy: 0.5)
+        XCTAssertEqual(italic.minX - bold.maxX, 12, accuracy: 0.5)
+        XCTAssertEqual(bold.width, 40, accuracy: 0.5)
+        more.tap()
+        XCTAssertTrue(formatChoice("选择").exists)
+        keepScreenshot("edit-toolbar-groups")
+        formatChoice("选择").tap()
+        XCTAssertTrue(formatChoice("选择本段").exists)
+        formatChoice("选择全文").tap()
+        let whole = app.textViews["editor-whole-body"]
+        XCTAssertTrue(whole.waitForExistence(timeout: 5))
+        XCTAssertEqual(whole.value as? String, "First paragraph\n\nSecond paragraph")
+        keepScreenshot("edit-whole-selection")
+        app.typeText("Replacement")
+        app.buttons["取消"].tap()
+        XCTAssertTrue(bodyField("Second paragraph").exists)
+        chooseMoreFormat("选择全文", in: "选择")
+        app.typeText("Replacement")
+        app.buttons["完成"].tap()
+        XCTAssertTrue(bodyField("Replacement").waitForExistence(timeout: 5))
+        chooseMoreFormat("撤销")
+        XCTAssertTrue(bodyField("Second paragraph").exists)
+        reopenNote(title)
+        XCTAssertEqual(body.value as? String, "First paragraph")
+    }
+
+    func testMoreFormatsOpensShortSubmenusAndDeduplicatesToolbarCommands() throws {
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
+                                "-ios.appearance", "{interfaceTheme = minimal; neutralPalette = neutral; theme = light;}"]
+        let title = "More Menu " + UUID().uuidString.prefix(8)
+        let body = try openNamedEditor(title)
+        app.typeText("Format probe")
+        body.tap()
+        let code = app.buttons["editor-format-代码块"]
+        let quote = app.buttons["editor-format-引用"]
+        let more = app.buttons["editor-format-更多格式"]
+        let menu = app.tables["editor-format-options"]
+        let back = menu.descendants(matching: .any)["editor-format-back"].firstMatch
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+        let keyboardFrame = keyboard.frame
+
+        func checkRoot() {
+            XCTAssertTrue(menu.waitForExistence(timeout: 4))
+            for name in ["撤销", "重做", "选择", "文字样式", "段落与插入"] {
+                let row = formatChoice(name)
+                XCTAssertTrue(row.exists, name)
+                XCTAssertTrue(menu.frame.contains(row.frame), name)
+            }
+            XCTAssertEqual(menu.cells.count, 5)
+        }
+
+        XCTAssertTrue(code.isHittable && quote.isHittable)
+        more.tap()
+        checkRoot()
+        let rootFrame = menu.frame
+        keepScreenshot("more-formats-root")
+        formatChoice("文字样式").tap()
+        XCTAssertTrue(back.isHittable)
+        XCTAssertTrue(formatChoice("删除线").isHittable)
+        for name in ["粗体", "斜体", "高亮"] { XCTAssertFalse(formatChoice(name).exists, name) }
+        keepScreenshot("more-formats-caret-styles")
+        back.tap()
+        checkRoot()
+        XCTAssertEqual(menu.frame, rootFrame)
+        XCTAssertEqual(keyboard.frame, keyboardFrame)
+        formatChoice("段落与插入").tap()
+        XCTAssertTrue(formatChoice("插入表格").isHittable)
+        XCTAssertFalse(formatChoice("代码块").exists)
+        XCTAssertFalse(formatChoice("引用").exists)
+        keepScreenshot("more-formats-caret-inserts")
+
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.30)).tap()
+        XCTAssertTrue(menu.waitForNonExistence(timeout: 4))
+        app.typeKey("a", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["editor-format-粗体"].isHittable)
+        XCTAssertFalse(code.exists || quote.exists)
+        more.tap()
+        checkRoot()
+        formatChoice("文字样式").tap()
+        for name in ["粗体", "斜体", "高亮"] { XCTAssertFalse(formatChoice(name).exists, name) }
+        back.tap()
+        formatChoice("段落与插入").tap()
+        XCTAssertTrue(formatChoice("代码块").isHittable && formatChoice("引用").isHittable)
+        keepScreenshot("more-formats-selected-inserts")
+        formatChoice("代码块").tap()
+        XCTAssertTrue(app.buttons["editor-code-language"].waitForExistence(timeout: 4))
+        XCTAssertEqual(body.value as? String, "Format probe")
+        reopenNote(title)
+        XCTAssertTrue(app.buttons["editor-code-language"].exists)
+        XCTAssertEqual(body.value as? String, "Format probe")
+    }
+
+    func testFormatMenuWaitsForSystemPinyinCandidate() throws {
+        let title = "Edit IME " + UUID().uuidString.prefix(8)
+        let body = try openNamedEditor(title)
+        for letter in "sheji" { app.keys[String(letter)].tap() }
+        let candidate = app.cells.matching(identifier: "设计").firstMatch
+        XCTAssertTrue(candidate.waitForExistence(timeout: 4))
+        app.buttons["editor-format-段落样式"].tap()
+        XCTAssertTrue(app.staticTexts["editor-format-pending"].exists)
+        XCTAssertFalse(app.tables["editor-format-options"].exists)
+        XCTAssertTrue(candidate.exists)
+        keepScreenshot("edit-format-pinyin-pending")
+        candidate.tap()
+        XCTAssertTrue(formatChoice("一级标题").waitForExistence(timeout: 5))
+        formatChoice("一级标题").tap()
+        XCTAssertFalse(app.staticTexts["editor-format-pending"].exists)
+        reopenNote(title)
+        XCTAssertEqual(body.value as? String, "设计")
+        keepScreenshot("edit-format-pinyin-reopened")
+    }
+
+    func testPropertySearchCanCloseAndWaitsForConfirmedTagName() throws {
+        let suffix = String(UUID().uuidString.prefix(8)).lowercased()
+        let title = "Edit Search " + suffix
+        _ = try openNamedEditor(title)
+        app.typeText("Before")
+        app.buttons["查看属性"].tap()
+        let tags = app.buttons["property-value-system:tags"]
+        let query = app.textFields["property-value"]
+        tags.tap()
+        query.tap()
+        query.typeText("filter" + suffix)
+        app.buttons["关闭"].firstMatch.tap()
+        XCTAssertTrue(tags.waitForExistence(timeout: 4))
+        XCTAssertFalse((tags.value as? String ?? "").contains(suffix))
+        tags.tap()
+        query.tap()
+        let prefix = "ime" + suffix
+        query.typeText(prefix)
+        for letter in "sheji" { app.keys[String(letter)].tap() }
+        let candidate = app.cells.matching(identifier: "设计").firstMatch
+        XCTAssertTrue(candidate.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["property-options-done"].isEnabled)
+        candidate.tap()
+        app.buttons["创建并完成"].tap()
+        XCTAssertTrue(tags.waitForExistence(timeout: 5))
+        XCTAssertEqual(tags.value as? String, prefix + "设计")
+        dismissNoteProperties()
+        reopenNote(title)
+        app.buttons["查看属性"].tap()
+        XCTAssertEqual(tags.value as? String, prefix + "设计")
+        keepScreenshot("edit-property-confirmed-name")
+    }
+
+    func testBlockInsertionAtStartAndEndPreservesOnlyContent() throws {
+        let title = "Edit Edges " + UUID().uuidString.prefix(8)
+        _ = try openNamedEditor(title)
+        app.typeText("Middle")
+        app.typeKey(.leftArrow, modifierFlags: .command)
+        chooseMoreFormat("插入表格", in: "段落与插入")
+        app.textFields["第 1 列"].firstMatch.tap()
+        app.typeText("Start")
+        app.buttons["插入"].tap()
+        let middle = bodyField("Middle")
+        XCTAssertTrue(middle.waitForExistence(timeout: 4))
+        middle.tap()
+        app.typeKey(.rightArrow, modifierFlags: .command)
+        chooseMoreFormat("分隔线", in: "段落与插入")
+        app.typeText("End")
+        XCTAssertTrue(bodyField("End").exists)
+        reopenNote(title)
+        XCTAssertTrue(bodyField("Start").exists && middle.exists && bodyField("End").exists)
+        keepScreenshot("edit-edges-reopened")
+    }
+
+    func testLegacyScriptsAndMultifieldCalloutPreserveContents() throws {
+        let title = "Edit Legacy " + UUID().uuidString.prefix(8)
+        _ = try openNamedEditor(title)
+        app.typeText("Seed")
+        chooseMoreFormat("选择全文", in: "选择")
+        app.typeText("<sub><sup>Beta</sup></sub>\n\n<aside data-callout=\"gray\"><p>One</p><p><strong>Two</strong></p></aside>")
+        app.buttons["完成"].tap()
+        reopenNote(title)
+        bodyField("Beta").tap()
+        app.typeKey("a", modifierFlags: .command)
+        chooseMoreFormat("上标", in: "文字样式")
+        openMoreFormats("文字样式")
+        XCTAssertTrue(formatChoice("上标").isSelected)
+        XCTAssertFalse(formatChoice("下标").isSelected)
+        formatChoice("下标").tap()
+        chooseMoreFormat("上标", in: "文字样式")
+        chooseMoreFormat("清除文字样式", in: "文字样式")
+        chooseMoreFormat("撤销")
+        reopenNote(title)
+        bodyField("Two").coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.5)).tap()
+        chooseMoreFormat("转为正文")
+        XCTAssertTrue(bodyField("One").exists && bodyField("Two").exists)
+        reopenNote(title)
+        bodyField("Beta").tap()
+        app.typeKey("a", modifierFlags: .command)
+        openMoreFormats("文字样式")
+        XCTAssertTrue(formatChoice("上标").isSelected)
+        XCTAssertFalse(formatChoice("下标").isSelected)
+        keepScreenshot("edit-legacy-reopened")
+    }
+
+    func testStyledBlockSplitsPreserveBothSidesAndBoundarySeparators() throws {
+        let title = "Edit Styled " + UUID().uuidString.prefix(8)
+        _ = try openNamedEditor(title)
+        app.typeText("Seed")
+        chooseMoreFormat("选择全文", in: "选择")
+        app.typeText("Intro\n## **HeadTail**\n\nLast")
+        app.buttons["完成"].tap()
+        reopenNote(title)
+        bodyField("HeadTail").tap()
+        app.typeKey(.leftArrow, modifierFlags: .command)
+        for _ in "Head" { app.typeKey(.rightArrow, modifierFlags: []) }
+        chooseMoreFormat("分隔线", in: "段落与插入")
+        XCTAssertTrue(bodyField("Head").exists && bodyField("Tail").exists)
+        bodyField("Head").tap()
+        app.typeKey(.leftArrow, modifierFlags: .command)
+        chooseMoreFormat("分隔线", in: "段落与插入")
+        bodyField("Last").tap()
+        app.typeKey(.rightArrow, modifierFlags: .command)
+        chooseMoreFormat("插入表格", in: "段落与插入")
+        app.textFields["第 1 列"].firstMatch.tap()
+        app.typeText("End")
+        app.buttons["插入"].tap()
+        reopenNote(title)
+        XCTAssertTrue(bodyField("Head").exists && bodyField("Tail").exists && bodyField("End").exists)
+        bodyField("Intro").tap()
+        XCTAssertEqual(app.buttons["editor-format-段落样式"].value as? String, "正文")
+        keepScreenshot("edit-styled-edges")
+    }
+
+    func testCodeBlockConvertsMarkdownPunctuationLiterally() throws {
+        let title = "Edit Literal " + UUID().uuidString.prefix(8)
+        _ = try openNamedEditor(title)
+        app.typeText("Seed")
+        app.buttons["editor-format-代码块"].tap()
+        app.typeKey("a", modifierFlags: .command)
+        let literal = "**stars** <b> $x$ & #topic1"
+        app.typeText(literal)
+        reopenNote(title)
+        bodyField(literal).tap()
+        app.buttons["转为正文"].tap()
+        XCTAssertTrue(app.buttons["editor-format-段落样式"].waitForExistence(timeout: 4))
+        reopenNote(title)
+        XCTAssertTrue(bodyField(literal).exists)
+        app.buttons["查看属性"].tap()
+        let tags = app.buttons["property-value-system:tags"]
+        XCTAssertTrue(tags.waitForExistence(timeout: 5))
+        tags.tap()
+        XCTAssertTrue(app.textFields["property-value"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["定位正文标签 topic1"].exists)
+        app.buttons["property-options-done"].tap()
+        dismissNoteProperties()
+        keepScreenshot("edit-literal-code")
+    }
+
+    func testEmptyCodeBlockHasVisiblePanelInLightAndDarkMode() throws {
+        try XCTSkipUnless(phone, "Checks the iPhone code panel.")
+        for mode in ["light", "dark"] {
+            app.launchArguments = ["-ios.appearance", "{interfaceTheme = minimal; neutralPalette = neutral; theme = " + mode + ";}",
+                                   "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
+            let title = "Empty Code " + mode + " " + UUID().uuidString.prefix(8)
+            let body = try openNamedEditor(title)
+            app.buttons["editor-format-代码块"].tap()
+            XCTAssertTrue(app.buttons["转为正文"].waitForExistence(timeout: 4))
+
+            let shot = app.screenshot()
+            let attachment = XCTAttachment(screenshot: shot)
+            attachment.name = "empty-code-" + mode
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            let image = try XCTUnwrap(shot.image.cgImage)
+            let scale = CGFloat(image.width) / app.frame.width
+            let frame = body.frame
+            func tones(in area: CGRect) throws -> [UInt8] {
+                let rect = area.applying(CGAffineTransform(scaleX: scale, y: scale)).integral
+                let pixels = try XCTUnwrap(image.cropping(to: rect))
+                let context = try XCTUnwrap(CGContext(data: nil, width: pixels.width, height: pixels.height,
+                    bitsPerComponent: 8, bytesPerRow: pixels.width,
+                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+                context.draw(pixels, in: CGRect(x: 0, y: 0, width: pixels.width, height: pixels.height))
+                let data = try XCTUnwrap(context.data)
+                return Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: pixels.width * pixels.height))
+            }
+            func tone(at x: CGFloat) throws -> Int {
+                Int(try XCTUnwrap(tones(in: CGRect(x: x, y: frame.midY, width: 1 / scale, height: 1 / scale)).first))
+            }
+            let panel = try tone(at: frame.midX)
+            let page = try tone(at: 4)
+            XCTAssertGreaterThan(mode == "light" ? page - panel : panel - page, 7, mode)
+            let gutter = try tones(in: CGRect(x: frame.minX, y: frame.minY, width: 12, height: frame.height))
+            let lineNumber = Int(try XCTUnwrap(mode == "light" ? gutter.min() : gutter.max()))
+            XCTAssertGreaterThan(mode == "light" ? panel - lineNumber : lineNumber - panel, 30, "Line number is too far from the leading inset")
+            XCTAssertEqual(app.buttons["editor-code-language"].value as? String, "纯文本")
+            app.buttons["转为正文"].tap()
+            XCTAssertTrue(app.buttons["editor-format-段落样式"].waitForExistence(timeout: 4))
+            app.buttons["返回"].tap()
+            app.terminate()
+        }
+    }
+
+    func testCodeLanguageSelectionKeepsCaretAndSurvivesReopen() throws {
+        let title = "Code Language " + UUID().uuidString.prefix(8)
+        let body = try openNamedEditor(title)
+        app.buttons["editor-format-代码块"].tap()
+        app.typeText("echo one\necho two")
+        app.typeKey(.leftArrow, modifierFlags: [])
+        let language = app.buttons["editor-code-language"]
+        XCTAssertEqual(language.value as? String, "纯文本")
+        language.tap()
+        let bash = app.buttons["Bash"]
+        XCTAssertTrue(bash.waitForExistence(timeout: 4))
+        bash.tap()
+        XCTAssertEqual(language.value as? String, "Bash")
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertEqual(language.value as? String, "纯文本")
+        app.typeKey("z", modifierFlags: [.command, .shift])
+        XCTAssertEqual(language.value as? String, "Bash")
+        app.typeText("X")
+        XCTAssertEqual(body.value as? String, "echo one\necho twXo")
+        reopenNote(title)
+        XCTAssertTrue(bodyField("echo one\necho twXo").exists)
+        XCTAssertEqual(language.value as? String, "Bash")
+        keepScreenshot("code-language-reopened")
+        language.tap()
+        XCTAssertTrue(bash.waitForExistence(timeout: 4))
+        keepScreenshot("code-language-menu")
+    }
+
+    func testCodeLanguagePreservesFenceParametersAndIndentedContent() throws {
+        let title = "Legacy Language " + UUID().uuidString.prefix(8)
+        _ = try openNamedEditor(title)
+        chooseMoreFormat("选择全文", in: "选择")
+        let markdown = app.textViews["editor-whole-body"]
+        XCTAssertTrue(markdown.waitForExistence(timeout: 4))
+        app.typeText("~~~sh title=example\necho old\n~~~\n\n    first\n      second")
+        app.buttons["完成"].tap()
+        reopenNote(title)
+
+        let languages = app.buttons.matching(identifier: "editor-code-language")
+        let first = languages.element(boundBy: 0)
+        let second = languages.element(boundBy: 1)
+        XCTAssertEqual(first.value as? String, "Bash")
+        XCTAssertEqual(second.value as? String, "纯文本")
+        first.tap()
+        app.buttons["CSS"].tap()
+        let indented = bodyField("first\n  second")
+        indented.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.73)).tap()
+        app.typeKey(.rightArrow, modifierFlags: .command)
+        app.typeKey(.leftArrow, modifierFlags: [])
+        second.tap()
+        app.buttons["Bash"].tap()
+        app.typeText("!")
+        reopenNote(title)
+        XCTAssertEqual(first.value as? String, "CSS")
+        XCTAssertEqual(second.value as? String, "Bash")
+        XCTAssertTrue(bodyField("echo old").exists)
+        XCTAssertTrue(bodyField("first\n  secon!d").exists)
+        keepScreenshot("code-language-legacy-reopened")
+    }
+
     func testBodyAccessorySelectionHistoryAndLinkFocus() throws {
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
         launchToNavigation()
         try openRegisteredQAVault()
         openNewNoteEditor()
@@ -868,6 +1692,9 @@ final class SidebarPerformanceTests: XCTestCase {
         app.buttons["完成"].tap()
         XCTAssertTrue(bold.waitForExistence(timeout: 4))
         bold.tap()
+        let toolbar = app.scrollViews["editor-format-scroll"].frame
+        XCTAssertEqual(bold.frame.insetBy(dx: 4, dy: 4).minX - toolbar.minX, 12, accuracy: 0.5)
+        XCTAssertEqual(toolbar.maxX - more.frame.insetBy(dx: 4, dy: 4).maxX, 12, accuracy: 0.5)
         let capture = XCTAttachment(screenshot: app.screenshot())
         capture.name = "正文选词与格式工具栏"
         capture.lifetime = .keepAlways
@@ -946,6 +1773,7 @@ final class SidebarPerformanceTests: XCTestCase {
         formatChoice("二级标题").tap()
         XCTAssertEqual(body.value as? String, "Plan Result")
         XCTAssertEqual(paragraph.value as? String, "二级标题")
+        keepScreenshot("editor-photo-toolbar")
         paragraph.tap()
         XCTAssertTrue(formatChoice("二级标题").isSelected)
         XCTAssertTrue(formatChoice("四级标题").exists)
@@ -962,6 +1790,15 @@ final class SidebarPerformanceTests: XCTestCase {
         let after = app.textViews.matching(NSPredicate(format: "value == %@", "Result")).firstMatch
         XCTAssertTrue(after.waitForExistence(timeout: 12), app.debugDescription)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        after.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.5)).tap()
+        app.buttons["Return"].tap()
+        let blank = bodyField("")
+        XCTAssertTrue(blank.exists)
+        blank.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+        app.keys["delete"].tap()
+        XCTAssertFalse(blank.exists)
+        let pictures = app.buttons["预览图片"].firstMatch
+        XCTAssertTrue((pictures.value as? String)?.contains("共 2 张") == true)
         app.typeText("After")
         let before = app.textViews.matching(NSPredicate(format: "value BEGINSWITH %@", "Plan")).firstMatch
         XCTAssertTrue(before.exists)
@@ -972,9 +1809,549 @@ final class SidebarPerformanceTests: XCTestCase {
         let right = app.textViews.matching(NSPredicate(format: "value == %@", "AfterResult")).firstMatch
         XCTAssertTrue(right.waitForExistence(timeout: 5))
         XCTAssertLessThan(before.frame.midY, right.frame.midY)
+        XCTAssertTrue((pictures.value as? String)?.contains("共 2 张") == true)
+        keepScreenshot("photos-kept-after-blank-removal")
+    }
+
+    func testTappingParagraphWhitespacePlacesCaretWithoutAddingBlocks() throws {
+        let title = "Paragraph Gap " + UUID().uuidString.prefix(8)
+        let first = try openNamedEditor(title)
+        app.typeText("First")
+        app.typeText("\n")
+        app.typeText("\n")
+        app.typeText("Second")
+        let fields = app.textViews.matching(identifier: "editor-body")
+        let empty = fields.element(boundBy: 1)
+        let second = bodyField("Second")
+        XCTAssertTrue(second.waitForExistence(timeout: 4))
+        XCTAssertEqual(empty.value as? String, "")
+
+        func tapBody(at y: CGFloat) {
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: 36, dy: y - app.frame.minY)).tap()
+        }
+        func focusFirst() {
+            first.tap()
+            app.typeKey(.rightArrow, modifierFlags: .command)
+        }
+
+        tapBody(at: empty.frame.midY)
+        keepScreenshot("empty-paragraph-spacing")
+        XCTAssertEqual(empty.frame.height, first.frame.height, accuracy: 1)
+        XCTAssertEqual(second.frame.minY - empty.frame.minY, empty.frame.minY - first.frame.minY, accuracy: 1)
+
+        focusFirst()
+        tapBody(at: empty.frame.minY + empty.frame.height * 0.75)
+        app.typeText("中")
+        XCTAssertTrue(bodyField("中").exists)
+        XCTAssertEqual(first.value as? String, "First")
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertEqual(empty.value as? String, "")
+
+        focusFirst()
+        tapBody(at: second.frame.minY - 6)
+        app.typeText("间")
+        XCTAssertTrue(bodyField("间").exists)
+        keepScreenshot("paragraph-gap-focused")
+
+        tapBody(at: second.frame.minY - 6)
+        app.typeText("前")
+        reopenNote(title)
+        XCTAssertEqual(fields.count, 3)
+        XCTAssertTrue(bodyField("First").exists && bodyField("间").exists && bodyField("前Second").exists)
+        keepScreenshot("paragraph-gap-reopened")
+    }
+
+    func testEmptyParagraphsSurviveReopeningAndStayEditable() throws {
+        let title = "Saved Blank Lines " + UUID().uuidString.prefix(8)
+        _ = try openNamedEditor(title)
+        app.typeText("Before")
+        for _ in 0..<3 { app.typeText("\n") }
+        app.typeText("After")
+        app.typeText("\n")
+        app.typeText("Next")
+        for _ in 0..<2 { app.typeText("\n") }
+
+        let fields = app.textViews.matching(identifier: "editor-body")
+        func contents() -> [String] { fields.allElementsBoundByIndex.map { $0.value as? String ?? "" } }
+        let expected = ["Before", "", "", "After", "Next", "", ""]
+        XCTAssertEqual(contents(), expected)
+        keepScreenshot("blank-lines-before-saving")
+        reopenNote(title)
+        keepScreenshot("blank-lines-reopened")
+        XCTAssertEqual(contents(), expected)
+
+        fields.element(boundBy: 1).coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+        app.typeText("间")
+        reopenNote(title)
+        XCTAssertEqual(contents(), ["Before", "间", "", "After", "Next", "", ""])
+    }
+
+    func testLeadingAndImportedEmptyParagraphsSurviveReopening() throws {
+        let title = "Leading Blank Line " + UUID().uuidString.prefix(8)
+        _ = try openNamedEditor(title)
+        chooseMoreFormat("选择全文", in: "选择")
+        app.typeText("\n\nFirst\n\n\nAfter\n\n1. One\n\n\n\n1. Two")
+        app.buttons["完成"].tap()
+        reopenNote(title)
+        let fields = app.textViews.matching(identifier: "editor-body")
+        func contents() -> [String] { fields.allElementsBoundByIndex.map { $0.value as? String ?? "" } }
+        XCTAssertEqual(contents(), ["", "First", "", "After", "One", "Two"])
+        XCTAssertTrue(app.staticTexts["2."].exists)
+        fields.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+        app.typeText("Before")
+        fields.element(boundBy: 2).coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+        app.typeText("Between")
+        reopenNote(title)
+        XCTAssertEqual(contents(), ["Before", "First", "Between", "After", "One", "Two"])
+    }
+
+    func testBackspaceRemovesEmptyQuotedParagraphAndRestoresCaret() throws {
+        #if DEBUG
+        app.launchArguments += ["-qa.observeEditorKeyboard", "YES"]
+        #endif
+        let title = "Quote Backspace " + UUID().uuidString.prefix(8)
+        _ = try openNamedEditor(title)
+        app.typeText("说晚安")
+        app.typeText("\n")
+        app.buttons["editor-format-引用"].tap()
+        app.typeText("花花姐")
+
+        let fields = app.textViews.matching(identifier: "editor-body")
+        let paragraphStyle = app.buttons["editor-format-段落样式"]
+        let backspace = app.keys["delete"]
+        app.buttons["Return"].tap()
+        XCTAssertEqual(fields.count, 3)
+        XCTAssertEqual(fields.element(boundBy: 2).value as? String, "")
+        XCTAssertEqual(paragraphStyle.value as? String, "引用")
+        XCTAssertTrue(backspace.isHittable)
+        #if DEBUG
+        let dismissals = app.staticTexts["qa-editor-keyboard-dismissals"]
+        XCTAssertTrue(dismissals.exists)
+        let count = dismissals.label
+        #endif
+        keepScreenshot("quote-empty-before-backspace")
+
+        backspace.tap()
+        XCTAssertEqual(fields.count, 2, "退格应移除引用里的空行")
+        XCTAssertEqual(paragraphStyle.value as? String, "引用")
+        XCTAssertTrue(backspace.isHittable)
+        #if DEBUG
+        XCTAssertEqual(dismissals.label, count, "删除空引用行时键盘应保持打开")
+        #endif
+        keepScreenshot("quote-empty-after-backspace")
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertEqual(fields.count, 3)
+        app.typeKey("z", modifierFlags: [.command, .shift])
+        XCTAssertEqual(fields.count, 2)
+        app.typeText("好")
+        XCTAssertTrue(bodyField("花花姐好").exists)
+        reopenNote(title)
+        XCTAssertEqual(fields.count, 2)
+        XCTAssertTrue(bodyField("说晚安").exists && bodyField("花花姐好").exists)
+        bodyField("花花姐好").tap()
+        XCTAssertEqual(paragraphStyle.value as? String, "引用")
+        keepScreenshot("quote-empty-deleted-reopened")
+    }
+
+    func testBackspaceRemovesLastBulletAfterDeletingItsText() throws {
+        let title = "Empty Bullet " + UUID().uuidString.prefix(8)
+        let body = try openNamedEditor(title)
+        let list = app.buttons["editor-format-列表"]
+        let paragraph = app.buttons["editor-format-段落样式"]
+        list.tap()
+        formatChoice("无序列表").tap()
+        app.typeText("A")
+        let backspace = app.keys["delete"]
+        backspace.tap()
+        XCTAssertTrue((body.value as? String ?? "").isEmpty)
+        XCTAssertEqual(list.value as? String, "无序列表")
+        keepScreenshot("empty-bullet-before-backspace")
+        backspace.tap()
+        XCTAssertEqual(paragraph.value as? String, "正文")
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertEqual(list.value as? String, "无序列表")
+        app.typeKey("z", modifierFlags: [.command, .shift])
+        XCTAssertEqual(paragraph.value as? String, "正文")
+        reopenNote(title)
+        body.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+        XCTAssertEqual(paragraph.value as? String, "正文")
+        XCTAssertTrue((body.value as? String ?? "").isEmpty)
+        keepScreenshot("empty-bullet-reopened")
+    }
+
+    func testBackspaceClearsEmptyHeadingAtDocumentStart() throws {
+        let title = "Empty Heading " + UUID().uuidString.prefix(8)
+        let body = try openNamedEditor(title)
+        let paragraph = app.buttons["editor-format-段落样式"]
+        paragraph.tap()
+        formatChoice("二级标题").tap()
+        app.typeText("A")
+        let backspace = app.keys["delete"]
+        backspace.tap()
+        XCTAssertEqual(body.value as? String, "")
+        XCTAssertEqual(paragraph.value as? String, "二级标题")
+        backspace.tap()
+        XCTAssertEqual(paragraph.value as? String, "正文")
+        app.typeText("继续")
+        reopenNote(title)
+        bodyField("继续").tap()
+        XCTAssertEqual(paragraph.value as? String, "正文")
+
+        paragraph.tap()
+        formatChoice("二级标题").tap()
+        bodyField("继续").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        app.buttons["Return"].tap()
+        XCTAssertEqual(paragraph.value as? String, "正文")
+        app.typeText("下一段")
+        reopenNote(title)
+        XCTAssertTrue(bodyField("继续").exists && bodyField("下一段").exists)
+    }
+
+    func testBackspaceClearsEmptyCalloutAfterItsText() throws {
+        let title = "Empty Callout " + UUID().uuidString.prefix(8)
+        let body = try openNamedEditor(title)
+        chooseMoreFormat("提示框", in: "段落与插入")
+        app.typeText("A")
+        app.buttons["Return"].tap()
+        app.typeText("B")
+        XCTAssertEqual(body.value as? String, "A\nB")
+        let backspace = app.keys["delete"]
+        backspace.tap()
+        backspace.tap()
+        XCTAssertEqual(body.value as? String, "A")
+        backspace.tap()
+        XCTAssertEqual(body.value as? String, "")
+        let paragraph = app.buttons["editor-format-段落样式"]
+        XCTAssertFalse(paragraph.exists)
+        backspace.tap()
+        XCTAssertEqual(paragraph.value as? String, "正文")
+        app.typeText("继续")
+        reopenNote(title)
+        bodyField("继续").tap()
+        XCTAssertEqual(paragraph.value as? String, "正文")
+    }
+
+    func testBackspaceRemovesBlankFollowingCodeWithoutDeletingCode() throws {
+        let title = "Blank After Code " + UUID().uuidString.prefix(8)
+        _ = try openNamedEditor(title)
+        chooseMoreFormat("选择全文", in: "选择")
+        app.typeText("```\nKept\n```\n\n\n\nAfter")
+        app.buttons["完成"].tap()
+        reopenNote(title)
+        let fields = app.textViews.matching(identifier: "editor-body")
+        XCTAssertEqual(fields.count, 3)
+        let blank = fields.element(boundBy: 1)
+        XCTAssertEqual(blank.value as? String, "")
+        blank.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+        app.keys["delete"].tap()
+        XCTAssertEqual(fields.count, 2)
+        XCTAssertTrue(app.buttons["editor-code-language"].exists)
+        app.typeText("!")
+        reopenNote(title)
+        XCTAssertTrue(bodyField("Kept!").exists && bodyField("After").exists)
+    }
+
+    func testBackspaceKeepsTableAndDividerWhileRemovingAdjacentBlankParagraphs() throws {
+        let title = "Blocks And Blanks " + UUID().uuidString.prefix(8)
+        _ = try openNamedEditor(title)
+        chooseMoreFormat("选择全文", in: "选择")
+        app.typeText("Before\n\n| A | B |\n| --- | --- |\n| Cell | Peer |\n\n\n\n---\n\n\n\nAfter")
+        app.buttons["完成"].tap()
+        reopenNote(title)
+
+        let backspace = app.keys["delete"]
+        let divider = app.descendants(matching: .any)["editor-horizontal-rule"].firstMatch
+        bodyField("Cell").coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+        app.buttons["Return"].tap()
+        app.typeText("X")
+        XCTAssertTrue(bodyField("Cell\nX").exists && bodyField("Peer").exists)
+        backspace.tap()
+        backspace.tap()
+        reopenNote(title)
+        XCTAssertTrue(bodyField("Cell").exists)
+
+        func blanks() -> [XCUIElement] {
+            app.textViews.matching(identifier: "editor-body").allElementsBoundByIndex.filter { ($0.value as? String ?? "").isEmpty }
+        }
+        XCTAssertEqual(blanks().count, 2)
+        blanks()[0].coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+        backspace.tap()
+        app.typeText("!")
+        XCTAssertTrue(bodyField("Peer!").exists)
+        reopenNote(title)
+        XCTAssertEqual(blanks().count, 1)
+        blanks()[0].coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+        backspace.tap()
+        app.typeText("!")
+        XCTAssertTrue(bodyField("!After").exists)
+        reopenNote(title)
+        XCTAssertTrue(divider.exists && bodyField("Peer!").exists && bodyField("!After").exists)
+        XCTAssertTrue(blanks().isEmpty)
+        keepScreenshot("table-divider-kept-after-blank-removal")
+    }
+
+    func testEmptyBlockFormulaAcceptsTypingAndKeepsFencesAfterReopen() throws {
+        let title = "Block Formula " + UUID().uuidString.prefix(8)
+        _ = try openNamedEditor(title)
+        app.typeText("Before")
+        app.typeText("\n")
+        chooseMoreFormat("块公式", in: "段落与插入")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+        for key in ["x", "+", "1"] { app.typeText(key) }
+        reopenNote(title)
+        let formula = app.descendants(matching: .any)["editor-block-formula"].firstMatch
+        XCTAssertEqual(formula.value as? String, "x+1")
+        formula.tap()
+        let input = bodyField("x+1")
+        XCTAssertTrue(input.exists)
+        input.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        app.buttons["Return"].tap()
+        app.typeText("+2")
+        XCTAssertEqual(formula.value as? String, "x+1\n+2")
+        reopenNote(title)
+        XCTAssertEqual(formula.value as? String, "x+1\n+2")
+        keepScreenshot("block-formula-reopened")
+        bodyField("Before").tap()
+        chooseMoreFormat("选择全文", in: "选择")
+        XCTAssertEqual(app.textViews["editor-whole-body"].value as? String, "Before\n\n$$\nx+1\n+2\n$$")
+        app.buttons["取消"].tap()
+    }
+
+    func testBackspaceRemovesEmptyQuoteAndFormulaBlocks() throws {
+        let title = "Empty Quote Formula " + UUID().uuidString.prefix(8)
+        _ = try openNamedEditor(title)
+        app.typeText("之前")
+        app.typeText("\n")
+        app.buttons["editor-format-引用"].tap()
+        let paragraph = app.buttons["editor-format-段落样式"]
+        XCTAssertEqual(paragraph.value as? String, "引用")
+        let backspace = app.keys["delete"]
+        backspace.tap()
+        XCTAssertEqual(paragraph.value as? String, "正文")
+        app.typeText("的内容")
+        XCTAssertTrue(bodyField("之前的内容").exists)
+        app.typeText("\n")
+        chooseMoreFormat("块公式", in: "段落与插入")
+        let formula = app.descendants(matching: .any)["editor-block-formula"].firstMatch
+        XCTAssertTrue(formula.exists)
+        backspace.tap()
+        XCTAssertTrue(formula.waitForNonExistence(timeout: 4))
+        app.typeText("还在")
+        reopenNote(title)
+        XCTAssertTrue(bodyField("之前的内容还在").exists)
+        XCTAssertFalse(formula.exists)
+    }
+
+    func testBackspaceKeepsOtherParagraphsInsideImportedQuoteAndCallout() throws {
+        let title = "Embedded Empty Rows " + UUID().uuidString.prefix(8)
+        _ = try openNamedEditor(title)
+        chooseMoreFormat("选择全文", in: "选择")
+        app.typeText("> Head\n>\n> Tail\n\n<aside data-callout=\"gray\"><p>One</p><p>Two</p><p>Three</p></aside>")
+        app.buttons["完成"].tap()
+        reopenNote(title)
+
+        let backspace = app.keys["delete"]
+        func remove(_ value: String) {
+            bodyField(value).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+            for _ in value { backspace.tap() }
+            XCTAssertTrue(bodyField("").exists)
+            backspace.tap()
+        }
+        remove("Head")
+        app.typeText("New")
+        XCTAssertTrue(bodyField("NewTail").exists)
+        remove("Two")
+        app.typeText("!")
+        XCTAssertTrue(bodyField("One!").exists && bodyField("Three").exists)
+        reopenNote(title)
+        XCTAssertTrue(bodyField("NewTail").exists && bodyField("One!").exists && bodyField("Three").exists)
+        XCTAssertFalse(bodyField("").exists)
+    }
+
+    func testBackspaceRemovesEmptyCodeAndReturnsToPreviousParagraph() throws {
+        let title = "Delete Empty Code " + UUID().uuidString.prefix(8)
+        let body = try openNamedEditor(title)
+        app.typeText("预约")
+        app.typeText("\n")
+        app.buttons["editor-format-代码块"].tap()
+        app.typeText("A")
+        let code = app.textViews.matching(identifier: "editor-body").element(boundBy: 1)
+        let language = app.buttons["editor-code-language"]
+        let backspace = app.keys["delete"]
+        app.typeKey(.leftArrow, modifierFlags: [])
+        backspace.tap()
+        XCTAssertEqual(code.value as? String, "A")
+        app.typeKey(.rightArrow, modifierFlags: [])
+        backspace.tap()
+        XCTAssertEqual(code.value as? String, "")
+        XCTAssertTrue(language.exists)
+        keepScreenshot("empty-code-before-backspace")
+
+        backspace.tap()
+        XCTAssertTrue(language.waitForNonExistence(timeout: 4))
+        XCTAssertEqual(app.buttons["editor-format-段落样式"].value as? String, "正文")
+        XCTAssertEqual(body.value as? String, "预约")
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertTrue(language.waitForExistence(timeout: 4))
+        XCTAssertEqual(code.value as? String, "")
+        app.typeKey("z", modifierFlags: [.command, .shift])
+        XCTAssertTrue(language.waitForNonExistence(timeout: 4))
+        app.typeText("成功")
+        reopenNote(title)
+        XCTAssertEqual(body.value as? String, "预约成功")
+        XCTAssertFalse(language.exists)
+        keepScreenshot("empty-code-deleted-reopened")
+    }
+
+    #if DEBUG
+    func testKeyboardDoesNotDismissDuringBodyBlockEdits() throws {
+        app.launchArguments += ["-qa.observeEditorKeyboard", "YES"]
+        let title = "Keyboard Handoff " + UUID().uuidString.prefix(8)
+        let first = try openNamedEditor(title)
+        app.typeText("事实是")
+        first.tap()
+        let dismissals = app.staticTexts["qa-editor-keyboard-dismissals"]
+        let keyboard = app.keyboards.firstMatch
+        let returnKey = app.buttons["Return"]
+        let backspace = app.keys["delete"]
+        XCTAssertTrue(dismissals.waitForExistence(timeout: 4))
+        XCTAssertTrue(returnKey.isHittable)
+
+        var count = dismissals.label
+        returnKey.tap()
+        let second = app.textViews.matching(identifier: "editor-body").element(boundBy: 1)
+        XCTAssertTrue(second.waitForExistence(timeout: 4))
+        XCTAssertEqual(dismissals.label, count, "The keyboard dismissed while splitting a paragraph")
+
+        app.buttons["editor-format-代码块"].tap()
+        let language = app.buttons["editor-code-language"]
+        XCTAssertTrue(language.waitForExistence(timeout: 4))
+        XCTAssertTrue(backspace.isHittable)
+        count = dismissals.label
+        backspace.tap()
+        XCTAssertTrue(language.waitForNonExistence(timeout: 4))
+        XCTAssertEqual(dismissals.label, count, "The keyboard dismissed while deleting an empty code block")
+        XCTAssertTrue(keyboard.isHittable)
+        app.typeText("继续")
+        reopenNote(title)
+        XCTAssertEqual(first.value as? String, "事实是继续")
+    }
+    #endif
+
+    func testBackspaceRemovesSavedEmptyCodeBetweenParagraphs() throws {
+        let title = "Saved Empty Code " + UUID().uuidString.prefix(8)
+        _ = try openNamedEditor(title)
+        chooseMoreFormat("选择全文", in: "选择")
+        app.typeText("Before\n~~~swift\n~~~\nAfter")
+        app.buttons["完成"].tap()
+        reopenNote(title)
+        let language = app.buttons["editor-code-language"]
+        XCTAssertEqual(language.value as? String, "Swift")
+        let code = app.textViews.matching(identifier: "editor-body").element(boundBy: 1)
+        code.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+        app.keys["delete"].tap()
+        XCTAssertTrue(language.waitForNonExistence(timeout: 4))
+        app.typeText("!")
+        reopenNote(title)
+        XCTAssertTrue(bodyField("Before!").exists)
+        XCTAssertTrue(bodyField("After").exists)
+        XCTAssertFalse(language.exists)
+    }
+
+    func testBackspaceClearsPinyinBeforeRemovingOnlyCodeBlock() throws {
+        let title = "Only Empty Code " + UUID().uuidString.prefix(8)
+        let body = try openNamedEditor(title)
+        app.buttons["editor-format-代码块"].tap()
+        for letter in "sheji" { app.keys[String(letter)].tap() }
+        XCTAssertTrue(app.cells.matching(identifier: "设计").firstMatch.waitForExistence(timeout: 4))
+        let language = app.buttons["editor-code-language"]
+        let backspace = app.keys["delete"]
+        backspace.tap()
+        XCTAssertFalse((body.value as? String ?? "").isEmpty)
+        for _ in 0..<4 where !(body.value as? String ?? "").isEmpty { backspace.tap() }
+        XCTAssertEqual(body.value as? String, "")
+        XCTAssertTrue(language.exists)
+        backspace.tap()
+        XCTAssertTrue(language.waitForNonExistence(timeout: 4))
+        XCTAssertEqual(app.buttons["editor-format-段落样式"].value as? String, "正文")
+        reopenNote(title)
+        XCTAssertEqual(body.value as? String, "")
+        XCTAssertFalse(language.exists)
+        body.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+        app.typeText("继续")
+        reopenNote(title)
+        XCTAssertEqual(body.value as? String, "继续")
+    }
+
+    func testBackspaceRemovesReopenedNumberAndTaskMarkers() throws {
+        let title = "Empty List " + UUID().uuidString.prefix(8)
+        let body = try openNamedEditor(title)
+        let list = app.buttons["editor-format-列表"]
+        for style in ["有序列表", "清单"] {
+            list.tap()
+            formatChoice(style).tap()
+            reopenNote(title)
+            body.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+            XCTAssertEqual(list.value as? String, style)
+            app.keys["delete"].tap()
+            XCTAssertEqual(app.buttons["editor-format-段落样式"].value as? String, "正文")
+        }
+        app.typeText("继续")
+        reopenNote(title)
+        XCTAssertEqual(body.value as? String, "继续")
+    }
+
+    func testBackspaceOnSavedBareBulletPreservesFollowingItem() throws {
+        let title = "Saved Bullet " + UUID().uuidString.prefix(8)
+        let first = try openNamedEditor(title)
+        app.typeText("Seed")
+        chooseMoreFormat("选择全文", in: "选择")
+        app.typeText("-\n- Next")
+        app.buttons["完成"].tap()
+        reopenNote(title)
+        XCTAssertTrue((first.value as? String ?? "").isEmpty)
+        first.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+        app.keys["delete"].tap()
+        XCTAssertEqual(app.buttons["editor-format-段落样式"].value as? String, "正文")
+        app.typeText("Before")
+        reopenNote(title)
+        XCTAssertEqual(first.value as? String, "Before")
+        let next = bodyField("Next")
+        next.tap()
+        XCTAssertEqual(app.buttons["editor-format-列表"].value as? String, "无序列表")
+    }
+
+    func testBackspaceInListAfterCodeDeletesPinyinBeforeMarker() throws {
+        let title = "List Pinyin " + UUID().uuidString.prefix(8)
+        _ = try openNamedEditor(title)
+        app.typeText("Seed")
+        chooseMoreFormat("选择全文", in: "选择")
+        app.typeText("```\nKept\n```\n\n- ")
+        app.buttons["完成"].tap()
+        reopenNote(title)
+        let item = app.textViews.matching(identifier: "editor-body").element(boundBy: 1)
+        item.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+        let list = app.buttons["editor-format-列表"]
+        for letter in "sheji" { app.keys[String(letter)].tap() }
+        XCTAssertTrue(app.cells.matching(identifier: "设计").firstMatch.waitForExistence(timeout: 4))
+        let backspace = app.keys["delete"]
+        backspace.tap()
+        XCTAssertFalse((item.value as? String ?? "").isEmpty)
+        for _ in 0..<4 where !(item.value as? String ?? "").isEmpty { backspace.tap() }
+        XCTAssertTrue((item.value as? String ?? "").isEmpty)
+        XCTAssertEqual(list.value as? String, "无序列表")
+        backspace.tap()
+        XCTAssertEqual(app.buttons["editor-format-段落样式"].value as? String, "正文")
+        app.typeText("继续")
+        reopenNote(title)
+        XCTAssertTrue(bodyField("Kept").exists && bodyField("继续").exists)
     }
 
     func testBodyListMenuAndTableSheetReturnToTheCaret() throws {
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
         launchToNavigation()
         try openRegisteredQAVault()
         openNewNoteEditor()
@@ -984,25 +2361,42 @@ final class SidebarPerformanceTests: XCTestCase {
         let body = app.textViews["editor-body"].firstMatch
         body.tap()
         app.typeText("AB")
+        // Restore the software keyboard with a touch on the stationary text field.
+        // Place the caret by key so UIKit's word-boundary tap behavior does not affect A|B.
+        body.tap()
+        body.typeKey(.rightArrow, modifierFlags: .command)
         body.typeKey(.leftArrow, modifierFlags: [])
         let paragraph = app.buttons["editor-format-段落样式"]
-        paragraph.tap()
+        let lists = app.buttons["editor-format-列表"]
+        let toolbar = app.scrollViews["editor-format-scroll"]
+        let keyboard = app.keyboards.firstMatch
+        let docked = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            keyboard.exists && keyboard.frame.midY < self.app.frame.maxY && toolbar.frame.maxY <= keyboard.frame.minY + 4
+        }, object: toolbar)
+        XCTAssertEqual(XCTWaiter.wait(for: [docked], timeout: 6), .completed)
+        let hitArea = paragraph.frame
+        let firstCircle = hitArea.insetBy(dx: 4, dy: 4)
+        XCTAssertEqual(toolbar.frame.height, 48, accuracy: 0.5)
+        XCTAssertEqual(hitArea.width, 48, accuracy: 0.5)
+        XCTAssertEqual(hitArea.height, 48, accuracy: 0.5)
+        XCTAssertEqual(firstCircle.minX - toolbar.frame.minX, 12, accuracy: 0.5)
+        XCTAssertEqual(lists.frame.insetBy(dx: 4, dy: 4).minX - firstCircle.maxX, 12, accuracy: 0.5)
+        paragraph.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.5)).tap()
+        keepScreenshot("edit-paragraph-menu")
         formatChoice("四级标题").tap()
         XCTAssertEqual(paragraph.value as? String, "四级标题")
-        let lists = app.buttons["editor-format-列表"]
         lists.tap()
         formatChoice("无序列表").tap()
         lists.tap()
         XCTAssertTrue(formatChoice("无序列表").isSelected)
+        keepScreenshot("edit-list-menu")
         formatChoice("清单").tap()
         app.buttons["editor-format-段落样式"].tap()
         formatChoice("正文").tap()
-        app.scrollViews["editor-format-scroll"].swipeLeft()
-        app.buttons["editor-format-更多格式"].tap()
-        let insertTable = formatChoice("插入表格")
-        let choices = app.tables["editor-format-options"]
-        for _ in 0..<3 where !insertTable.isHittable { choices.swipeUp() }
-        insertTable.tap()
+        toolbar.swipeLeft()
+        let more = app.buttons["editor-format-更多格式"]
+        XCTAssertEqual(toolbar.frame.maxX - more.frame.insetBy(dx: 4, dy: 4).maxX, 12, accuracy: 0.5)
+        chooseMoreFormat("插入表格", in: "段落与插入")
         XCTAssertTrue(app.textFields["第 1 列"].firstMatch.waitForExistence(timeout: 5))
         app.buttons["取消"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
@@ -1081,9 +2475,103 @@ final class SidebarPerformanceTests: XCTestCase {
     }
 
     private func jump(_ heading: String) {
-        app.buttons["页面操作"].tap()
-        app.buttons["大纲"].tap()
-        app.buttons[heading].firstMatch.tap()
+        app.buttons["editor-outline"].tap()
+        let choice = outlineHeading(heading)
+        scrollOutline(to: choice)
+        XCTAssertTrue(choice.isHittable)
+        choice.tap()
+    }
+
+    private func scrollOutline(to item: XCUIElement) {
+        for _ in 0..<4 where !item.isHittable { app.collectionViews.firstMatch.swipeUp() }
+    }
+
+    private func outlineHeading(_ title: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", title)).firstMatch
+    }
+
+    func testDetailOutlineLayoutAndEditingVisibility() throws {
+        let title = "Outline " + UUID().uuidString.prefix(8)
+        let body = try openNamedEditor(title)
+        let titleField = app.descendants(matching: .any)["editor-title"].firstMatch
+        let outline = app.buttons["editor-outline"]
+        let done = app.buttons["editor-finish"]
+        let more = app.buttons["页面操作"]
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(outline.exists)
+
+        body.tap()
+        app.typeText("Seed")
+        chooseMoreFormat("选择全文", in: "选择")
+        let longHeading = "这是一条很长的中文目录标题，用来检查标题超出时是否只显示一行，并在末尾加上省略号"
+        let nested = ["## \(longHeading)\n\nSection content.", "### Topic 2\n\nSection content."]
+            + (3...16).map { "## Topic \($0)\n\nSection content." }
+        let markdown = (["# Overview\n\nFirst paragraph."] + nested + ["# Finish\n\nLast line of the note."])
+            .joined(separator: "\n\n")
+        app.typeText(markdown)
+        app.buttons["完成"].tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 6))
+        XCTAssertFalse(outline.exists)
+        done.tap()
+        XCTAssertTrue(outline.waitForExistence(timeout: 5))
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+
+        XCTAssertEqual(outline.frame.width, 44, accuracy: 1)
+        XCTAssertEqual(outline.frame.height, 44, accuracy: 1)
+        XCTAssertGreaterThan(outline.frame.midY, app.frame.midY)
+        jump("Overview")
+        let overview = bodyField("Overview")
+        XCTAssertTrue(overview.waitForExistence(timeout: 5))
+        XCTAssertEqual(outline.frame.minX, overview.frame.minX, accuracy: 1)
+        keepScreenshot("detail-outline-reading")
+
+        app.scrollViews.firstMatch.swipeDown()
+        titleField.tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        XCTAssertFalse(outline.exists)
+        done.tap()
+        XCTAssertTrue(outline.waitForExistence(timeout: 5))
+
+        more.tap()
+        let appearance = app.buttons["外观和布局"]
+        XCTAssertTrue(appearance.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.collectionViews.buttons["大纲"].exists)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.54)).tap()
+        XCTAssertTrue(appearance.waitForNonExistence(timeout: 5))
+
+        let anchor = outline.frame
+        outline.tap()
+        XCTAssertTrue(app.collectionViews.firstMatch.waitForExistence(timeout: 5))
+        let first = outlineHeading("Overview")
+        let child = outlineHeading("Topic 2")
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertLessThan(first.frame.midY, child.frame.midY)
+        XCTAssertLessThan(first.frame.midY, anchor.midY)
+        keepScreenshot("detail-outline-menu")
+        let longItem = outlineHeading(longHeading)
+        XCTAssertTrue(longItem.isHittable)
+        XCTAssertEqual(longItem.frame.height, first.frame.height, accuracy: 1)
+        let finish = outlineHeading("Finish")
+        scrollOutline(to: finish)
+        XCTAssertTrue(finish.isHittable)
+        finish.tap()
+        let last = bodyField("Last line of the note.")
+        XCTAssertTrue(last.waitForExistence(timeout: 5))
+        XCTAssertTrue(last.isHittable)
+        XCTAssertLessThan(last.frame.maxY, outline.frame.minY)
+        XCTAssertFalse(keyboard.exists)
+        keepScreenshot("detail-outline-last-heading")
+
+        last.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertFalse(outline.exists)
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        keepScreenshot("detail-outline-editing")
+        done.tap()
+        XCTAssertTrue(outline.waitForExistence(timeout: 5))
     }
 
     func testNativeDetailWebTypographyAndTableEditing() throws {
@@ -1174,15 +2662,17 @@ final class SidebarPerformanceTests: XCTestCase {
         jump("07 · 代码块")
         let before = text("代码块之前"), code = text("const title"), plain = text("没有语言标记的代码块")
         XCTAssertTrue(code.waitForExistence(timeout: 5))
+        let language = app.buttons.matching(identifier: "editor-code-language").firstMatch
+        XCTAssertEqual(language.value as? String, "TypeScript")
         shot("代码块")
-        XCTAssertEqual(code.frame.minX - before.frame.minX, 12, accuracy: 1)
-        XCTAssertEqual(code.frame.minY - before.frame.maxY, 26, accuracy: 1)
-        XCTAssertEqual(text("代码块之后").frame.minY - code.frame.maxY, 26, accuracy: 1)
+        XCTAssertEqual(code.frame.minX - before.frame.minX, 8, accuracy: 1)
+        XCTAssertEqual(language.frame.minY - before.frame.maxY, 14, accuracy: 1)
+        XCTAssertEqual(code.frame.minY, language.frame.maxY, accuracy: 1)
+        XCTAssertEqual(text("代码块之后").frame.minY - code.frame.maxY, 22, accuracy: 1)
         XCTAssertEqual(plain.frame.height, 40, accuracy: 1)
-        if abs(before.frame.width - 370) < 1 {
-            XCTAssertEqual(code.frame.height, 220, accuracy: 1)
-        }
-        XCTAssertTrue((code.value as? String)?.contains("\n\nfunction inspectSpacing() {\n  return") == true)
+        let source = try XCTUnwrap(code.value as? String)
+        XCTAssertGreaterThanOrEqual(code.frame.height, CGFloat(source.components(separatedBy: "\n").count) * 20)
+        XCTAssertTrue(source.contains("\n\nfunction inspectSpacing() {\n  return"))
         XCTAssertFalse(app.buttons["复制"].exists)
     }
 
@@ -1259,6 +2749,8 @@ final class SidebarPerformanceTests: XCTestCase {
         XCTAssertGreaterThan(cell("Alpha").frame.minY, cell("Region").frame.minY)
         XCTAssertGreaterThan(cell("42").frame.minX, cell("Beta").frame.minX)
         XCTAssertEqual(cell("Footer").frame.minX, cell("Region").frame.minX, accuracy: 1)
+        XCTAssertEqual(cell("Footer").frame.midX, app.frame.midX, accuracy: 1,
+                       "A table that fits should keep both text-column margins")
         XCTAssertTrue(app.staticTexts["Results"].exists)
         cell("Beta").tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
@@ -1273,16 +2765,24 @@ final class SidebarPerformanceTests: XCTestCase {
         tables.name = "合并单元格与宽表"
         tables.lifetime = .keepAlways
         add(tables)
-        let hint = app.staticTexts["左右滚动查看完整表格"]
-        XCTAssertTrue(hint.exists, app.debugDescription)
         XCTAssertGreaterThan(cell("ID").frame.width, app.frame.width)
+        XCTAssertFalse(app.staticTexts["左右滚动查看完整表格"].exists)
+        XCTAssertEqual(cell("ID").frame.minX, cell("Region").frame.minX, accuracy: 1)
         let origin = app.coordinate(withNormalizedOffset: .zero)
         let y = cell("ID").frame.midY
-        for _ in 0..<4 where !cell("End").isHittable {
-            origin.withOffset(CGVector(dx: app.frame.width - 35, dy: y))
-                .press(forDuration: 0.1, thenDragTo: origin.withOffset(CGVector(dx: 36, dy: y)))
+        let edge = origin.withOffset(CGVector(dx: app.frame.width - 8, dy: y))
+        let start = cell("ID").frame.minX
+        edge.press(forDuration: 0.1, thenDragTo: origin.withOffset(CGVector(dx: app.frame.width - 125, dy: y)),
+                   withVelocity: .slow, thenHoldForDuration: 0.15)
+        XCTAssertLessThan(cell("ID").frame.minX, start - 8, "A swipe in the outer margin should scroll the wide table")
+        keepScreenshot("wide-table-crosses-margins")
+        let last = cell("End")
+        for _ in 0..<5 where !last.isHittable || last.frame.maxX > app.frame.maxX {
+            edge.press(forDuration: 0.1, thenDragTo: origin.withOffset(CGVector(dx: 36, dy: y)))
         }
-        XCTAssertTrue(cell("End").isHittable)
+        XCTAssertTrue(last.isHittable)
+        XCTAssertLessThanOrEqual(last.frame.maxX, app.frame.maxX)
+        keepScreenshot("wide-table-last-column")
     }
 
     func testHomeListAlignsWithBothSegments() throws {
@@ -1730,13 +3230,36 @@ final class SidebarPerformanceTests: XCTestCase {
         XCTAssertTrue(app.buttons["移除 acceptance"].waitForExistence(timeout: 8))
         app.buttons["property-options-done"].tap()
         dismissNoteProperties()
-        app.buttons["固定到主页"].tap()
-        XCTAssertTrue(app.buttons["取消固定"].waitForExistence(timeout:5))
+        let menu = app.buttons["页面操作"]
+        let pin = app.buttons["置顶笔记"]
+        let delete = app.buttons["删除笔记"]
+        XCTAssertFalse(pin.exists)
+        menu.tap()
+        keepScreenshot("note-detail-actions")
+        XCTAssertTrue(pin.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["外观和布局"].exists)
+        XCTAssertTrue(delete.exists)
+        XCTAssertLessThan(pin.frame.midY, delete.frame.midY)
+        XCTAssertFalse(app.buttons["文本格式"].exists || app.buttons["添加图片"].exists || app.buttons["保存笔记"].exists)
+        pin.tap()
+        menu.tap()
+        let unpin = app.buttons["取消置顶"]
+        XCTAssertTrue(unpin.waitForExistence(timeout: 5))
+        XCTAssertFalse(pin.exists)
+        keepScreenshot("note-detail-pinned-actions")
+        unpin.tap()
+        menu.tap()
+        XCTAssertTrue(pin.waitForExistence(timeout: 5))
+        XCTAssertFalse(unpin.exists)
+        pin.tap()
         app.buttons["返回"].tap()
         app.segmentedControls.buttons["已固定"].tap()
         let row = app.buttons["打开 " + title]
         XCTAssertTrue(row.waitForExistence(timeout:5)); row.tap()
-        app.buttons["页面操作"].tap(); app.buttons["删除笔记"].tap()
+        menu.tap()
+        XCTAssertTrue(unpin.waitForExistence(timeout: 5))
+        XCTAssertLessThan(unpin.frame.midY, delete.frame.midY)
+        delete.tap()
         app.alerts.buttons["移入回收站"].tap()
         XCTAssertTrue(app.buttons["tab-destinations"].waitForExistence(timeout: 8))
         app.buttons["笔记库菜单"].tap(); app.buttons["垃圾箱"].tap()
@@ -1879,8 +3402,8 @@ final class SidebarPerformanceTests: XCTestCase {
         heading.tap(); heading.typeText(title)
         XCTAssertTrue(app.buttons["查看属性"].exists)
         XCTAssertFalse(app.buttons["添加图片"].exists)
-        app.buttons["页面操作"].tap()
-        app.buttons["添加图片"].tap()
+        app.textViews["editor-body"].firstMatch.tap()
+        app.buttons["editor-format-添加图片"].tap()
         pickPhotos()
         let preview = app.buttons["预览图片"]
         XCTAssertTrue(preview.waitForExistence(timeout:5),app.debugDescription)

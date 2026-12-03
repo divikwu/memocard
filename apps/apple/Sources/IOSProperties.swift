@@ -74,10 +74,12 @@ struct IOSProperties: View {
 
     @ObservedObject var host: NativeHost
     let session: IOSEditSession
+    let locateBodyTag: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @ScaledMetric(relativeTo: .body) private var tagVerticalSpacing = IOSTypography.tagVerticalSpacing
     @State private var entries: [PropertyEntry] = []
     @State private var editing: PropertyEntry?
+    @State private var pendingBodyTag: String?
     @State private var photoField: PropertyEntry?
     @State private var choosingPhoto = false
     @State private var selectedPhoto: PhotosPickerItem?
@@ -191,11 +193,16 @@ struct IOSProperties: View {
                 Button("取消", role: .cancel) {}
             }
             .task { await load() }
-            .sheet(item: $editing) { field in
+            .sheet(item: $editing, onDismiss: {
+                if let name = pendingBodyTag { pendingBodyTag = nil; locateBodyTag(name) }
+            }) { field in
                 let current = entries.first { $0.key == field.key } ?? field
                 let title = labels[field.key] ?? field.title
                 if current.key == "system:tags" || ["select", "multiSelect"].contains(current.type) {
-                    IOSPropertyOptions(field: current, title: title, host: host, bodyTags: session.captureTags, save: update) { from, to in
+                    IOSPropertyOptions(field: current, title: title, host: host, bodyTags: session.captureTags, locateBodyTag: { name in
+                        pendingBodyTag = name
+                        editing = nil
+                    }, save: update) { from, to in
                         guard host.vault === session.vault else { throw VaultError(code: "VAULT_CHANGED", message: "笔记库已切换。") }
                         do {
                             try await host.changeTag(from, to: to) { note, previous in

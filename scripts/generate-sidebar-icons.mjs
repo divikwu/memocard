@@ -1,4 +1,4 @@
-// Export Hugeicons vector templates used by the native iOS sidebar and settings.
+// Export Hugeicons vector templates used by native iOS controls.
 import { propertyIconGroups } from "../apps/ui/ui/business/property-icon-groups.ts";
 import { mobileSidebarIcons } from "../apps/ui/ui/business/mobile-sidebar-icons.ts";
 import { createRequire } from "node:module";
@@ -26,6 +26,14 @@ const settingsIcons = [
 export const settingsSvgs = Object.fromEntries(settingsIcons.map(name =>
   [`Settings-${name}`, renderGlyph(require(`@hugeicons/core-free-icons/${name}Icon`))]));
 
+const editorIcons = [
+  "ArrowLeft01", "AtSign", "CodeXml", "Copy01", "Delete02", "Folder01", "Highlighter",
+  "LeftToRightListNumber", "LeftToRightListStar", "MinusSign", "MoreHorizontal", "Pin", "PinOff",
+  "Quote", "SlidersHorizontal", "TextBold", "TextItalic", "Tick02",
+];
+export const editorSvgs = Object.fromEntries(editorIcons.map(name =>
+  [`Editor-${name}`, renderGlyph(require(`@hugeicons/core-free-icons/${name}Icon`))]));
+
 const layoutSvgs = {
   "Vault-add": renderGlyph(require("@hugeicons/core-free-icons/Add01Icon")),
   "Property-sort": renderGlyph(require("@hugeicons/core-free-icons/Sorting05Icon")),
@@ -37,7 +45,7 @@ const layoutSvgs = {
 export async function buildSidebarIcons({ check = false, outputRoot = root } = {}) {
   const stale = [];
   const sidebarAssets = Object.entries({ ...sidebarSvgs, ...tagSvgs }).map(([name, svg]) => [`Sidebar-${name}`, svg]);
-  for (const [symbol, svg] of [...sidebarAssets, ...Object.entries(settingsSvgs), ...Object.entries(layoutSvgs)]) {
+  for (const [symbol, svg] of [...sidebarAssets, ...Object.entries({ ...settingsSvgs, ...layoutSvgs, ...editorSvgs })]) {
     const directory = `apps/apple/Resources/Assets.xcassets/${symbol}.imageset`;
     const outputs = {
       "icon.svg": `<!-- ${license.replace(/^---$/gm, "")} -->\n${svg}\n`,

@@ -480,7 +480,7 @@ private struct NativeMainChrome: View {
                 .navigationDestination(item: Binding(get: { host.libraryEditor }, set: { route in
                     if route == nil { host.dismissLibraryEditor() }
                 })) { route in
-                    let screen = IOSLibraryEditorScreen(host: host, chromeState: chromeState, route: route, background: pageBackground)
+                    let screen = IOSLibraryEditorScreen(host: host, route: route, background: pageBackground)
                     if #available(iOS 18, *), !reduceMotion {
                         screen
                             .navigationTransition(.zoom(sourceID: route.noteID, in: noteTransition))
@@ -556,7 +556,6 @@ private struct NativeMainChrome: View {
 
 private struct IOSLibraryEditorScreen: View {
     @ObservedObject var host: NativeHost
-    @ObservedObject var chromeState: NativeSurfaceState
     let route: IOSLibraryEditorRoute
     let background: Color
     @State private var attempt = 0
@@ -593,11 +592,6 @@ private struct IOSLibraryEditorScreen: View {
                         Image(systemName: "chevron.left").foregroundStyle(host.appearance.primaryIcon)
                     }
                     .accessibilityLabel("返回")
-                }
-                if session != nil, let editorChrome = chromeState.surface, let pin = editorChrome.pin {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        NativeActionButton(action: pin, iconOnly: true) { host.nativeAction(editorChrome, pin.id) }
-                    }
                 }
             }
             .alert("操作未完成", isPresented: Binding(get: { host.problem != nil }, set: { if !$0 { host.problem = nil } })) {
@@ -1316,7 +1310,26 @@ struct NativePageMenu<Content: View>: View {
         Menu {
             content()
             ForEach(chrome.menu ?? []) { item in
-                NativeActionButton(action: item) { host.nativeAction(chrome, item.id) }.lineLimit(1)
+                if let asset = item.assetIcon {
+                    Button(role: item.destructive == true ? .destructive : nil) {
+                        host.nativeAction(chrome, item.id)
+                    } label: {
+                        if item.destructive == true, let image = UIImage(named: asset) {
+                            let tint: UIColor = item.disabled == true ? .tertiaryLabel : .systemRed
+                            Label {
+                                Text(item.title)
+                            } icon: {
+                                Image(uiImage: image.withTintColor(tint, renderingMode: .alwaysOriginal))
+                                    .renderingMode(.original)
+                            }
+                        } else {
+                            Label(item.title, image: asset)
+                        }
+                    }
+                    .disabled(item.disabled == true)
+                } else {
+                    NativeActionButton(action: item) { host.nativeAction(chrome, item.id) }.lineLimit(1)
+                }
             }
         } label: {
             Label("页面操作", systemImage: "ellipsis").foregroundStyle(host.appearance.primaryIcon)
@@ -1341,7 +1354,11 @@ private struct NativeActionButton: View {
                     .foregroundStyle(action.destructive == true ? theme.errorText : theme.primaryIcon)
             } else {
                 HStack {
-                    if let asset = action.assetIcon {
+                    if action.id == "delete", action.destructive == true,
+                       let icon = action.icon, let image = UIImage(systemName: icon) {
+                        Image(uiImage: image.withTintColor(.systemRed, renderingMode: .alwaysOriginal))
+                            .renderingMode(.original).resizable().scaledToFit().frame(width: 20, height: 20)
+                    } else if let asset = action.assetIcon {
                         Image(asset).resizable().scaledToFit().frame(width: 20, height: 20).accessibilityHidden(true)
                     } else if let icon = action.icon {
                         if action.id == "capture" {

@@ -15,9 +15,18 @@ extension IOSNoteBlock {
     var calloutFields: [HTMLField] {
         htmlFields(in: captures(#"<aside\b[^>]*>(.*?)</aside>"#).first ?? textRange)
     }
+    var formatParts: [Int] {
+        switch kind {
+        case .quote: return IOSQuoteField.fields(in: source).map(\.id)
+        case .callout: return Array(calloutFields.indices)
+        case .table: return Array(IOSNoteTable(self).fields.indices)
+        default: return [0]
+        }
+    }
     func formatField(_ part: Int) -> NSRange? {
         switch kind {
         case .paragraph, .heading, .item: return textRange
+        case .code: return codeField.range
         case .quote: return IOSQuoteField.fields(in: source, including: part).first { $0.id == part }?.range
         case .callout:
             let fields = calloutFields
@@ -31,6 +40,9 @@ extension IOSNoteBlock {
     var usesHTMLFields: Bool {
         kind == .callout || (kind == .table && source.trimmingCharacters(in: .whitespaces).hasPrefix("<")) || Self.htmlText(in: source) != nil
     }
+
+    var convertsToBody: Bool { kind == .code || kind == .callout }
+    var acceptsBlockInsertion: Bool { paragraphStyle != nil }
 }
 
 struct IOSBodyAnchor {
@@ -90,6 +102,44 @@ extension IOSEditSession {
         bodyHistory.setActionName(name)
         if group { bodyHistory.endUndoGrouping() }
     }
+
+    func backspaceAtStart(of id: UUID, part: Int) -> Bool {
+        guard document.focused == id, document.focusedPart == part, let i = document.index(id) else { return false }
+        let block = document.blocks[i]
+        var removed = false
+        switch block.kind {
+        case .quote:
+            editBody("删除空引用行") { removed = document.removeEmptyQuoteParagraph(id, part: part) }
+            return removed
+        case .callout:
+            editBody("删除空提示段落") { removed = document.removeEmptyCalloutParagraph(at: i, part: part) }
+            return removed
+        case .code, .formula:
+            let empty = block.kind == .code ? block.codeField.range.length == 0 : block.formulaField.range.length == 0
+            guard empty else { return false }
+            editBody(block.kind == .code ? "删除空代码块" : "删除空公式") { document.removeEmptyBlock(at: i) }
+            return true
+        case .paragraph, .heading, .item:
+            let emptyParagraph = block.kind == .paragraph && block.textRange.length == 0 && document.blocks.count > 1
+            editBody(emptyParagraph ? "删除空段落" : "合并段落") {
+                removed = document.mergePrevious(id)
+                if !removed && emptyParagraph {
+                    document.removeEmptyBlock(at: i)
+                    removed = true
+                }
+            }
+            if removed { return true }
+            if (block.depth != nil || (block.level != nil && block.textRange.length == 0)),
+               let anchor = IOSBodyAnchor(document, fallback: document.caret) {
+                changeParagraph("正文", at: anchor)
+                return true
+            }
+            return false
+        default:
+            return false
+        }
+    }
+
     @discardableResult
     func replaceField(_ anchor: IOSBodyAnchor, with edit: IOSInlineMarkup.Edit, name: String) -> Bool {
         guard let (i, range) = anchor.resolve(document) else { return false }
@@ -105,6 +155,31 @@ extension IOSEditSession {
     func changeParagraph(_ action: String, at anchor: IOSBodyAnchor) {
         guard let (i, _) = anchor.resolve(document) else { return }
         let block = document.blocks[i]
+        if action == "正文", block.convertsToBody {
+            let separator = body.contains("\r\n") ? "\r\n\r\n" : "\n\n"
+            let fields: [String]
+            if block.kind == .code {
+                // Literal code can itself contain Markdown delimiters. Keep them visible as prose.
+                let text = MarkdownTarget.escapedHTML(block.codeText)
+                let escaped = text.map { character in
+                    if let byte = character.asciiValue, "\\`*_~[]$#".contains(character) { return "&#" + String(byte) + ";" }
+                    return String(character)
+                }.joined()
+                fields = [escaped.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "<br>")]
+            } else {
+                fields = block.calloutFields.map { (block.source as NSString).substring(with: $0.range) }
+            }
+            anchor.focus(document)
+            editBody("转为正文") {
+                let paragraphs = fields.enumerated().map { index, text in
+                    IOSNoteBlock(source: "<p>" + text + "</p>", before: index == 0 ? block.before : separator, kind: .paragraph)
+                }
+                document.blocks.replaceSubrange(i...i, with: paragraphs)
+                let target = paragraphs[min(anchor.part, paragraphs.count - 1)]
+                document.focus(target.id, part: 0, at: NSRange(location: target.textRange.location, length: 0))
+            }
+            return
+        }
         guard block.paragraphStyle != nil, block.paragraphStyle != action else { return }
         let newline = body.contains("\r\n") ? "\r\n" : "\n"
         let quote = block.kind == .quote ? IOSQuoteField.fields(in: block.source, including: anchor.part).first { $0.id == anchor.part } : nil
@@ -124,8 +199,7 @@ extension IOSEditSession {
             (prefix, suffix, newKind) = (indent + marker, "", .item(depth: block.depth ?? 0))
         case "引用": (prefix, suffix, newKind) = ("> ", "", .quote)
         case "代码块":
-            let longest = payload.split(whereSeparator: { $0 != "`" }).map(\.count).max() ?? 0
-            let fence = String(repeating: "`", count: max(3, longest + 1))
+            let fence = IOSNoteBlock.codeFence(for: payload)
             (prefix, suffix, newKind) = (fence + newline, newline + fence, .code)
         case "块公式": (prefix, suffix, newKind) = ("$$" + newline, newline + "$$", .formula)
         case "提示框": (prefix, suffix, newKind) = ("<aside data-callout=\"gray\" data-callout-icon=\"💡\"><p>", "</p></aside>", .callout)
@@ -185,6 +259,57 @@ extension IOSEditSession {
             let pos = min(content.utf16.count, selected.location)
             document.focus(block.id, part: 0, at: NSRange(location: prefix.utf16.count + pos, length: min(selected.length, content.utf16.count - pos)))
         }
+    }
+
+    /// Split the source field, including its inline wrappers, without consuming the selection's text.
+    @discardableResult
+    func insertBlock(_ source: String, kind: IOSNoteBlock.Kind, at anchor: IOSBodyAnchor) -> Bool {
+        guard let (i, field) = anchor.resolve(document) else { return false }
+        let block = document.blocks[i]
+        guard block.acceptsBlockInsertion else { return false }
+        let raw = block.source as NSString
+        let markup = IOSInlineMarkup(anchor.field)
+        let at = anchor.selected.location
+        let left = markup.fragment(NSRange(location: 0, length: at))
+        let right = markup.fragment(NSRange(location: at, length: field.length - at))
+        let newline = body.contains("\r\n") ? "\r\n" : "\n"
+        let gap = newline + newline
+        var leftSource = left.isEmpty ? "" : raw.replacingCharacters(in: field, with: left)
+        var rightSource = right.isEmpty ? "" : raw.replacingCharacters(in: field, with: right)
+        if block.kind == .quote, let quote = IOSQuoteField.fields(in: block.source, including: anchor.part).first(where: { $0.id == anchor.part }) {
+            let lines = block.source.components(separatedBy: newline)
+            let lineStart = raw.lineRange(for: NSRange(location: field.location, length: 0)).location
+            let prefix = raw.substring(with: NSRange(location: lineStart, length: field.location - lineStart))
+            leftSource = (Array(lines.prefix(quote.lines.lowerBound)) + (left.isEmpty ? [] : [prefix + left])).joined(separator: newline)
+            rightSource = ((right.isEmpty ? [] : [prefix + right]) + lines.dropFirst(quote.lines.upperBound + 1)).joined(separator: newline)
+        }
+        anchor.focus(document)
+        editBody(kind == .table ? "插入表格" : "插入分隔线") {
+            let inserted = IOSNoteBlock(source: source.replacingOccurrences(of: "\n", with: newline), before: gap, kind: kind)
+            var parts: [IOSNoteBlock] = []
+            if !leftSource.isEmpty { parts.append(.init(source: leftSource, before: gap, kind: block.kind)) }
+            parts.append(inserted)
+            if !rightSource.isEmpty { parts.append(.init(source: rightSource, before: gap, kind: block.kind)) }
+            let following = document.blocks.indices.contains(i + 1) ? document.blocks[i + 1] : nil
+            if kind == .divider, rightSource.isEmpty, following?.formatField(0) == nil {
+                parts.append(.init(source: "", before: gap, kind: .paragraph))
+            }
+            parts[0].before = block.before
+            // A rule after a single newline can turn the preceding text into a Setext heading.
+            if leftSource.isEmpty, i > 0, !parts[0].before.contains(gap) {
+                parts[0].before += parts[0].before.hasSuffix(newline) ? newline : gap
+            }
+            document.blocks.replaceSubrange(i...i, with: parts)
+            let nextIndex = i + parts.count
+            if nextIndex < document.blocks.count, rightSource.isEmpty, !document.blocks[nextIndex].before.contains(gap) {
+                document.blocks[nextIndex].before += document.blocks[nextIndex].before.hasSuffix(newline) ? newline : gap
+            }
+            let insertedIndex = i + (leftSource.isEmpty ? 0 : 1)
+            let target = document.blocks[kind == .table ? insertedIndex : insertedIndex + 1]
+            let position = target.formatField(0)?.location ?? target.textRange.location
+            document.focus(target.id, part: 0, at: NSRange(location: position, length: 0))
+        }
+        return true
     }
 
     @discardableResult

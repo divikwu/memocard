@@ -82,6 +82,44 @@ struct IOSQuoteField: Identifiable {
 }
 
 extension IOSNoteBlocks {
+    func removeEmptyQuoteParagraph(_ id: UUID, part: Int) -> Bool {
+        guard let i = index(id), blocks[i].kind == .quote else { return false }
+        let source = blocks[i].source
+        let fields = IOSQuoteField.fields(in: source, including: part)
+        guard let n = fields.firstIndex(where: { $0.id == part }), fields[n].range.length == 0 else { return false }
+        let raw = source as NSString
+        let field = fields[n]
+        let previous = fields[..<n].last
+        let following = fields.dropFirst(n + 1).first
+        let start: Int, end: Int
+        if let previous {
+            start = NSMaxRange(previous.range)
+            end = field.range.location
+        } else if let following {
+            start = raw.lineRange(for: field.range).location
+            end = raw.lineRange(for: NSRange(location: following.range.location, length: 0)).location
+        } else {
+            start = 0
+            end = raw.length
+        }
+        guard end > start else { return false }
+        let removed = NSRange(location: start, length: end - start)
+        let gap = raw.substring(with: removed)
+        // A quoted paragraph break has a blank quote separator in addition to the empty row.
+        guard gap.contains(">"), gap.allSatisfy({ $0 == ">" || $0.isWhitespace }) else { return false }
+        if let previous {
+            update(id, to: raw.replacingCharacters(in: removed, with: ""))
+            focus(id, part: previous.id, at: NSRange(location: start, length: 0))
+        } else if let following {
+            update(id, to: raw.replacingCharacters(in: removed, with: ""))
+            let removedLines = gap.filter(\.isNewline).count
+            focus(id, part: following.id - removedLines, at: NSRange(location: following.range.location - removed.length, length: 0))
+        } else {
+            removeEmptyBlock(at: i)
+        }
+        return true
+    }
+
     func splitQuote(_ id: UUID, part: Int, at selection: NSRange) {
         guard let i = index(id) else { return }
         let raw = blocks[i].source as NSString

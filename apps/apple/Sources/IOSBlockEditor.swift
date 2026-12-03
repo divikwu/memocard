@@ -6,6 +6,7 @@ struct IOSBlockEditor<Header: View>: View {
     let session: IOSEditSession
     let document: IOSNoteBlocks
     let fonts: [String: String]
+    let tableScrollInset: CGFloat
     @Binding var selection: NSRange
     @ViewBuilder let header: (Bool) -> Header
     @State private var reorder = BlockReorder()
@@ -35,17 +36,36 @@ struct IOSBlockEditor<Header: View>: View {
 
     @ViewBuilder private func blockRow(_ row: IOSBlockDisplayRow, initialAspectRatio: CGFloat? = nil) -> some View {
         if row.pictures.isEmpty {
-            IOSBlockRow(host: host, session: session, document: document, block: row.block, fonts: fonts, selection: $selection)
-                .padding(.top, spacing(before: row.block))
-                .background {
-                    BlockDragArea(reorder: reorder, id: row.id, canLift: document.focused != row.id) { id, after in
-                        move(id, beside: row.id, after: after)
-                    }
+            let gap = spacing(before: row.block)
+            VStack(alignment: .leading, spacing: 0) {
+                if gap > 0 {
+                    Color.clear.frame(height: gap).contentShape(Rectangle())
+                        .onTapGesture { focusGap(before: row.id) }
+                        .accessibilityHidden(true)
                 }
+                IOSBlockRow(host: host, session: session, document: document, block: row.block, fonts: fonts,
+                            tableScrollInset: tableScrollInset, selection: $selection)
+            }
+            .background {
+                BlockDragArea(reorder: reorder, id: row.id, canLift: document.focused != row.id) { id, after in
+                    move(id, beside: row.id, after: after)
+                }
+            }
         } else {
             IOSBlockImageRow(host: host, path: session.path ?? "", row: row, spacing: spacing(before: row.block),
                              reorder: reorder, move: move, initialAspectRatio: initialAspectRatio)
         }
+    }
+
+    private func focusGap(before id: UUID) {
+        guard let next = document.index(id), next > 0 else { return }
+        let previous = document.blocks[next - 1]
+        let useEmptyParagraph = previous.kind == .paragraph && previous.textRange.length == 0
+        let target = useEmptyParagraph ? next - 1 : next
+        let block = document.blocks[target]
+        guard let field = block.formatField(0) else { return }
+        document.focus(block.id, part: 0, at: NSRange(location: field.location, length: 0))
+        selection = NSRange(location: document.offset(of: target) + field.location, length: 0)
     }
 
     private func move(_ id: UUID, beside target: UUID, after: Bool) {
@@ -250,8 +270,10 @@ private struct IOSBlockRow: View {
     let document: IOSNoteBlocks
     let block: IOSNoteBlock
     let fonts: [String: String]
+    let tableScrollInset: CGFloat
     @Binding var selection: NSRange
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.openURL) private var openURL
     private var active: Bool { document.focused == block.id }
     private var inline: Bool { block.level != nil || block.depth != nil || block.kind == .paragraph }
@@ -278,27 +300,42 @@ private struct IOSBlockRow: View {
             case .image:
                 IOSMarkdown(host: host, source: block.source, path: session.path ?? "", intrinsicImages: true)
             case .divider:
-                IOSDivider().padding(.vertical, 10)
+                Rectangle().fill(Color(uiColor: .separator)).frame(height: 1 / displayScale).frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .ignore).accessibilityLabel("分隔线")
+                    .accessibilityIdentifier("editor-horizontal-rule").padding(.vertical, 10)
             case .formula:
-                let range = block.captures(#"^\s*\$\$\s*(.*?)\s*\$\$\s*$"#).first ?? block.textRange
+                let range = block.formulaField.range
+                let latex = (block.source as NSString).substring(with: range)
                 VStack(alignment: .center) {
-                    BlockFormula(
-                        source: (block.source as NSString).substring(with: range),
-                        size: 18 * scale, color: host.appearance.foreground.text
-                    )
-                    .fixedSize().frame(maxWidth: .infinity)
-                    .onTapGesture { activate(part: 0, start: range.location) }
+                    Button {
+                        activate(part: 0, start: range.location)
+                    } label: {
+                        Group {
+                            if latex.isEmpty {
+                                Text("输入公式").font(.footnote).foregroundStyle(.secondary)
+                            } else {
+                                BlockFormula(source: latex, size: 18 * scale, color: host.appearance.foreground.text).fixedSize()
+                            }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 24 * scale)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("块公式")
+                    .accessibilityValue(latex)
+                    .accessibilityIdentifier("editor-block-formula")
                     if active { input(range, literal: true) }
                 }
             case .code:
                 let code = block.codeField
-                input(code.range, literal: true, compact: true, breaks: IOSNoteBlock.CodeField.breaks[code.indent])
-                    .padding(12 * scale).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(host.appearance.muted, in: RoundedRectangle(cornerRadius: host.appearance.corners.compact))
-                    .accessibilityAction(named: "复制代码") { UIPasteboard.general.string = block.codeText }
+                IOSCodeBlockPanel(language: code.info?.language ?? "", appearance: host.appearance, scale: scale,
+                                  changeLanguage: changeCodeLanguage) {
+                    input(code.range, literal: true, compact: true, breaks: IOSNoteBlock.CodeField.breaks[code.indent])
+                        .accessibilityAction(named: "复制代码") { UIPasteboard.general.string = block.codeText }
+                }
             case .table:
                 let table = IOSNoteTable(block)
-                IOSDetailTable(table: table, appearance: host.appearance, scale: scale) { part, alignment, header in
+                IOSDetailTable(table: table, appearance: host.appearance, scale: scale, scrollInset: tableScrollInset) { part, alignment, header in
                     input(table.fields[part].range, part: part, compact: true, alignment: alignment, weight: header ? .medium : .regular)
                 }
             case .quote:
@@ -425,10 +462,40 @@ private struct IOSBlockRow: View {
         document.focused = block.id
         record(document.caret)
     }
-    private func record(_ range: NSRange) {
-        guard let i = document.index(block.id) else { return }
+    private func record(_ range: NSRange, in id: UUID? = nil) {
+        guard let i = document.index(id ?? block.id) else { return }
         selection = NSRange(location: document.offset(of: i) + range.location, length: range.length)
     }
+
+    private func changeCodeLanguage(_ language: String) {
+        if let input = session.bodyInput, input.markedTextRange != nil {
+            session.pendingFormatCommand = "代码语言"
+            input.afterComposition = { changeCodeLanguage(language) }
+            return
+        }
+        session.bodyInput?.syncSelection?()
+        guard let i = document.index(block.id), document.blocks[i].kind == .code else { return }
+        let current = document.blocks[i]
+        let newline = document.source.contains("\r\n") ? "\r\n" : "\n"
+        let updated = current.changingCodeLanguage(to: language, newline: newline)
+        guard current.source != updated.source else { return }
+        session.editBody("更改代码语言") {
+            document.blocks[i] = updated
+            if document.focused == current.id {
+                let field = current.codeField
+                let start = updated.codeField.range.location
+                func offset(_ position: Int) -> Int {
+                    let length = min(max(position - field.range.location, 0), field.range.length)
+                    return field.info != nil ? length : field.text(in: current.source as NSString, length: length, newline: newline).utf16.count
+                }
+                let from = offset(document.caret.location)
+                let to = offset(NSMaxRange(document.caret))
+                document.focus(current.id, part: 0, at: NSRange(location: start + from, length: to - from))
+                record(document.caret)
+            }
+        }
+    }
+
     private func input(_ range: NSRange, part: Int = 0, literal: Bool = false, compact: Bool = false,
                        alignment: NSTextAlignment = .natural, weight: UIFont.Weight = .regular, color: UIColor? = nil,
                        breaks: NSRegularExpression? = nil, continuation: String = "")
@@ -448,23 +515,31 @@ private struct IOSBlockRow: View {
         let source = block.source as NSString
         let field = IOSBlockText(
             value: source.substring(with: range), font: font,
-            height: height, color: color ?? host.appearance.foreground.text, alignment: alignment, inlineRadius: host.appearance.corners.compact, tags: host.tagColors,
-            literal: literal, codeBlock: block.kind == .code, sourceBreaks: breaks, pipeCell: block.kind == .table && !block.usesHTMLFields, editing: active && document.focusedPart == part,
+            height: height, color: color ?? host.appearance.foreground.text,
+            alignment: alignment, inlineRadius: host.appearance.corners.compact, tags: host.tagColors,
+            literal: literal, codeLineNumberColor: block.kind == .code ? host.appearance.foreground.secondaryIcon : nil,
+            sourceBreaks: breaks, pipeCell: block.kind == .table && !block.usesHTMLFields, editing: active && document.focusedPart == part,
             caret: NSRange(location: max(0, document.caret.location - range.location), length: document.caret.length),
             focusRevision: document.focusRevision, session: session,
             tap: document.touch,
-            change: { text, position in
-                document.nextFormat = nil
+            change: { text, position, typing in
                 guard let i = document.index(block.id) else { return }
                 let current = document.blocks[i]
                 let code = current.kind == .code ? current.codeField : nil
-                let target = code?.range ?? current.formatField(part) ?? range
+                let formula = current.kind == .formula ? current.formulaField : nil
+                let target = code?.range ?? formula?.range ?? current.formatField(part) ?? range
                 guard NSMaxRange(target) <= current.source.utf16.count else { return }
                 session.editBody("输入") {
-                    let prefix = code?.beforeText ?? ""
-                    let replacement = prefix + text + (code?.afterText ?? "")
+                    let expandFormula = formula?.singleLine == true && text.contains(where: \.isNewline)
+                    let newline = document.source.contains("\r\n") ? "\r\n" : "\n"
+                    let prefix = code?.beforeText ?? (expandFormula ? newline : "")
+                    let suffix = expandFormula ? newline : (code?.afterText ?? formula?.afterText ?? "")
+                    let replacement = prefix + text + suffix
                     document.update(block.id, to: (current.source as NSString).replacingCharacters(in: target, with: replacement))
                     document.caret = NSRange(location: target.location + prefix.utf16.count + position, length: 0)
+                    document.nextFormat = typing.map {
+                        .init(block: block.id, location: document.caret.location, styles: $0.styles, html: $0.html)
+                    }
                 }
                 record(document.caret)
             },
@@ -477,9 +552,14 @@ private struct IOSBlockRow: View {
                         .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
                         .replacingOccurrences(of: "\n", with: "<br>")
                 }
-                guard replacement.utf8.contains(10), block.kind == .quote || block.kind == .code else { return replacement }
+                guard replacement.utf8.contains(10),
+                      block.kind == .quote || block.kind == .code || block.kind == .formula else { return replacement }
                 let newline = document.source.contains("\r\n") ? "\r\n" : "\n"
-                let separator = block.kind == .quote ? "  " + newline + continuation : newline + String(repeating: " ", count: block.codeField.indent)
+                let separator = switch block.kind {
+                case .quote: "  " + newline + continuation
+                case .code: newline + String(repeating: " ", count: block.codeField.indent)
+                default: newline
+                }
                 return replacement.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: separator)
             },
             format: { location in
@@ -504,12 +584,11 @@ private struct IOSBlockRow: View {
                 }
             } : nil,
             merge: {
-                guard inline else { return false }
-                var merged = false
-                session.editBody("合并段落") { merged = document.mergePrevious(block.id) }
-                return merged
+                guard session.backspaceAtStart(of: block.id, part: part) else { return false }
+                if let target = document.focused { record(document.caret, in: target) }
+                return true
             },
-            begin: { point, link in
+            begin: { point, sourceOffset, link in
                 if let link {
                     if ["http", "https", "mailto"].contains(link.scheme?.lowercased() ?? "") {
                         openURL(link)
@@ -522,7 +601,7 @@ private struct IOSBlockRow: View {
                         if let id = result["id"] as? String { try await host.edit(id) }
                     }
                 } else {
-                    activate(point, part: part, start: range.location)
+                    activate(point, part: part, start: range.location + sourceOffset)
                 }
             },
             finish: {
@@ -536,7 +615,95 @@ private struct IOSBlockRow: View {
             })
         return
             field
-            .frame(minHeight: block.source.isEmpty ? 44 : height, alignment: .topLeading)
+            .anchorPreference(key: CaptureCaretAnchor.self, value: .rect(session.tagSuggestion?.caret ?? .zero)) {
+                active && document.focusedPart == part && session.tagSuggestion != nil ? $0 : nil
+            }
+            .frame(minHeight: height, alignment: .topLeading)
+    }
+}
+
+private struct IOSCodeBlockPanel<Content: View>: View {
+    let language: String
+    let appearance: IOSAppearance
+    let scale: CGFloat
+    let changeLanguage: (String) -> Void
+    @ViewBuilder let content: () -> Content
+    @Environment(\.displayScale) private var displayScale
+
+    private struct Language: Identifiable {
+        let id, title: String
+        let aliases: [String]
+
+        init(_ id: String, _ title: String, aliases: [String] = []) {
+            self.id = id
+            self.title = title
+            self.aliases = aliases
+        }
+    }
+
+    private static var languages: [Language] {
+        [
+            Language("", "纯文本", aliases: ["text", "plain", "plaintext", "txt"]),
+            Language("bash", "Bash", aliases: ["sh", "shell", "zsh"]),
+            Language("blade", "Blade"), Language("c", "C"),
+            Language("csharp", "C#", aliases: ["cs", "c#"]),
+            Language("cpp", "C++", aliases: ["c++"]),
+            Language("css", "CSS"), Language("cue", "CUE"),
+            Language("clojure", "Clojure", aliases: ["clj"]),
+            Language("cypher", "Cypher"), Language("dart", "Dart"), Language("diff", "Diff"),
+            Language("elixir", "Elixir", aliases: ["ex", "exs"]), Language("excel", "Excel"),
+            Language("go", "Go", aliases: ["golang"]), Language("html", "HTML"),
+            Language("java", "Java"), Language("javascript", "JavaScript", aliases: ["js"]),
+            Language("json", "JSON"), Language("kotlin", "Kotlin", aliases: ["kt"]),
+            Language("lua", "Lua"), Language("markdown", "Markdown", aliases: ["md"]),
+            Language("mermaid", "Mermaid"), Language("objectivec", "Objective-C", aliases: ["objc"]),
+            Language("php", "PHP"), Language("python", "Python", aliases: ["py"]),
+            Language("ruby", "Ruby", aliases: ["rb"]), Language("rust", "Rust", aliases: ["rs"]),
+            Language("sql", "SQL"), Language("swift", "Swift"), Language("toml", "TOML"),
+            Language("typescript", "TypeScript", aliases: ["ts"]), Language("xml", "XML"),
+            Language("yaml", "YAML", aliases: ["yml"]),
+        ]
+    }
+
+    var body: some View {
+        let languages = Self.languages
+        let key = language.lowercased()
+        let known = languages.first { $0.id == key || $0.aliases.contains(key) }
+        let current = known ?? Language(language, language)
+        let shape = RoundedRectangle(cornerRadius: appearance.corners.element)
+        let inset = 8 * scale
+        VStack(alignment: .leading, spacing: 0) {
+            Menu {
+                Picker("代码语言", selection: Binding(get: { current.id }, set: {
+                    if $0 != current.id { changeLanguage($0) }
+                })) {
+                    ForEach(known == nil ? [current] + languages : languages) { option in
+                        Text(option.title).tag(option.id)
+                    }
+                }
+            } label: {
+                HStack(spacing: 5 * scale) {
+                    Text(current.title).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.system(size: 9 * scale, weight: .semibold))
+                }
+                .font(.system(size: 13 * scale))
+                .foregroundStyle(appearance.secondaryText)
+                .padding(inset)
+                .frame(minWidth: 44, minHeight: 44, alignment: .topTrailing)
+                .contentShape(Rectangle())
+            }
+            .menuOrder(.fixed)
+            .menuIndicator(.hidden)
+            .accessibilityLabel("代码语言")
+            .accessibilityValue(current.title)
+            .accessibilityIdentifier("editor-code-language")
+            .frame(maxWidth: .infinity, alignment: .trailing)
+
+            content()
+                .padding([.horizontal, .bottom], inset)
+        }
+        .background(Color(uiColor: IOSSemanticColors.fillSubtle), in: shape)
+        .overlay { shape.strokeBorder(Color(uiColor: IOSSemanticColors.borderSubtle), lineWidth: 1 / displayScale).allowsHitTesting(false) }
     }
 }
 
