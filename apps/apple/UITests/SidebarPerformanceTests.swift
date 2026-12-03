@@ -297,9 +297,10 @@ final class SidebarPerformanceTests: XCTestCase {
         let query = app.textFields["搜索笔记或标签"]
         query.tap(); query.typeText("missing-note-empty-qa")
         XCTAssertTrue(app.staticTexts["没有找到相关笔记或标签"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["清空搜索"].exists)
-        query.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
-            .withOffset(CGVector(dx: -16, dy: 0)).tap()
+        let clear = app.buttons["清除搜索"]
+        XCTAssertEqual(clear.frame.width, 44, accuracy: 1)
+        XCTAssertEqual(clear.frame.height, 44, accuracy: 1)
+        clear.tap()
         XCTAssertTrue(groups.firstMatch.waitForExistence(timeout: 5))
         query.tap()
         query.typeText(" Field note 17 ")
@@ -508,6 +509,26 @@ final class SidebarPerformanceTests: XCTestCase {
         try checkTabScrollPositions(layout: "list", adaptive: false)
     }
 
+    func testForegroundRefreshKeepsLibraryReadingPosition() throws {
+        try XCTSkipUnless(phone, "Uses the iPhone notes list.")
+        app.launchArguments = ["-ios.collection.layout", "list"]
+        launchToNavigation()
+        app.buttons["tab-notes"].tap()
+        let list = app.collectionViews["library-collection"]
+        let rows = list.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-note-"))
+        try XCTSkipUnless(rows.element(boundBy: 3).waitForExistence(timeout: 6), "Requires a populated QA library.")
+        list.swipeUp(velocity: .slow)
+        let row = try XCTUnwrap(rows.allElementsBoundByIndex.first {
+            $0.isHittable && $0.frame.midY > app.frame.height * 0.3 && $0.frame.midY < app.frame.height * 0.7
+        })
+        let id = row.identifier, y = row.frame.minY
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        let restored = rows.matching(identifier: id).firstMatch
+        XCTAssertTrue(restored.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertEqual(restored.frame.minY, y, accuracy: 2)
+    }
+
     func testLibraryCollectionAccessibilityAfterSwitching() throws {
         try XCTSkipUnless(phone, "Uses the bottom tab bar.")
         app.launchArguments = ["-ios.collection.layout", "list"]
@@ -530,8 +551,37 @@ final class SidebarPerformanceTests: XCTestCase {
         try checkTabScrollPositions(layout: "cards", adaptive: true, columns: 1)
     }
 
-    func testSingleColumnFixedRestoresTabScrollPositions() throws {
-        try checkTabScrollPositions(layout: "cards", adaptive: false, columns: 1)
+    func testSingleColumnAdaptsWithSavedFixedHeight() throws {
+        try XCTSkipUnless(phone, "Uses the phone layout menu.")
+        app.launchArguments = ["-ios.collection.layout", "cards", "-ios.collection.gridColumns", "1",
+                               "-ios.collection.adaptiveGridHeight", "NO"]
+        launchToNavigation()
+        app.buttons["tab-notes"].tap()
+        let cards = app.collectionViews["library-collection"].buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-note-"))
+        try XCTSkipUnless(cards.firstMatch.waitForExistence(timeout: 8), "Requires a populated QA library.")
+        let actions = app.navigationBars.buttons["页面操作"]
+        let columns = app.buttons["网格列数"], size = app.buttons["尺寸"]
+        let width = app.frame.width - 24
+        func checkSingleColumn() {
+            XCTAssertTrue(cards.allElementsBoundByIndex.contains {
+                let frame = $0.frame
+                return abs(frame.width - width) < 1 && frame.height > 0 && frame.height < width - 1
+            }, "A short note should fit its content in one column.")
+            actions.tap()
+            XCTAssertTrue(columns.exists)
+            XCTAssertFalse(size.exists)
+        }
+        checkSingleColumn()
+        columns.tap()
+        app.buttons["2"].tap()
+        let square = cards.firstMatch.frame
+        XCTAssertEqual(square.width, (width - 6) / 2, accuracy: 1)
+        XCTAssertEqual(square.height, square.width, accuracy: 1)
+        actions.tap()
+        XCTAssertTrue(size.exists)
+        columns.tap()
+        app.buttons["1"].tap()
+        checkSingleColumn()
     }
 
     private func checkTabScrollPositions(layout: String, adaptive: Bool, columns: Int = 2) throws {
@@ -590,6 +640,7 @@ final class SidebarPerformanceTests: XCTestCase {
     func testCollectionTabsDiscardStateWhenSwitchingVaults() throws {
         try XCTSkipUnless(phone, "Uses the bottom tab bar and the disposable QA libraries.")
         launchToNavigation()
+        try openRegisteredQAVault()
         let cards = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "打开 "))
         try XCTSkipUnless(cards.element(boundBy: 2).waitForExistence(timeout: 6), "Requires the populated Native QA vault.")
         let oldCard = cards.firstMatch.label
@@ -628,7 +679,7 @@ final class SidebarPerformanceTests: XCTestCase {
             app.buttons[title].tap()
         }
         selectSize("自适应高度")
-        XCTAssertGreaterThanOrEqual(photo.frame.height + 1, photo.frame.width)
+        XCTAssertGreaterThanOrEqual(photo.frame.height + 1, photo.frame.width * 9 / 16)
         XCTAssertGreaterThan(article.frame.height, article.frame.width + 20)
         XCTAssertEqual(shortNote.frame.height, shortNote.frame.width, accuracy: 1)
         let cards = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "打开 "))
@@ -639,6 +690,11 @@ final class SidebarPerformanceTests: XCTestCase {
         let next = try XCTUnwrap(nextInColumn)
         XCTAssertEqual(next.minY - shortFrame.maxY, 6, accuracy: 1)
         XCTAssertLessThan(next.minY, article.frame.maxY)
+        for columns in ["1", "2"] {
+            app.buttons["页面操作"].tap()
+            app.buttons["网格列数"].tap()
+            app.buttons[columns].tap()
+        }
         app.terminate()
         launchToNavigation()
         XCTAssertGreaterThan(article.frame.height, article.frame.width + 20)
@@ -648,19 +704,33 @@ final class SidebarPerformanceTests: XCTestCase {
         }
     }
 
-    func testTwoColumnAdaptiveCardsFitPortraitLimit() throws {
-        try XCTSkipUnless(phone, "Uses the two-column iPhone waterfall.")
+    func testAdaptivePhotoUsesTheSameRatioInBothColumnCounts() throws {
+        try XCTSkipUnless(phone, "Compares the iPhone adaptive grids.")
         app.launchArguments = ["-ios.collection.layout", "cards", "-ios.collection.gridColumns", "2",
                                "-ios.collection.adaptiveGridHeight", "YES"]
         launchToNavigation()
-        let cards = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "打开 "))
-        try XCTSkipUnless(cards.firstMatch.waitForExistence(timeout: 5), "Requires a populated QA library.")
-        let frames = cards.allElementsBoundByIndex.map(\.frame).filter { !$0.isEmpty }
-        XCTAssertFalse(frames.isEmpty)
-        for frame in frames {
-            XCTAssertGreaterThanOrEqual(frame.height + 1, frame.width)
-            XCTAssertLessThanOrEqual(frame.height, frame.width * 16 / 9 + 1)
-        }
+        try openRegisteredQAVault()
+        let photo = app.buttons.matching(NSPredicate(format: "value BEGINSWITH %@", "第 1 张图片")).firstMatch
+        try XCTSkipUnless(photo.waitForExistence(timeout: 5), "Requires a gallery in the QA viewport.")
+        let card = app.buttons[photo.identifier].firstMatch
+        let two = card.frame
+        let twoColumnPhoto = XCTAttachment(screenshot: card.screenshot())
+        twoColumnPhoto.name = "Two-column photo"
+        twoColumnPhoto.lifetime = .keepAlways
+        add(twoColumnPhoto)
+        app.buttons["页面操作"].tap()
+        app.buttons["网格列数"].tap()
+        app.buttons["1"].tap()
+        let wide = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            card.exists && card.frame.width > two.width * 1.9
+        }, object: card)
+        XCTAssertEqual(XCTWaiter.wait(for: [wide], timeout: 5), .completed)
+        let one = card.frame
+        XCTAssertEqual(two.height, two.width * one.height / one.width, accuracy: 1)
+        let oneColumnPhoto = XCTAttachment(screenshot: card.screenshot())
+        oneColumnPhoto.name = "Single-column photo"
+        oneColumnPhoto.lifetime = .keepAlways
+        add(oneColumnPhoto)
     }
 
     func testAdaptiveGalleryKeepsCoverHeightWhilePaging() throws {
@@ -668,27 +738,40 @@ final class SidebarPerformanceTests: XCTestCase {
         app.launchArguments = ["-ios.collection.layout", "cards", "-ios.collection.gridColumns", "2",
                                "-ios.collection.adaptiveGridHeight", "YES"]
         launchToNavigation()
+        try openRegisteredQAVault()
         let gallery = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "打开 大阪·梦洲岛")).firstMatch
         let followingCard = app.buttons["打开 内容块间距检查"]
         try XCTSkipUnless(gallery.waitForExistence(timeout: 5) && followingCard.exists, "Requires the mixed-aspect Osaka gallery in Native QA.")
         let initialFrame = gallery.frame
         let followingFrame = followingCard.frame
-        var previous = 1
-        for page in [2, 3, 4, 3, 2, 1] {
-            if page > previous { gallery.swipeLeft() } else { gallery.swipeRight() }
-            previous = page
-            let settled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value BEGINSWITH %@", "第 \(page) 张"), object: gallery)
-            XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed)
-            XCTAssertEqual(gallery.frame, initialFrame)
-            XCTAssertEqual(followingCard.frame, followingFrame)
+        let value = try XCTUnwrap(gallery.value as? String)
+        let count = try XCTUnwrap(value.split(whereSeparator: { !$0.isNumber }).last.flatMap { Int($0) })
+        // Start inside the photo, clear of the app's leading-edge sidebar gesture.
+        let leading = gallery.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.5))
+        let trailing = gallery.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.5))
+        let turns = [
+            (leading, trailing, [count]), (trailing, leading, [1, 2, 3, 4]), (leading, trailing, [3, 2, 1])
+        ]
+        for (start, end, pages) in turns {
+            for page in pages {
+                start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
+                let settled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "第 \(page) 张图片，共 \(count) 张"), object: gallery)
+                XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed)
+                XCTAssertEqual(gallery.frame, initialFrame)
+                XCTAssertEqual(followingCard.frame, followingFrame)
+            }
         }
     }
 
     private func visibleTwoPhotoCard(_ value: String) throws -> XCUIElement {
         let matches = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND value == %@", "打开 ", value))
+        let viewport = app.frame.insetBy(dx: 0, dy: 110)
         for _ in 0..<12 {
-            if let card = matches.allElementsBoundByIndex.first(where: { $0.isHittable && app.frame.insetBy(dx: 0, dy: 110).contains($0.frame) }) {
-                return card
+            for match in matches.allElementsBoundByIndex {
+                let frame = match.frame
+                guard !frame.isEmpty, viewport.contains(frame) else { continue }
+                let card = app.buttons[match.identifier].firstMatch
+                if card.isHittable { return card }
             }
             app.swipeUp()
         }
@@ -697,22 +780,34 @@ final class SidebarPerformanceTests: XCTestCase {
 
     func testPhonePhotoCardUpdatesPageIndicatorOnSwipe() throws {
         try XCTSkipUnless(phone, "Checks the iPhone card carousel.")
-        app.launchArguments = ["-ios.collection.layout", "cards"]
+        app.launchArguments = ["-ios.collection.layout", "cards", "-ios.collection.gridColumns", "1"]
         launchToNavigation()
         try openRegisteredQAVault()
         app.buttons["tab-notes"].tap()
+        app.buttons["有图片"].tap()
 
         let firstPage = "第 1 张图片，共 2 张"
         let secondPage = "第 2 张图片，共 2 张"
-        let cover = app.buttons[try visibleTwoPhotoCard(firstPage).label].firstMatch
+        let cover = try visibleTwoPhotoCard(firstPage)
         XCTAssertFalse(app.buttons[firstPage].exists)
         XCTAssertFalse(app.buttons[secondPage].exists)
-        cover.swipeLeft()
-        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", secondPage), object: cover)
-        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed)
-        cover.swipeRight()
-        let returned = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", firstPage), object: cover)
-        XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 5), .completed)
+        let start = cover.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5))
+        let end = cover.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.6)
+        XCTAssertEqual(cover.value as? String, firstPage)
+        let swipes: [() -> Void] = [cover.swipeLeft, cover.swipeRight]
+        for swipe in swipes {
+            for page in [secondPage, firstPage] {
+                swipe()
+                let settled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", page), object: cover)
+                XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed)
+            }
+        }
+        let initialY = cover.frame.minY
+        let higher = cover.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.25))
+        start.press(forDuration: 0.1, thenDragTo: higher, withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertLessThan(cover.frame.minY, initialY - 10)
+        XCTAssertEqual(cover.value as? String, firstPage)
     }
 
     func testPhoneCardEditorReturnsToTheSamePhotoAndCollection() throws {
@@ -723,10 +818,10 @@ final class SidebarPerformanceTests: XCTestCase {
         launchToNavigation()
         try openRegisteredQAVault()
         app.buttons["tab-notes"].tap()
-
+        app.buttons["有图片"].tap()
         let firstPhoto = "第 1 张图片，共 2 张"
         let secondPhoto = "第 2 张图片，共 2 张"
-        let card = app.buttons[try visibleTwoPhotoCard(firstPhoto).label].firstMatch
+        let card = try visibleTwoPhotoCard(firstPhoto)
         let originalFrame = card.frame
         card.swipeLeft()
         let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", secondPhoto), object: card)
@@ -3393,6 +3488,35 @@ final class SidebarPerformanceTests: XCTestCase {
         XCTAssertEqual(app.buttons["quick-capture"].label, "记下此刻的想法…")
     }
 
+    func testPhotoNoteCollectsTheOsakaPhotosAboveItsTitle() throws {
+        try XCTSkipUnless(phone, "Uses the iPhone search tab and the Osaka QA note.")
+        launchToNavigation()
+        try openRegisteredQAVault()
+        let search = app.tabBars.firstMatch.buttons["tab-search"]
+        XCTAssertEqual(search.label, "搜索")
+        search.tap()
+        let query = app.textFields["搜索笔记或标签"]
+        query.tap()
+        query.typeText("EXPO 2025")
+        let note = app.buttons["大阪·梦洲岛：EXPO 2025 影像记录"]
+        try XCTSkipUnless(note.waitForExistence(timeout: 6), "Requires the Osaka note with six body photos and one visible cover.")
+        note.tap()
+        let preview = app.buttons["预览图片"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 8))
+        XCTAssertEqual(preview.value as? String, "第 1 张图片，共 7 张")
+        let title = app.descendants(matching: .any)["editor-title"].firstMatch
+        XCTAssertLessThanOrEqual(preview.frame.maxY, title.frame.minY + 1)
+        preview.tap()
+        for page in 2...7 {
+            app.swipeLeft()
+            XCTAssertTrue(app.descendants(matching: .any)["第 \(page) 张图片，共 7 张"].firstMatch.waitForExistence(timeout: 4))
+        }
+        app.buttons["关闭图片"].tap()
+        XCTAssertEqual(preview.value as? String, "第 7 张图片，共 7 张")
+        app.swipeUp()
+        XCTAssertLessThanOrEqual(app.buttons.matching(identifier: "预览图片").count, 1)
+    }
+
     func testNativePhotoOpensInDetail() throws {
         launchToNavigation()
         try openRegisteredQAVault()
@@ -3685,7 +3809,10 @@ final class SidebarPerformanceTests: XCTestCase {
         add(preview)
         try XCTSkipUnless(app.buttons["quick-capture"].isEnabled, "Requires a connected vault.")
         XCTAssertTrue(search.isEnabled)
-        func darkestGlyphTone(_ item: XCUIElement) throws -> Int {
+        // Give both translucent tab buttons the same backdrop, independent of the QA vault's cards.
+        selectPhoneDestination("calendar")
+        XCTAssertTrue(app.staticTexts["日历视图即将推出。"].waitForExistence(timeout: 5))
+        func glyphContrast(_ item: XCUIElement) throws -> Int {
             let image = try XCTUnwrap(item.screenshot().image.cgImage)
             let center = CGRect(x: image.width / 4, y: image.height / 4, width: image.width / 2, height: image.height / 2)
             let glyph = try XCTUnwrap(image.cropping(to: center))
@@ -3693,9 +3820,12 @@ final class SidebarPerformanceTests: XCTestCase {
                 bytesPerRow: glyph.width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
             context.draw(glyph, in: CGRect(x: 0, y: 0, width: glyph.width, height: glyph.height))
             let pixels = UnsafeBufferPointer(start: context.data!.assumingMemoryBound(to: UInt8.self), count: glyph.width * glyph.height)
-            return Int(try XCTUnwrap(pixels.min()))
+            // The glass picks up the content underneath each icon. Sample its ink and its local background.
+            let tones = pixels.sorted()
+            return Int(tones[tones.count * 9 / 10]) - Int(tones[tones.count / 20])
         }
-        XCTAssertEqual(try darkestGlyphTone(search), try darkestGlyphTone(tabs.buttons["tab-notes"]), accuracy: 5)
+        XCTAssertEqual(try glyphContrast(search), try glyphContrast(tabs.buttons["tab-notes"]), accuracy: 5)
+        tabs.buttons["tab-home"].tap()
         let press = search.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         press.press(forDuration: 0.2, thenDragTo: press.withOffset(CGVector(dx: 0, dy: -80)))
         XCTAssertTrue(tabs.buttons["tab-home"].isSelected)

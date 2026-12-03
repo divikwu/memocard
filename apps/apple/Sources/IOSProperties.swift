@@ -398,7 +398,7 @@ struct IOSProperties: View {
                     layout = try await write(latest)
                 }
                 error = nil
-                if candidate.visibility != confirmed.visibility { await load() }
+                if candidate.visibility != confirmed.visibility || candidate.order != confirmed.order { await load() }
             } catch {
                 layout = confirmed
                 self.error = error.localizedDescription
@@ -441,11 +441,11 @@ struct IOSProperties: View {
             layout = try await session.vault.read("getPropertyLayout")
             if session.hash != nil {
                 var inferredType = "text"
-                let note: IOSNote = try await session.vault.read("getNote", ["id": session.id])
+                let note = try await session.vault.libraryNote(id: session.id)
+                session.coverImages = note.cardPreview?.images ?? []
                 if note.contentTypeOverride == nil {
-                    let covers = entries.filter { $0.type == "image" && !$0.text.isEmpty && shown($0) }.map(\.text)
                     let imageLed = await Task.detached(priority: .userInitiated) {
-                        IOSCardContent.read(note, propertyImages: covers).imageLed
+                        IOSCardContent.read(note).imageLed
                     }.value
                     inferredType = imageLed ? "image" : "text"
                 }

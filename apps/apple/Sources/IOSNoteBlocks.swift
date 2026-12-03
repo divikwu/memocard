@@ -63,6 +63,44 @@ struct IOSNoteBlock: Identifiable, Sendable {
     var blocks: [IOSNoteBlock] = []
     private var tail = ""
     private(set) var source = ""
+    struct ImageReference {
+        let target: String
+        var caption: String?
+        var standalone = false
+    }
+    @ObservationIgnored private var galleryReferences: (source: String, lines: [Int: [ImageReference]])?
+
+    /// Resolve reference-style images against the whole document and keep their source order during editing.
+    func imageReferencesByLine() -> [Int: [ImageReference]] {
+        if let cached = galleryReferences, cached.source == source { return cached.lines }
+        var lines: [Int: [ImageReference]] = [:]
+        func visit(_ node: any Markup, standalone: Bool = false) {
+            let line = node.range?.lowerBound.line ?? 1
+            if let image = node as? Markdown.Image, let target = image.source {
+                lines[line, default: []].append(ImageReference(target: target, standalone: standalone))
+            } else if let html = (node as? HTMLBlock)?.rawHTML ?? (node as? InlineHTML)?.rawHTML {
+                let raw = html as NSString
+                for match in Self.imageTags.matches(in: html, range: NSRange(location: 0, length: raw.length)) where match.range(at: 1).location != NSNotFound {
+                    let tag = raw.substring(with: match.range(at: 1))
+                    if let target = MarkdownTarget.attribute("src", in: tag) {
+                        lines[line, default: []].append(ImageReference(target: target, caption: MarkdownTarget.attribute("data-image-caption", in: tag)))
+                    }
+                }
+            } else {
+                let imageParagraph = node is Paragraph && node.children.allSatisfy {
+                    $0 is Markdown.Image || $0 is SoftBreak || $0 is LineBreak || ($0 as? Markdown.Text)?.string.allSatisfy(\.isWhitespace) == true
+                }
+                for child in node.children { visit(child, standalone: imageParagraph) }
+            }
+        }
+        if source.contains("![") || source.localizedCaseInsensitiveContains("<img") {
+            visit(Document(parsing: MarkdownTarget.readerSource(source, preservingHTML: true)))
+        }
+        galleryReferences = (source, lines)
+        return lines
+    }
+
+    private static let imageTags = try! NSRegularExpression(pattern: #"(?is)<!--.*?-->|<pre\b[^>]*>.*?</pre>|<code\b[^>]*>.*?</code>|(<img\b[^>]*>)"#)
     struct InlineFormat {
         let block: UUID
         let location: Int
@@ -153,9 +191,20 @@ struct IOSNoteBlock: Identifiable, Sendable {
                 }
                 kind = .item(depth: depth)
             case is Paragraph where first < last:
-                let imageLines = (first...last).filter { line in
+                var imageLines = IndexSet((first...last).filter { line in
                     let text = ns.substring(with: lines[line]).trimmingCharacters(in: .whitespaces)
                     return text.hasPrefix("![") || text.lowercased().hasPrefix("<img ")
+                })
+                if !imageLines.isEmpty {
+                    // At the start of a continuation line, image syntax inside a code span is literal.
+                    func excludeCode(_ child: any Markup) {
+                        if child is InlineCode, let span = child.range {
+                            imageLines.remove(integersIn: span.lowerBound.line..<span.upperBound.line)
+                        } else {
+                            for nested in child.children { excludeCode(nested) }
+                        }
+                    }
+                    excludeCode(node)
                 }
                 if !imageLines.isEmpty {
                     var start = first

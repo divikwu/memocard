@@ -141,10 +141,8 @@ extension NativeHost {
     func selectNoteType(_ id: String) {
         let next = id == "all" ? nil : id
         guard next != quickFilter else { return }
-        let animate = page == .notes && overlay == nil && !UIAccessibility.isReduceMotionEnabled
         quickFilter = next
-        reloadCollectionSelection(keepingResults: page == .notes)
-        collectionScroll.requestsCardTransition = animate
+        reloadCollectionSelection()
     }
 
     var filterSurface: NativeSurface {
@@ -279,7 +277,8 @@ extension NativeHost {
                 return
             }
         #endif
-        guard nativeSurfaces[surface.id]?.instance == surface.instance, !busy else { return }
+        let openingTab = isOpeningVault && surface.id == "chrome" && (action == "home" || action == "notes")
+        guard nativeSurfaces[surface.id]?.instance == surface.instance, !busy || openingTab else { return }
         if surface.id == "collection-filters" {
             switch action {
             case "close":

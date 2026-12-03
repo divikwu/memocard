@@ -30,6 +30,8 @@ enum IOSCollectionQuery: Hashable {
     case home(pinned: Bool)
     case notes(tags: [String], filter: String?)
 
+    static let allNotes = Self.notes(tags: [], filter: nil)
+
     var parameters: [String: Any] {
         switch self {
         case .home(let pinned):
@@ -40,6 +42,13 @@ enum IOSCollectionQuery: Hashable {
             return params
         }
     }
+}
+
+enum IOSCollectionLoad { case selection, refresh, more }
+
+struct IOSCollectionFailure: Equatable {
+    let operation: IOSCollectionLoad
+    let message: String
 }
 
 @MainActor
@@ -85,8 +94,12 @@ final class NativeHost: ObservableObject {
         didSet { collectionResultVersion &+= 1 }
     }
     private(set) var resultQuery: IOSCollectionQuery?
-    private var recentPages: [(query: IOSCollectionQuery, page: IOSPage)] = []
-    @Published private(set) var showCollectionSkeleton = false
+    private enum CachedPageState { case launchPreview, loaded, needsRefresh }
+    private var recentPages: [(query: IOSCollectionQuery, page: IOSPage, state: CachedPageState)] = []
+    @Published private(set) var collectionLoad: IOSCollectionLoad?
+    @Published private(set) var collectionFailure: IOSCollectionFailure?
+    var loading: Bool { collectionLoad != nil }
+    var isAwaitingCollectionData: Bool { isOpeningVault || (loading && !collectionMatchesSelection) }
 
     private var homeScroll = IOSCollectionScrollPosition()
     private var notesScroll = IOSCollectionScrollPosition()
@@ -99,7 +112,7 @@ final class NativeHost: ObservableObject {
         }
     }
 
-    var collectionMatchesSelection: Bool { resultQuery == collectionQuery }
+    var collectionMatchesSelection: Bool { !isOpeningVault && resultQuery != nil && resultQuery == collectionQuery }
     @Published var tags: [IOSTag] = []
     @Published var preferences = IOSTagPreferences()
     @Published var pins = IOSPins()
@@ -109,7 +122,6 @@ final class NativeHost: ObservableObject {
     @Published var quickFilter: String?
     @Published private(set) var isOpeningVault = false
     @Published var busy = false
-    @Published var loading = false
     @Published var problem: String?
     @Published var editor: IOSEditSession?
     @Published private(set) var libraryEditor: IOSLibraryEditorRoute?
@@ -146,6 +158,7 @@ final class NativeHost: ObservableObject {
     var pendingURL: URL?
     private var started = false
     private var listRequest = UUID()
+    private var listTask: Task<Void, Never>?
     private var searchRequest = UUID()
     private var pendingSearch: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
@@ -163,13 +176,18 @@ final class NativeHost: ObservableObject {
         started = true
         guard let data = UserDefaults.standard.data(forKey: "vaultBookmark") else { return }
         let expected = UserDefaults.standard.string(forKey: "ios.vault.id")
-        isOpeningVault = true
+        let previous = (page, homePinned, selectedTags, quickFilter)
+        beginOpeningVault()
         let resolution = Task.detached(priority: .userInitiated) { try Self.resolveBookmark(data) }
         Task {
             let result = await resolution.result
             guard !busy, vault == nil else { return }
             await finishBookmarkRestore(result, expected: expected, atLaunch: true)
-            if !busy { isOpeningVault = false }
+            if vault == nil && !busy {
+                (page, homePinned, selectedTags, quickFilter) = previous
+                isOpeningVault = false
+                reloadCollectionSelection()
+            }
         }
     }
 
@@ -210,12 +228,23 @@ final class NativeHost: ObservableObject {
 
     private func connect(_ url: URL, expected: String?, create: Bool = false, atLaunch: Bool = false, staleBookmark: Bool = false) async throws {
         guard !busy else { return }
+        let previous = (page, homePinned, selectedTags, quickFilter)
         busy = true
-        isOpeningVault = true
+        beginOpeningVault()
+        if !atLaunch {
+            page = .home
+            homePinned = false
+            selectedTags = []
+            quickFilter = nil
+        }
+        render()
+        var connected = false
         defer {
+            if !connected && !atLaunch { (page, homePinned, selectedTags, quickFilter) = previous }
             isOpeningVault = false
             busy = false
-            render()
+            reloadCollectionSelection()
+            refreshDeferredFileChanges()
         }
         if let editor { try await editor.flush() }
         if let capture { try await capture.protect() }
@@ -224,13 +253,11 @@ final class NativeHost: ObservableObject {
         try await candidate.core.open(url: url, create: create, binding: candidate.binding, expectedVaultID: expected)
         let scope = try? await candidate.core.homeIndexScope(expectedBinding: candidate.binding)
         candidate.homeIndexScope = scope
-        var changedDuringOpen = false
         candidate.watch { [weak self, weak candidate] in
             Task { @MainActor in
                 guard let self, let candidate else { return }
-                if self.vault !== candidate { changedDuringOpen = true }
-                else if candidate.startupReconciliation != nil { candidate.changedDuringStartupReconciliation = true }
-                else { self.refresh(debounce: true) }
+                candidate.pendingFileChange = UUID()
+                if self.vault === candidate { self.refreshDeferredFileChanges() }
             }
         }
         if atLaunch, !staleBookmark, let expected, let scope,
@@ -240,9 +267,12 @@ final class NativeHost: ObservableObject {
             vault = candidate
             status = IOSStatus(vaultId: expected, vaultName: url.lastPathComponent, coverage: index.status.coverage)
             revision += 1
-            candidate.changedDuringStartupReconciliation = changedDuringOpen
             candidate.startHomeReconciliation()
-            seedHomePage(IOSPage(notes: index.notes))
+            rememberPage(IOSPage(notes: index.notes), for: .home(pinned: false), state: .launchPreview)
+            if let notes = index.allNotes {
+                rememberPage(IOSPage(notes: notes), for: .allNotes, state: .launchPreview)
+            }
+            connected = true
             refresh()
             deliverPendingURL()
             return
@@ -256,17 +286,17 @@ final class NativeHost: ObservableObject {
         UserDefaults.standard.set(try JSONEncoder().encode(entries), forKey: "ios.vault.bookmarks")
         UserDefaults.standard.set(data, forKey: "vaultBookmark")
         UserDefaults.standard.set(info.vaultId, forKey: "ios.vault.id")
-        if !atLaunch { resetLibraryViews() }
+        if !atLaunch { resetLibraryViews(page: page, pinned: homePinned, filter: quickFilter) }
         vault = candidate
         status = info
         tags = details.tags
         preferences = details.preferences
         pins = details.pins
-        seedHomePage(firstPage)
+        rememberPage(firstPage, for: .home(pinned: false))
+        connected = true
         revision += 1
-        warmAllNotes(in: candidate)
-        persistHomeIndex(in: candidate, status: info, page: firstPage)
-        if changedDuringOpen { refresh(debounce: true) }
+        let allNotes = warmAllNotes(in: candidate)
+        persistHomeIndex(in: candidate, status: info, page: firstPage, allNotes: allNotes)
         try await restorePendingCapture(in: candidate)
         deliverPendingURL()
     }
@@ -307,21 +337,26 @@ final class NativeHost: ObservableObject {
         }
     }
 
-    private func resetLibraryViews() {
+    private func beginOpeningVault() {
+        guard !isOpeningVault else { return }
+        if collectionQuery != nil { collectionScroll.capture() }
+        cancelCollectionRead()
+        isOpeningVault = true
+    }
+
+    private func resetLibraryViews(page destination: LibraryPage = .home, pinned: Bool = false, filter: String? = nil) {
         refreshTask?.cancel()
         homeIndexWrite?.cancel()
         allNotesWarmup?.cancel()
         allNotesWarmup = nil
         vault?.startupReconciliation?.cancel()
         pendingSearch?.cancel()
-        listRequest = UUID()
+        cancelCollectionRead()
         resultQuery = nil
         homeScroll = IOSCollectionScrollPosition()
         notesScroll = IOSCollectionScrollPosition()
         recentPages.removeAll()
-        showCollectionSkeleton = false
         editRequest = UUID()
-        loading = false
         editorTrail = []
         editor = nil
         libraryEditor = nil
@@ -332,7 +367,7 @@ final class NativeHost: ObservableObject {
         nativeSearchPosition.removeAll()
         searchInstance = nil
         selectedTags = []
-        quickFilter = nil
+        quickFilter = filter
         result = IOSPage()
         searchPage = IOSPage()
         searchQuery = ""
@@ -344,9 +379,14 @@ final class NativeHost: ObservableObject {
         pins = IOSPins()
         tagChangeAttempts = [:]
         groupTab = false
-        homePinned = false
-        page = .home
+        homePinned = pinned
+        page = destination
         problem = nil
+    }
+
+    private func refreshDeferredFileChanges() {
+        guard let vault, vault.pendingFileChange != nil, !isOpeningVault, vault.startupReconciliation == nil else { return }
+        refresh(debounce: true)
     }
 
     func refresh(debounce: Bool = false) {
@@ -359,17 +399,16 @@ final class NativeHost: ObservableObject {
     }
 
     func refreshData() async {
-        guard let vault else { return }
+        guard let vault, !isOpeningVault else { return }
         let request = UUID()
         refreshID = request
+        let initialQuery = collectionQuery
         let startup = vault.startupReconciliation
+        let fileChange = vault.pendingFileChange
         defer {
             if startup != nil, self.vault === vault, refreshID == request, !Task.isCancelled {
                 vault.startupReconciliation = nil
-                if vault.changedDuringStartupReconciliation {
-                    vault.changedDuringStartupReconciliation = false
-                    refresh(debounce: true)
-                }
+                refreshDeferredFileChanges()
             }
         }
         do {
@@ -390,7 +429,7 @@ final class NativeHost: ObservableObject {
             }
             let details = try await vault.directoryDetails()
             let firstPage = try await vault.notePage(IOSCollectionQuery.home(pinned: false).parameters)
-            guard self.vault === vault, refreshID == request, !Task.isCancelled else { return }
+            guard self.vault === vault, !isOpeningVault, refreshID == request, !Task.isCancelled else { return }
             status = info
             tags = details.tags
             preferences = details.preferences
@@ -399,48 +438,44 @@ final class NativeHost: ObservableObject {
             allNotesWarmup?.cancel()
             allNotesWarmup = nil
             // Startup collection reads already wait for this reconciliation.
-            let reuseStartupPages = reconciled != nil && !vault.changedDuringStartupReconciliation
-            if !reuseStartupPages { recentPages.removeAll() }
-            if collectionQuery == .home(pinned: false) { showRecentHomePage(firstPage) }
-            else {
-                rememberPage(firstPage, for: .home(pinned: false))
-                if !reuseStartupPages || (!collectionMatchesSelection && !loading) {
-                    await loadNotes()
+            let reuseStartupPages = reconciled != nil && vault.pendingFileChange == nil
+            if !reuseStartupPages {
+                for index in recentPages.indices where recentPages[index].state == .loaded {
+                    recentPages[index].state = .needsRefresh
                 }
             }
-            guard self.vault === vault, refreshID == request, !Task.isCancelled else { return }
-            warmAllNotes(in: vault)
-            persistHomeIndex(in: vault, status: info, page: firstPage)
+            let recent = IOSCollectionQuery.home(pinned: false)
+            // Finish the user's pending append before deciding how far to refresh.
+            if collectionLoad == .more {
+                await listTask?.value
+                guard self.vault === vault, !isOpeningVault, refreshID == request, !Task.isCancelled else { return }
+            }
+            let homeCache = recentPages.first { $0.query == recent }
+            if homeCache?.state == .launchPreview || firstPage.nextCursor == nil || (homeCache?.page.notes.count ?? 0) <= firstPage.notes.count {
+                rememberPage(firstPage, for: recent)
+            }
+            let allNotes = warmAllNotes(in: vault)
+            let showingPreview = recentPages.contains { $0.query == collectionQuery && $0.state == .launchPreview }
+            if collectionQuery == recent || showingPreview || !reuseStartupPages || (!collectionMatchesSelection && !loading) {
+                await startCollectionRead(.refresh, firstPage: collectionQuery == recent ? firstPage : nil)?.value
+            }
+            guard self.vault === vault, !isOpeningVault, refreshID == request, !Task.isCancelled else { return }
+            // Only consume the notification covered by this read. A newer change still needs its own refresh.
+            if startup == nil && vault.pendingFileChange == fileChange { vault.pendingFileChange = nil }
+            persistHomeIndex(in: vault, status: info, page: firstPage, allNotes: allNotes)
             if startup != nil { try await restorePendingCapture(in: vault) }
             if overlay == "search" { await loadSearch() }
             render()
         } catch {
-            if self.vault === vault && refreshID == request && !Task.isCancelled { problem = error.localizedDescription }
+            if self.vault === vault && !isOpeningVault && refreshID == request && !Task.isCancelled {
+                if let initialQuery, collectionQuery == initialQuery {
+                    collectionFailure = IOSCollectionFailure(operation: .refresh, message: error.localizedDescription)
+                } else if collectionQuery == nil { problem = error.localizedDescription }
+            }
         }
     }
 
-    private func seedHomePage(_ page: IOSPage) {
-        let query = IOSCollectionQuery.home(pinned: false)
-        if collectionQuery == query {
-            showRecentHomePage(page)
-        } else {
-            rememberPage(page, for: query)
-            if collectionQuery != nil { reloadCollectionSelection() }
-        }
-    }
-
-    private func showRecentHomePage(_ page: IOSPage) {
-        let query = IOSCollectionQuery.home(pinned: false)
-        homeScroll.select(query)
-        listRequest = UUID()
-        loading = false
-        showCollectionSkeleton = false
-        rememberPage(page, for: query)
-        resultQuery = query
-        result = page
-    }
-
-    private func persistHomeIndex(in candidate: IOSVault, status: IOSStatus, page: IOSPage) {
+    private func persistHomeIndex(in candidate: IOSVault, status: IOSStatus, page: IOSPage, allNotes: Task<IOSPage, Error>) {
         guard let scope = candidate.homeIndexScope else { return }
         homeIndexWrite?.cancel()
         let url = IOSHomeIndex.location(scope: scope)
@@ -449,25 +484,27 @@ final class NativeHost: ObservableObject {
             return
         }
         homeIndexWrite = Task(priority: .utility) { [weak self, weak candidate] in
+            let notesPage = try? await allNotes.value
+            guard !Task.isCancelled else { return }
             let data = await Task.detached(priority: .utility) {
-                IOSHomeIndex.encode(scope: scope, status: status, page: page)
+                IOSHomeIndex.encode(scope: scope, status: status, page: page, allNotes: notesPage)
             }.value
             guard let candidate, self?.vault === candidate, !Task.isCancelled, let data else { return }
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: url, options: .atomic)
         }
     }
-    private func warmAllNotes(in vault: IOSVault) {
-        let query = IOSCollectionQuery.notes(tags: [], filter: nil)
-        guard collectionQuery != query, !recentPages.contains(where: { $0.query == query }) else { return }
+    private func warmAllNotes(in vault: IOSVault) -> Task<IOSPage, Error> {
+        let query = IOSCollectionQuery.allNotes
         let generation = revision
-        allNotesWarmup = Task(priority: .utility) {
+        let task = Task(priority: .utility) {
             defer {
                 if self.vault === vault && revision == generation { allNotesWarmup = nil }
             }
             let page = try await vault.notePage(query.parameters)
             try Task.checkCancellation()
-            if self.vault === vault && revision == generation {
+            if self.vault === vault, revision == generation, collectionQuery != query,
+               !recentPages.contains(where: { $0.query == query && $0.state != .launchPreview }) {
                 rememberPage(page, for: query)
                 if layout != "list" {
                     Task(priority: .utility) {
@@ -482,101 +519,122 @@ final class NativeHost: ObservableObject {
             }
             return page
         }
+        allNotesWarmup = task
+        return task
     }
 
-    private func rememberPage(_ page: IOSPage, for query: IOSCollectionQuery) {
+    private func rememberPage(_ page: IOSPage, for query: IOSCollectionQuery, state: CachedPageState = .loaded) {
         recentPages.removeAll { $0.query == query }
-        recentPages.append((query, page))
-        if recentPages.count > 8 { recentPages.removeFirst() }
+        recentPages.append((query, page, state))
+        if recentPages.count > 8, let index = recentPages.firstIndex(where: { $0.query != homeScroll.query && $0.query != notesScroll.query }) {
+            recentPages.remove(at: index)
+        }
+    }
+
+    private func cancelCollectionRead() {
+        listRequest = UUID()
+        listTask?.cancel()
+        listTask = nil
+        if collectionLoad != nil { collectionLoad = nil }
+        if collectionFailure != nil { collectionFailure = nil }
     }
 
     func removeDeletedNoteFromLists(_ id: String) {
         allNotesWarmup?.cancel()
         allNotesWarmup = nil
-        listRequest = UUID()
-        loading = false
-        showCollectionSkeleton = false
-        recentPages.removeAll()
+        cancelCollectionRead()
+        for index in recentPages.indices {
+            recentPages[index].page.notes.removeAll { $0.id == id }
+            if recentPages[index].state == .loaded { recentPages[index].state = .needsRefresh }
+        }
         result.notes.removeAll { $0.id == id }
         searchPage.notes.removeAll { $0.id == id }
     }
 
-    func reloadCollectionSelection(keepingResults: Bool = false) {
-        let selection = UUID()
-        listRequest = selection
-        showCollectionSkeleton = false
-        if let query = collectionQuery, vault != nil {
-            collectionScroll.select(query)
-            if let cached = recentPages.first(where: { $0.query == query }) {
-                resultQuery = query
-                result = cached.page
-                loading = false
-                render()
-                return
-            }
-            if !keepingResults {
-                resultQuery = nil
-                result = IOSPage()
-            }
-            loading = true
-            Task {
-                guard listRequest == selection else { return }
-                await loadNotes()
+    func reloadCollectionSelection() {
+        defer { render() }
+        guard !isOpeningVault else { return }
+        guard let query = collectionQuery, vault != nil else {
+            cancelCollectionRead()
+            return
+        }
+        collectionScroll.select(query)
+        if let cached = recentPages.first(where: { $0.query == query }) {
+            cancelCollectionRead()
+            resultQuery = query
+            result = cached.page
+            let canRefreshPreview = vault?.startupReconciliation == nil || (query == .allNotes && allNotesWarmup != nil)
+            if cached.state == .needsRefresh || (cached.state == .launchPreview && canRefreshPreview) {
+                startCollectionRead(.refresh)
             }
         } else {
-            loading = false
+            startCollectionRead(.selection)
         }
-        render()
     }
 
     func loadNotes(more: Bool = false) async {
-        guard let vault, let query = collectionQuery else { return }
-        var params = query.parameters
-        if more {
-            guard !loading, resultQuery == query, let cursor = result.nextCursor else { return }
-            params["cursor"] = cursor
-        }
-        let request = UUID()
-        listRequest = request
-        loading = true
-        let skeletonDelay = resultQuery == query || !result.notes.isEmpty ? nil : Task {
-            try await Task.sleep(for: .milliseconds(200))
-            if listRequest == request, collectionQuery == query {
-                showCollectionSkeleton = true
-            }
-        }
-        defer {
-            skeletonDelay?.cancel()
-            if listRequest == request {
-                loading = false
-                showCollectionSkeleton = false
-            }
-        }
-        do {
-            var next: IOSPage
-            if !more, query == .notes(tags: [], filter: nil), let warmup = allNotesWarmup {
-                next = try await warmup.value
-            } else {
-                next = try await vault.notePage(params)
-            }
-            skeletonDelay?.cancel()
-            try Task.checkCancellation()
-            guard self.vault === vault, request == listRequest, collectionQuery == query else { return }
-            if more { next.notes = result.notes + next.notes }
-            rememberPage(next, for: query)
-            resultQuery = query
-            result = next
-            render()
-        } catch is CancellationError {
-            return
-        } catch let e as VaultError where more && e.code == "STALE_CURSOR" {
-            if !Task.isCancelled, listRequest == request { await loadNotes() }
-        } catch {
-            if !Task.isCancelled, self.vault === vault, listRequest == request, collectionQuery == query {
-                problem = error.localizedDescription
-            }
+        await startCollectionRead(more ? .more : .refresh)?.value
+    }
+
+    func retryCollection() {
+        switch collectionFailure?.operation {
+        case .more: startCollectionRead(.more)
+        case .refresh: refresh()
+        default: reloadCollectionSelection()
         }
     }
+
+    @discardableResult
+    private func startCollectionRead(_ operation: IOSCollectionLoad, firstPage: IOSPage? = nil) -> Task<Void, Never>? {
+        guard let vault, !isOpeningVault, let query = collectionQuery else { return nil }
+        let previous = result
+        if operation == .more && (loading || !collectionMatchesSelection || previous.nextCursor == nil) { return nil }
+        let cached = recentPages.first { $0.query == query }
+        let depth = collectionMatchesSelection && cached?.state != .launchPreview ? (cached?.page.notes.count ?? previous.notes.count) : 0
+        let warmup = operation != .more && query == .allNotes ? allNotesWarmup : nil
+        cancelCollectionRead()
+        let request = listRequest
+        collectionLoad = operation
+        listTask = Task {
+            defer {
+                if listRequest == request {
+                    listTask = nil
+                    collectionLoad = nil
+                }
+            }
+            do {
+                try Task.checkCancellation()
+                var next: IOSPage
+                do {
+                    if operation == .more, let cursor = previous.nextCursor {
+                        var params = query.parameters
+                        params["cursor"] = cursor
+                        next = try await vault.notePage(params)
+                        next.notes = previous.notes + next.notes
+                    } else {
+                        let first = try await warmup?.value ?? firstPage
+                        next = try await vault.noteWindow(query.parameters, firstPage: first, minimumCount: depth)
+                    }
+                } catch let error as VaultError where error.code == "STALE_CURSOR" {
+                    try Task.checkCancellation()
+                    let minimum = operation == .more ? depth + 1 : depth
+                    next = try await vault.noteWindow(query.parameters, firstPage: nil, minimumCount: minimum)
+                }
+                try Task.checkCancellation()
+                guard self.vault === vault, listRequest == request, collectionQuery == query else { return }
+                rememberPage(next, for: query)
+                resultQuery = query
+                result = next
+                render()
+            } catch {
+                if !Task.isCancelled, self.vault === vault, listRequest == request, collectionQuery == query {
+                    collectionFailure = IOSCollectionFailure(operation: operation, message: error.localizedDescription)
+                }
+            }
+        }
+        return listTask
+    }
+
     func updateSearchQuery(_ value: String) {
         guard searchQuery != value else { return }
         searchQuery = value
@@ -641,8 +699,7 @@ final class NativeHost: ObservableObject {
     }
     func navigate(_ next: LibraryPage, tag: String? = nil, keepNotesFilters: Bool = false) {
         let changingPage = page != next
-        let switchingTabs = changingPage && collectionQuery != nil && (next == .home || next == .notes)
-        let animate = switchingTabs && tag == nil && vault != nil && collectionMatchesSelection && !UIAccessibility.isReduceMotionEnabled
+        let previousQuery = collectionQuery
         if changingPage, collectionQuery != nil { collectionScroll.capture() }
         if overlay == nil { editRequest = UUID() }
         else { present(nil) }
@@ -652,8 +709,8 @@ final class NativeHost: ObservableObject {
             selectedTags = tag.map { [$0] } ?? []
             quickFilter = nil
         }
-        reloadCollectionSelection()
-        if changingPage, collectionQuery != nil { collectionScroll.requestsCardTransition = animate }
+        if changingPage || previousQuery != collectionQuery { reloadCollectionSelection() }
+        else { render() }
     }
     func present(_ id: String?) {
         editRequest = UUID()
@@ -682,8 +739,8 @@ final class NativeHost: ObservableObject {
         if id == "search", searchScope != .tags { Task { await loadSearch() } }
     }
     func openLibraryNote(_ note: IOSNote, imageLed: Bool? = nil) {
-        guard vault != nil else { pickVault(); return }
-        guard editor == nil, libraryEditor == nil else { return }
+        guard !busy, collectionMatchesSelection, editor == nil, libraryEditor == nil,
+              result.notes.contains(where: { $0.id == note.id }) else { return }
         returnToSearch = overlay == "search"
         present(nil)
         let showsImage = imageLed ?? note.indexedCardContent?.imageLed ?? (note.contentTypeOverride == "image")
@@ -699,7 +756,7 @@ final class NativeHost: ObservableObject {
         }
 
         do {
-            let note: IOSNote = try await vault.read("getNote", ["id": route.noteID])
+            let note = try await vault.libraryNote(id: route.noteID)
             guard isCurrent() else { return }
             let preparation = Task.detached(priority: .userInitiated) {
                 try Task.checkCancellation()
@@ -729,7 +786,7 @@ final class NativeHost: ObservableObject {
         let request = UUID()
         editRequest = request
         if let editor { try await editor.flush() }
-        let note: IOSNote? = if let id { try await vault.read("getNote", ["id": id]) } else { nil }
+        let note: IOSNote? = if let id { try await vault.libraryNote(id: id) } else { nil }
         guard self.vault === vault, editRequest == request else { return }
         let session = IOSEditSession(vault: vault, note: note)
         await session.prepareLeadingImage()

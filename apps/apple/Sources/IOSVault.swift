@@ -13,6 +13,7 @@ struct IOSNote: Codable, Identifiable {
         let text: String?
     }
     var displayTitle: String { title?.isEmpty == false ? title! : "新内容" }
+    var isImageNote: Bool { contentTypeOverride.map { $0 == "image" } ?? IOSCardContent.read(self).imageLed }
 
     var cardSummary: Self {
         Self(id: id, body: "", relativePath: relativePath, contentHash: contentHash, createdAt: createdAt,
@@ -42,6 +43,7 @@ struct IOSHomeIndex: Codable {
     let scope: String
     let status: IOSStatus
     let notes: [IOSNote]
+    var allNotes: [IOSNote]?
 
     static func location(scope: String) -> URL {
         URL.cachesDirectory.appending(path: "MemoCardHomeIndex-v1", directoryHint: .isDirectory)
@@ -52,15 +54,19 @@ struct IOSHomeIndex: Codable {
         guard let data = try? Data(contentsOf: location(scope: scope)),
               let index = try? JSONDecoder().decode(Self.self, from: data),
               index.scope == scope, index.status.vaultId == expectedVaultID, index.status.coverage.complete,
-              index.notes.count <= 50, Set(index.notes.map(\.id)).count == index.notes.count,
-              index.notes.allSatisfy({
-                  UUID(uuidString: $0.id) != nil && !$0.relativePath.isEmpty && $0.body.isEmpty && $0.indexedCardContent != nil
-              }) else { return nil }
+              valid(index.notes), index.allNotes.map(valid) ?? true else { return nil }
         return index
     }
 
-    static func encode(scope: String, status: IOSStatus, page: IOSPage) -> Data? {
-        try? JSONEncoder().encode(Self(scope: scope, status: status, notes: page.notes.map(\.cardSummary)))
+    private static func valid(_ notes: [IOSNote]) -> Bool {
+        notes.count <= 50 && Set(notes.map(\.id)).count == notes.count && notes.allSatisfy {
+            UUID(uuidString: $0.id) != nil && !$0.relativePath.isEmpty && $0.body.isEmpty && $0.indexedCardContent != nil
+        }
+    }
+
+    static func encode(scope: String, status: IOSStatus, page: IOSPage, allNotes: IOSPage? = nil) -> Data? {
+        try? JSONEncoder().encode(Self(scope: scope, status: status, notes: page.notes.map(\.cardSummary),
+                                       allNotes: allNotes?.notes.map(\.cardSummary)))
     }
 }
 
@@ -136,7 +142,7 @@ final class IOSVault {
     }()
     @MainActor var homeIndexScope: String?
     @MainActor var startupReconciliation: Task<IOSStatus, Error>?
-    @MainActor var changedDuringStartupReconciliation = false
+    @MainActor var pendingFileChange: UUID?
     private let scoped: Bool
     private var presenter: VaultPresenter?
 
@@ -168,6 +174,13 @@ final class IOSVault {
             operation: operation, params: JSONSerialization.data(withJSONObject: params), expectedBinding: binding)
         return try JSONDecoder().decode(T.self, from: data)
     }
+    func libraryNote(id: String) async throws -> IOSNote {
+        if await startupReconciliation != nil, let data = try await core.readStartupNote(id: id, expectedBinding: binding, includeCardPreview: true) {
+            return try JSONDecoder().decode(IOSNote.self, from: data)
+        }
+        return try await read("getNote", ["id": id, "includeCardPreview": true])
+    }
+
     func notePage(_ filters: [String: Any], prepareCards: Bool = true) async throws -> IOSPage {
         var params = filters
         params["limit"] = 50
@@ -182,13 +195,30 @@ final class IOSVault {
         return page
     }
 
+    func noteWindow(_ filters: [String: Any], firstPage: IOSPage?, minimumCount: Int) async throws -> IOSPage {
+        var page: IOSPage
+        if let firstPage { page = firstPage }
+        else { page = try await notePage(filters) }
+        while page.notes.count < minimumCount, let cursor = page.nextCursor {
+            try Task.checkCancellation()
+            var params = filters
+            params["cursor"] = cursor
+            let next = try await notePage(params)
+            page.notes.append(contentsOf: next.notes)
+            page.nextCursor = next.nextCursor
+        }
+        return page
+    }
+
     private func cardImageKey(path: String, target: String) -> NSString {
         "\(path)\u{0}\(target)" as NSString
     }
 
     // Keep the last rendition visible while a new revision validates the attachment.
-    @MainActor func cachedCardImage(path: String, target: String) -> UIImage? {
-        cardImages.object(forKey: cardImageKey(path: path, target: target))?.image
+    @MainActor func cachedCardImage(path: String, target: String, revision: Int? = nil) -> UIImage? {
+        guard let cached = cardImages.object(forKey: cardImageKey(path: path, target: target)),
+              revision == nil || (cached.revision == revision && cached.validated) else { return nil }
+        return cached.image
     }
 
     @MainActor func cardImage(path: String, target: String, revision: Int, priority: TaskPriority) async -> UIImage? {
@@ -242,7 +272,8 @@ final class IOSVault {
     }
 
     func object(_ operation: String, _ params: [String: Any] = [:]) async throws -> [String: Any] {
-        _ = try await startupReconciliation?.value
+        // An editor opened during startup can already protect its changes in the device-local recovery store.
+        if operation != "saveDraft" { _ = try await startupReconciliation?.value }
         let data = try await core.perform(
             operation: operation, params: JSONSerialization.data(withJSONObject: params), expectedBinding: binding)
         guard let result = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {

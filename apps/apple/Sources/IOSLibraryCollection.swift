@@ -3,17 +3,55 @@ import UIKit
 
 @MainActor @Observable
 final class IOSLibraryCardState {
+    static let minimumCoverHeightRatio: CGFloat = 9.0 / 16
     var slide = 0
     private(set) var visible = false
+    private(set) var coverHeightRatio: CGFloat?
+    @ObservationIgnored private var coverSizeRevision: Int?
+    @ObservationIgnored private var coverSizeTask: Task<Void, Never>?
     @ObservationIgnored private weak var displayedCell: UICollectionViewCell?
     @ObservationIgnored private var images: [String] = []
+    @ObservationIgnored private(set) var path: String?
+    @ObservationIgnored private(set) var contentHash: String?
 
-    func updateImages(_ next: [String]) {
+    func configure(note: IOSNote) {
+        let next = note.indexedCardContent?.images ?? []
+        if path != note.relativePath || contentHash != note.contentHash || next.first != images.first {
+            coverSizeTask?.cancel()
+            coverSizeRevision = nil
+            coverHeightRatio = nil
+            path = note.relativePath
+            contentHash = note.contentHash
+        }
         if images != next {
             images = next
             slide = 0
         }
     }
+
+    var awaitsCoverSize: Bool { !images.isEmpty && coverHeightRatio == nil }
+
+    func prepareCoverSize(in vault: IOSVault?, revision: Int, didResolve: @escaping () -> Void) {
+        guard let path, let target = images.first, coverSizeRevision != revision else { return }
+        coverSizeTask?.cancel()
+        coverSizeRevision = revision
+        guard let vault else { coverHeightRatio = Self.minimumCoverHeightRatio; return }
+        if let size = vault.cachedCardImage(path: path, target: target, revision: revision)?.size, size.width > 0 {
+            coverHeightRatio = max(Self.minimumCoverHeightRatio, size.height / size.width)
+            return
+        }
+        let link = MarkdownTarget.link(target)
+        coverSizeTask = Task { [weak self] in
+            let aspect = try? await vault.core.noteImageAspectRatio(target: link.target, sourcePath: path,
+                                                                   wiki: link.wiki, expectedBinding: vault.binding)
+            guard let self, !Task.isCancelled else { return }
+            coverHeightRatio = max(Self.minimumCoverHeightRatio, aspect.map { CGFloat(1 / $0) } ?? 0)
+            coverSizeTask = nil
+            didResolve()
+        }
+    }
+
+    deinit { coverSizeTask?.cancel() }
 
     func display(in cell: UICollectionViewCell) {
         displayedCell = cell
@@ -34,11 +72,10 @@ struct IOSLibraryScrollAnchor {
 
 @MainActor
 final class IOSCollectionScrollPosition {
-    private var query: IOSCollectionQuery?
+    private(set) var query: IOSCollectionQuery?
     private weak var view: IOSLibraryCollectionView?
     private(set) var distanceFromTop: CGFloat = 0
-    private(set) var anchor: IOSLibraryScrollAnchor?
-    var requestsCardTransition = false
+    private(set) var anchors: [IOSLibraryScrollAnchor] = []
 
     func select(_ query: IOSCollectionQuery) {
         guard self.query != query else { return }
@@ -46,16 +83,19 @@ final class IOSCollectionScrollPosition {
         self.query = query
         view = nil
         distanceFromTop = 0
-        anchor = nil
-        requestsCardTransition = false
+        anchors = []
     }
 
     func capture() {
         guard let view else { return }
         stopDeceleration()
-        distanceFromTop = max(0, view.contentOffset.y + view.adjustedContentInset.top)
-        anchor = view.readingAnchor()
+        rememberViewport(in: view)
         self.view = nil
+    }
+
+    func rememberViewport(in view: IOSLibraryCollectionView) {
+        distanceFromTop = max(0, view.contentOffset.y + view.adjustedContentInset.top)
+        anchors = view.readingAnchors()
     }
 
     private func stopDeceleration() {
@@ -75,13 +115,12 @@ final class IOSCollectionScrollPosition {
 
 enum IOSLibraryLayoutMode: Equatable {
     case list
-    case grid(columns: Int, adaptive: Bool)
+    case singleColumn
+    case twoColumns(adaptive: Bool)
 
     var columns: Int {
-        switch self {
-        case .list: 1
-        case .grid(let columns, _): columns
-        }
+        if case .twoColumns = self { return 2 }
+        return 1
     }
 
     var gap: CGFloat {
@@ -89,50 +128,24 @@ enum IOSLibraryLayoutMode: Equatable {
     }
 
     var fixedSquares: Bool {
-        if case .grid(_, false) = self { return true }
-        return false
+        self == .twoColumns(adaptive: false)
     }
+
+    var usesCoverAspectRatio: Bool { self == .singleColumn || self == .twoColumns(adaptive: true) }
 
     func itemWidth(in contentWidth: CGFloat, listInset: CGFloat) -> CGFloat {
         max(1, (contentWidth - 2 * listInset - CGFloat(columns - 1) * gap) / CGFloat(columns))
     }
 }
 
-private struct CollectionPose {
-    var frame: CGRect
-    var alpha: CGFloat = 1
-}
-
-private enum CollectionTiming {
-    static let movement: TimeInterval = 0.30
-    static let exit: TimeInterval = 0.09
-    static let entry: TimeInterval = 0.12
-    static let entryDelay: TimeInterval = 0.03
-
-    static func easeOut(_ elapsed: TimeInterval, over duration: TimeInterval) -> CGFloat {
-        UnitCurve.easeOut.value(at: min(1, max(0, elapsed / duration)))
-    }
-}
-
-private struct CollectionOrigin {
-    let frame: CGRect
-    // A newly measured incoming card can have a geometry origin without a source card.
-    let sourceAlpha: CGFloat?
-    var since: CGFloat = 0
-
-    func interpolated(to end: CGRect, at progress: CGFloat) -> CGRect {
-        let t = (progress - since) / max(1 - since, .ulpOfOne)
-        return CGRect(x: frame.minX + (end.minX - frame.minX) * t,
-                      y: frame.minY + (end.minY - frame.minY) * t,
-                      width: frame.width + (end.width - frame.width) * t,
-                      height: frame.height + (end.height - frame.height) * t)
-    }
-}
-
 final class IOSLibraryCollectionView: UICollectionView {
-    private var nextFrame: CADisplayLink?
-    private var pendingCardUpdate: (() -> Void)?
     private var navigationInsets: UIEdgeInsets = .zero
+    var didLayout: (() -> Void)?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        didLayout?()
+    }
 
     func updateNavigationInsets(_ insets: UIEdgeInsets) {
         guard insets != navigationInsets else { return }
@@ -148,38 +161,18 @@ final class IOSLibraryCollectionView: UICollectionView {
         if topDelta != 0 { contentOffset.y = y - topDelta }
     }
 
-    func afterHeaderUpdate(_ action: @escaping () -> Void) {
-        pendingCardUpdate = action
-        guard nextFrame == nil else { return }
-        let link = CADisplayLink(target: self, selector: #selector(finishHeaderUpdate))
-        nextFrame = link
-        link.add(to: .main, forMode: .common)
-    }
-
-    func cancelHeaderUpdate() {
-        nextFrame?.invalidate()
-        nextFrame = nil
-        pendingCardUpdate = nil
-    }
-
-    @objc private func finishHeaderUpdate() {
-        let action = pendingCardUpdate
-        cancelHeaderUpdate()
-        action?()
-    }
-
-    func readingAnchor() -> IOSLibraryScrollAnchor? {
+    func readingAnchors() -> [IOSLibraryScrollAnchor] {
         guard let layout = collectionViewLayout as? IOSLibraryCollectionLayout,
-              contentOffset.y + adjustedContentInset.top > 0 else { return nil }
+              contentOffset.y + adjustedContentInset.top > 0 else { return [] }
         let top = bounds.minY + adjustedContentInset.top
-        let card = layout.cards(in: bounds).first { $0.frame.maxY > top }
-        guard let card, layout.ids.indices.contains(card.indexPath.item) else { return nil }
-        return IOSLibraryScrollAnchor(id: layout.ids[card.indexPath.item], offset: card.frame.minY - top)
+        return layout.cards(in: bounds).compactMap { card in
+            guard card.frame.maxY > top, layout.ids.indices.contains(card.indexPath.item) else { return nil }
+            return IOSLibraryScrollAnchor(id: layout.ids[card.indexPath.item], offset: card.frame.minY - top)
+        }
     }
 }
 
-// UIKit can rewrite the preferred size using the cell's presentation transform.
-// Carry the untransformed measurement and its note ID through the invalidation callback.
+// Reject measurements from a reused cell that no longer represents this item.
 private final class LibraryItemAttributes: UICollectionViewLayoutAttributes {
     var measurement: (id: String, height: CGFloat)?
 
@@ -194,20 +187,12 @@ final class IOSLibraryCollectionLayout: UICollectionViewLayout {
     static let header = UICollectionView.elementKindSectionHeader
     static let footer = UICollectionView.elementKindSectionFooter
     static let listBackground = "library-list-background"
+    static let skeleton = "library-skeleton"
     private(set) var ids: [String] = []
     private var indices: [String: Int] = [:]
     private var heights: [String: CGFloat] = [:]
+    private var displayedColumns: [String: Int] = [:]
     private var frames: [CGRect] = []
-    private var origins: [String: CollectionOrigin] = [:]
-    private var progress: CGFloat?
-    private var filterTransition = false
-    private var mountedIDs: Set<String> = []
-    private var mountBounds = CGRect.null
-    private var entryDelay: TimeInterval = 0
-    private var entryProgress: CGFloat = 0
-    private var recoveryProgress: CGFloat = 0
-    private var candidateRect = CGRect.null
-    private var candidates: [Int] = []
     // Each column is sorted both by item index and by vertical position.
     private var columns: [[Int]] = [[], []]
     private var dirtyFrom = 0
@@ -216,7 +201,10 @@ final class IOSLibraryCollectionLayout: UICollectionViewLayout {
     private var footerHeight: CGFloat = 44
     var home = true
     var hasFooter = false
-    private(set) var mode = IOSLibraryLayoutMode.grid(columns: 2, adaptive: true)
+    var showsSkeleton = false {
+        didSet { if showsSkeleton != oldValue { invalidateLayout() } }
+    }
+    private(set) var mode = IOSLibraryLayoutMode.twoColumns(adaptive: true)
     private var listInset: CGFloat = 0
     private var contentWidth: CGFloat { max(0, measuredWidth - 2 * IOSLibraryView.pageMargin) }
     var columnWidth: CGFloat { mode.itemWidth(in: contentWidth, listInset: listInset) }
@@ -238,6 +226,7 @@ final class IOSLibraryCollectionLayout: UICollectionViewLayout {
             mode = nextMode
             listInset = nextInset
             columns = Array(repeating: [], count: mode.columns)
+            displayedColumns.removeAll()
         }
         if reset || layoutChanged {
             heights.removeAll()
@@ -250,6 +239,7 @@ final class IOSLibraryCollectionLayout: UICollectionViewLayout {
         }
         dirtyFrom = min(dirtyFrom, first)
         if ids != next {
+            if !next.starts(with: ids) { displayedColumns.removeAll() }
             ids = next
             indices = Dictionary(uniqueKeysWithValues: next.enumerated().map { ($0.element, $0.offset) })
         }
@@ -267,6 +257,7 @@ final class IOSLibraryCollectionLayout: UICollectionViewLayout {
         if width != measuredWidth {
             measuredWidth = width
             heights.removeAll()
+            displayedColumns.removeAll()
             dirtyFrom = 0
         }
         arrange()
@@ -275,9 +266,6 @@ final class IOSLibraryCollectionLayout: UICollectionViewLayout {
     private func arrange() {
         let start = min(dirtyFrom, frames.count)
         guard start < ids.count || frames.count != ids.count else { return }
-        let previous = progress == nil ? [] : Array(frames[start...])
-        candidateRect = .null
-        mountBounds = .null
         frames.removeLast(frames.count - start)
         for column in columns.indices {
             while let last = columns[column].last, last >= start { columns[column].removeLast() }
@@ -286,17 +274,10 @@ final class IOSLibraryCollectionLayout: UICollectionViewLayout {
         let estimatedHeight: CGFloat = mode == .list ? (contentWidth >= 768 ? 36 : 44) : columnWidth
         var nextY = columns.map { $0.last.map { frames[$0].maxY + gap } ?? (bodyTop + listInset) }
         for index in start..<ids.count {
-            let column = mode.columns == 2 && nextY[1] < nextY[0] ? 1 : 0
+            let column = displayedColumns[ids[index]] ?? (mode.columns == 2 && nextY[1] < nextY[0] ? 1 : 0)
             let x = IOSLibraryView.pageMargin + listInset + CGFloat(column) * (columnWidth + gap)
             let height = mode.fixedSquares ? columnWidth : (heights[ids[index]] ?? estimatedHeight)
             let frame = CGRect(x: x, y: nextY[column], width: columnWidth, height: height)
-            // A newly measured card can move the rest of its column mid-flight.
-            if let progress, previous.indices.contains(index - start), previous[index - start] != frame,
-               !filterTransition || origins[ids[index]] != nil {
-                let id = ids[index]
-                let current = pose(for: id, target: previous[index - start], at: progress)
-                origins[id] = CollectionOrigin(frame: current.frame, sourceAlpha: origins[id]?.sourceAlpha, since: progress)
-            }
             frames.append(frame)
             columns[column].append(index)
             nextY[column] = frame.maxY + gap
@@ -314,69 +295,9 @@ final class IOSLibraryCollectionLayout: UICollectionViewLayout {
         return frames[index]
     }
 
-    private func pose(for id: String, target: CGRect, at progress: CGFloat) -> CollectionPose {
-        let origin = origins[id]
-        let frame = origin?.interpolated(to: target, at: progress) ?? target
-        let alpha = (origin?.sourceAlpha).map { $0 + (1 - $0) * recoveryProgress } ?? entryProgress
-        return CollectionPose(frame: frame, alpha: alpha)
-    }
-
-    func resetMountedCards() {
-        mountedIDs.removeAll(keepingCapacity: true)
-        mountBounds = .null
-    }
-
-    private func mountCards(in bounds: CGRect) {
-        guard !home, !bounds.isEmpty, bounds != mountBounds else { return }
-        mountBounds = bounds
-        // diw_craft's FeedGridClient mounts the first 12 motion cards eagerly.
-        // Later cards acquire their layout identity within 200 points of the viewport.
-        mountedIDs.formUnion(ids.prefix(12))
-        for card in cards(in: bounds.insetBy(dx: 0, dy: -200)) {
-            mountedIDs.insert(ids[card.indexPath.item])
-        }
-    }
-
-    fileprivate func screenPoses(in view: UICollectionView, filterChange: Bool) -> [String: CollectionPose] {
-        if filterChange { mountCards(in: view.bounds) }
-        let offset = view.convert(CGPoint.zero, to: view.window)
-        var result: [String: CollectionPose] = [:]
-        result.reserveCapacity(ids.count)
-        for (id, target) in zip(ids, frames) {
-            var current = progress.map { pose(for: id, target: target, at: $0) } ?? CollectionPose(frame: target)
-            if filterChange && !mountedIDs.contains(id) && !(progress != nil && current.frame.intersects(view.bounds)) { continue }
-            current.frame = current.frame.offsetBy(dx: offset.x, dy: offset.y)
-            result[id] = current
-        }
-        return result
-    }
-
-    fileprivate func beginMotion(from screen: [String: CollectionPose], in view: UICollectionView, filterChange: Bool) -> Bool {
-        let offset = view.convert(CGPoint.zero, to: view.window)
-        filterTransition = filterChange
-        if filterChange { mountCards(in: view.bounds) }
-        let sources = filterChange ? screen.filter { mountedIDs.contains($0.key) } : screen
-        guard !filterChange || !sources.isEmpty else { return false }
-        origins = sources.mapValues { CollectionOrigin(frame: $0.frame.offsetBy(dx: -offset.x, dy: -offset.y), sourceAlpha: $0.alpha) }
-        entryDelay = ids.contains { screen[$0] != nil } ? CollectionTiming.entryDelay : 0
-        candidateRect = .null
-        setMotionTime(0)
-        return true
-    }
-
-    func setMotionTime(_ elapsed: TimeInterval?) {
-        if let elapsed {
-            progress = CollectionTiming.easeOut(elapsed, over: CollectionTiming.movement)
-            recoveryProgress = CollectionTiming.easeOut(elapsed, over: CollectionTiming.entry)
-            entryProgress = filterTransition ? 1 : CollectionTiming.easeOut(elapsed - entryDelay, over: CollectionTiming.entry)
-        } else {
-            guard progress != nil else { return }
-            progress = nil
-            origins.removeAll()
-            candidates.removeAll()
-            candidateRect = .null
-        }
-        invalidateLayout()
+    func retainColumn(for id: String) {
+        guard mode == .twoColumns(adaptive: true), measuredWidth > 0, let frame = frame(for: id) else { return }
+        displayedColumns[id] = frame.midX < measuredWidth / 2 ? 0 : 1
     }
 
     func cards(in rect: CGRect) -> [UICollectionViewLayoutAttributes] {
@@ -398,28 +319,9 @@ final class IOSLibraryCollectionLayout: UICollectionViewLayout {
     }
 
     override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
-        if let view = collectionView { mountCards(in: view.bounds) }
-        var result: [UICollectionViewLayoutAttributes]
-        if let progress {
-            // Include cards crossing the viewport even when both endpoints are offscreen.
-            // UIKit only receives cells needed at this instant, including while scrolling.
-            if !candidateRect.contains(rect) {
-                candidateRect = rect.insetBy(dx: 0, dy: -rect.height / 2)
-                candidates = frames.indices.filter { i in
-                    let target = frames[i]
-                    return target.union(origins[ids[i]]?.frame ?? target).intersects(candidateRect)
-                }
-            }
-            result = candidates.compactMap { i in
-                let current = pose(for: ids[i], target: frames[i], at: progress)
-                guard current.frame.intersects(rect) else { return nil }
-                return attributes(at: IndexPath(item: i, section: 0), pose: current)
-            }
-        } else {
-            result = cards(in: rect)
-        }
+        var result = cards(in: rect)
         let path = IndexPath(item: 0, section: 0)
-        for kind in [Self.header, Self.footer, Self.listBackground] {
+        for kind in [Self.header, Self.footer, Self.listBackground, Self.skeleton] {
             if let attributes = layoutAttributesForSupplementaryView(ofKind: kind, at: path), attributes.frame.intersects(rect) {
                 result.append(attributes)
             }
@@ -430,20 +332,8 @@ final class IOSLibraryCollectionLayout: UICollectionViewLayout {
     override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
         let i = indexPath.item
         guard frames.indices.contains(i), ids.indices.contains(i) else { return nil }
-        return attributes(at: indexPath, pose: progress.map { pose(for: ids[i], target: frames[i], at: $0) })
-    }
-
-    private func attributes(at indexPath: IndexPath, pose: CollectionPose?) -> UICollectionViewLayoutAttributes {
         let attributes = LibraryItemAttributes(forCellWith: indexPath)
-        let target = frames[indexPath.item]
-        attributes.frame = target
-        if let pose {
-            // Measure hosted content at its destination size throughout the animation.
-            attributes.center = CGPoint(x: pose.frame.midX, y: pose.frame.midY)
-            attributes.transform = CGAffineTransform(scaleX: pose.frame.width / target.width, y: pose.frame.height / target.height)
-            attributes.alpha = pose.alpha
-            if origins[ids[indexPath.item]]?.sourceAlpha != nil { attributes.zIndex = 1 }
-        }
+        attributes.frame = frames[i]
         return attributes
     }
 
@@ -453,7 +343,12 @@ final class IOSLibraryCollectionLayout: UICollectionViewLayout {
         case Self.header where headerHeight > 0:
             attributes.frame = headerFrame
             attributes.zIndex = 2
-        case Self.footer where hasFooter:
+        case Self.skeleton where showsSkeleton:
+            guard let view = collectionView else { return nil }
+            let y = max(bodyTop, view.bounds.minY + view.adjustedContentInset.top)
+            attributes.frame = CGRect(x: IOSLibraryView.pageMargin, y: y, width: contentWidth, height: max(1, view.bounds.maxY - y))
+            attributes.zIndex = 3
+        case Self.footer where hasFooter && !showsSkeleton:
             attributes.frame = footerFrame
         case Self.listBackground where mode == .list:
             guard let end = itemsEnd else { return nil }
@@ -482,11 +377,58 @@ final class IOSLibraryCollectionLayout: UICollectionViewLayout {
         return fit.height
     }
 
+    func fitResolvedCover(for id: String) {
+        guard mode.usesCoverAspectRatio, let index = indices[id],
+              let original = layoutAttributesForItem(at: IndexPath(item: index, section: 0)),
+              let cell = collectionView?.cellForItem(at: original.indexPath) as? LibraryCollectionCell,
+              cell.noteID == id else { return }
+        // UIKit can keep its square estimate when the final cover matches SwiftUI's initial 16:9 placeholder.
+        let preferred = cell.preferredLayoutAttributesFitting(original)
+        if shouldInvalidateLayout(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original) {
+            invalidateLayout(with: invalidationContext(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original))
+        } else if let height = measuredHeight(preferred) {
+            heights[id] = height
+        }
+        collectionView?.setNeedsLayout()
+    }
+
+    func viewportIsMeasured(_ rect: CGRect) -> Bool {
+        guard measuredWidth > 0, measuredWidth == rect.width, rect.height > 0 else { return false }
+        return mode.fixedSquares || cards(in: rect).allSatisfy { heights[ids[$0.indexPath.item]] != nil }
+    }
+
+    var visibleSkeletonItemFrames: [CGRect] {
+        guard !ids.isEmpty, let rect = layoutAttributesForSupplementaryView(ofKind: Self.skeleton, at: IndexPath(item: 0, section: 0))?.frame else { return [] }
+        let items = cards(in: rect)
+        guard mode.fixedSquares || items.contains(where: { heights[ids[$0.indexPath.item]] != nil }) else { return [] }
+        return items.map { $0.frame.offsetBy(dx: -rect.minX, dy: -rect.minY) }
+    }
+
+    // UIKit can skip invalidation when a fitted cell equals its estimate. Measure those cells before revealing them too.
+    func measureViewport(in view: IOSLibraryCollectionView) -> Bool {
+        if viewportIsMeasured(view.bounds) { return true }
+        guard measuredWidth == view.bounds.width, measuredWidth > 0, view.bounds.height > 0 else { return false }
+        for attributes in cards(in: view.bounds) {
+            let path = attributes.indexPath
+            let id = ids[path.item]
+            guard heights[id] == nil, let cell = view.cellForItem(at: path) as? LibraryCollectionCell,
+                  cell.noteID == id, let height = measuredHeight(cell.preferredLayoutAttributesFitting(attributes)) else { continue }
+            heights[id] = height
+            if abs(height - attributes.size.height) >= 0.5 { dirtyFrom = min(dirtyFrom, path.item) }
+        }
+        if dirtyFrom < ids.count {
+            arrange()
+            invalidateLayout()
+            return false
+        }
+        return viewportIsMeasured(view.bounds)
+    }
+
     override func invalidationContext(forPreferredLayoutAttributes preferred: UICollectionViewLayoutAttributes,
                                       withOriginalAttributes original: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutInvalidationContext {
         let context = super.invalidationContext(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original)
         guard let height = measuredHeight(preferred) else { return context }
-        let anchor = (collectionView as? IOSLibraryCollectionView)?.readingAnchor()
+        let anchor = (collectionView as? IOSLibraryCollectionView)?.readingAnchors().first
         let before = anchor.flatMap { frame(for: $0.id)?.minY }
         if preferred.representedElementKind == Self.footer {
             footerHeight = height
@@ -506,7 +448,7 @@ final class IOSLibraryCollectionLayout: UICollectionViewLayout {
 private final class LibraryCollectionCell: UICollectionViewCell {
     var cardState: IOSLibraryCardState?
     var noteID: String?
-    var fixedSize = false
+    var mode = IOSLibraryLayoutMode.list
 
     override func prepareForReuse() {
         super.prepareForReuse()
@@ -518,7 +460,8 @@ private final class LibraryCollectionCell: UICollectionViewCell {
     override func preferredLayoutAttributesFitting(_ attributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
         // On a tab change the reused host may still measure the previous page's header.
         if let kind = attributes.representedElementKind, kind != IOSLibraryCollectionLayout.footer { return attributes }
-        if attributes.representedElementKind == nil && fixedSize { return attributes }
+        if attributes.representedElementKind == nil,
+           mode.fixedSquares || (mode.usesCoverAspectRatio && cardState?.awaitsCoverSize == true) { return attributes }
         let fitted = attributes.copy() as! UICollectionViewLayoutAttributes
         let width = attributes.size.width
         guard width > 0 else { return fitted }
@@ -544,7 +487,8 @@ private struct CollectionInputs: Equatable {
     let cards: Bool
     let footer: Bool
     let opening: Bool
-    let loading: Bool
+    let load: IOSCollectionLoad?
+    let failure: IOSCollectionFailure?
     let skeleton: Bool
 }
 
@@ -567,11 +511,6 @@ struct IOSLibraryCollection<Header: View, Footer: View>: UIViewRepresentable {
         context.coordinator.makeCollection()
     }
 
-    static func dismantleUIView(_ view: IOSLibraryCollectionView, coordinator: Coordinator) {
-        view.cancelHeaderUpdate()
-        coordinator.stopMotion()
-    }
-
     func updateUIView(_ view: IOSLibraryCollectionView, context: Context) {
         view.updateNavigationInsets(barInsets)
         context.coordinator.update(self, in: view)
@@ -585,17 +524,8 @@ struct IOSLibraryCollection<Header: View, Footer: View>: UIViewRepresentable {
         private var notes: [String: IOSNote] = [:]
         private var states: [String: IOSLibraryCardState] = [:]
         private var pendingRestore = false
-        private var pendingHeader: IOSCollectionQuery?
-        private struct Departure {
-            var poses: [String: CollectionPose]
-            let filterChange: Bool
-            var snapshots: [String: UIView] = [:]
-        }
-        private var departure: Departure?
-        private var fadingCards: [String: (view: UIView, alpha: CGFloat)] = [:]
-        private var motionClock: CADisplayLink?
-        private var startedAt: CFTimeInterval = 0
-        private weak var outgoingHeader: UIView?
+        private var preparingViewport = false
+        private var updating = false
 
         func makeCollection() -> IOSLibraryCollectionView {
             let view = IOSLibraryCollectionView(frame: .zero, collectionViewLayout: layout)
@@ -608,8 +538,25 @@ struct IOSLibraryCollection<Header: View, Footer: View>: UIViewRepresentable {
             view.alwaysBounceVertical = true
             view.accessibilityIdentifier = "library-collection"
             view.delegate = self
+            view.didLayout = { [weak self, weak view] in
+                guard let self, let view, !updating, preparingViewport, let host = parent?.host,
+                      host.collectionMatchesSelection, host.collectionQuery == inputs?.selection,
+                      layout.measureViewport(in: view) else { return }
+                if pendingRestore {
+                    updating = true
+                    restore(host.collectionScroll, in: view)
+                    updating = false
+                    guard layout.measureViewport(in: view) else { view.setNeedsLayout(); return }
+                    pendingRestore = false
+                }
+                preparingViewport = false
+                layout.showsSkeleton = false
+                setCardsEnabled(true, in: view)
+                view.isScrollEnabled = true
+                host.collectionScroll.bind(view)
+            }
             view.register(LibraryCollectionCell.self, forCellWithReuseIdentifier: "note")
-            for kind in [IOSLibraryCollectionLayout.header, IOSLibraryCollectionLayout.footer, IOSLibraryCollectionLayout.listBackground] {
+            for kind in [IOSLibraryCollectionLayout.header, IOSLibraryCollectionLayout.footer, IOSLibraryCollectionLayout.listBackground, IOSLibraryCollectionLayout.skeleton] {
                 view.register(LibraryCollectionCell.self, forSupplementaryViewOfKind: kind, withReuseIdentifier: kind)
             }
             // IOSLibraryView scopes this collection and its data source to the vault's binding.
@@ -638,16 +585,22 @@ struct IOSLibraryCollection<Header: View, Footer: View>: UIViewRepresentable {
             guard let parent, let note = notes[id] else { return }
             let state = states[id] ?? IOSLibraryCardState()
             states[id] = state
-            state.updateImages(note.indexedCardContent?.images ?? [])
+            state.configure(note: note)
             cell.noteID = id
             cell.cardState = state
-            cell.fixedSize = parent.mode.fixedSquares
+            cell.mode = parent.mode
+            if parent.mode.usesCoverAspectRatio {
+                state.prepareCoverSize(in: parent.host.vault, revision: parent.host.revision) { [weak layout] in
+                    layout?.fitResolvedCover(for: id)
+                }
+            }
             let contentWidth = parent.width - 2 * IOSLibraryView.pageMargin
             let width = parent.mode.itemWidth(in: contentWidth, listInset: parent.listInset)
             cell.contentConfiguration = UIHostingConfiguration {
                 let item = Group {
                     if parent.mode == .list {
-                        IOSNoteRow(host: parent.host, note: note, wide: contentWidth >= 768, width: width)
+                        IOSNoteRow(host: parent.host, note: note, wide: contentWidth >= 768, width: width,
+                                   listInset: parent.listInset)
                     } else {
                         IOSNoteCard(host: parent.host, note: note, imageRevision: parent.host.revision,
                                     adaptiveWidth: parent.mode.fixedSquares ? nil : width, cardState: state)
@@ -659,7 +612,8 @@ struct IOSLibraryCollection<Header: View, Footer: View>: UIViewRepresentable {
                     item
                 }
             }.margins(.all, 0).minSize(width: 0, height: 0)
-            cell.isUserInteractionEnabled = parent.host.collectionMatchesSelection
+            cell.isUserInteractionEnabled = parent.host.collectionMatchesSelection && !layout.showsSkeleton
+            cell.contentView.alpha = cell.isUserInteractionEnabled ? 1 : 0
             cell.accessibilityElementsHidden = !cell.isUserInteractionEnabled
         }
 
@@ -672,14 +626,22 @@ struct IOSLibraryCollection<Header: View, Footer: View>: UIViewRepresentable {
                 cell.accessibilityElementsHidden = true
                 return
             }
+            let itemFrames = kind == IOSLibraryCollectionLayout.skeleton ? layout.visibleSkeletonItemFrames : []
             cell.contentConfiguration = UIHostingConfiguration {
                 Group {
-                    if kind == IOSLibraryCollectionLayout.header { parent.header } else { parent.footer }
-                }
-                .tint(parent.host.appearance.tint)
-                .environment(\.iosAppearance, parent.host.appearance)
-                .frame(maxWidth: .infinity)
-                .fixedSize(horizontal: false, vertical: true)
+                    if kind == IOSLibraryCollectionLayout.skeleton {
+                        IOSLibrarySkeleton(mode: parent.mode, appearance: parent.host.appearance, listInset: parent.listInset,
+                                           itemFrames: itemFrames)
+                            .clipped()
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(parent.host.isOpeningVault ? "正在打开笔记库…" : "正在加载笔记…")
+                    } else {
+                        Group {
+                            if kind == IOSLibraryCollectionLayout.header { parent.header } else { parent.footer }
+                        }.frame(maxWidth: .infinity).fixedSize(horizontal: false, vertical: true)
+                    }
+                }.tint(parent.host.appearance.tint)
+                    .environment(\.iosAppearance, parent.host.appearance)
             }.margins(.all, 0).minSize(width: 0, height: 0)
         }
 
@@ -691,13 +653,17 @@ struct IOSLibraryCollection<Header: View, Footer: View>: UIViewRepresentable {
 
         private func setCardsEnabled(_ enabled: Bool, in view: UICollectionView) {
             for cell in view.visibleCells {
+                if enabled, let id = (cell as? LibraryCollectionCell)?.noteID { layout.retainColumn(for: id) }
+                cell.contentView.alpha = enabled ? 1 : 0
                 cell.isUserInteractionEnabled = enabled
                 cell.accessibilityElementsHidden = !enabled
             }
         }
 
         func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
-            (cell as? LibraryCollectionCell)?.cardState?.display(in: cell)
+            guard let cell = cell as? LibraryCollectionCell else { return }
+            if !layout.showsSkeleton, let id = cell.noteID { layout.retainColumn(for: id) }
+            cell.cardState?.display(in: cell)
         }
 
         func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
@@ -707,87 +673,50 @@ struct IOSLibraryCollection<Header: View, Footer: View>: UIViewRepresentable {
         func update(_ parent: IOSLibraryCollection, in view: IOSLibraryCollectionView) {
             self.parent = parent
             let host = parent.host
-            // Keep projecting the live source while a filter loads. Capture it when the result arrives.
-            let keepingRows = host.loading && parent.hasCards && inputs?.result == host.resultQuery
-            if let selected = host.collectionQuery, case .notes = selected, case .notes = inputs?.selection,
-               selected != inputs?.selection, host.collectionMatchesSelection || keepingRows, view.window != nil {
-                if pendingHeader != selected {
-                    pendingHeader = selected
-                    updateSupplement(IOSLibraryCollectionLayout.header, in: view)
-                    setCardsEnabled(false, in: view)
-                }
-                guard host.collectionMatchesSelection else {
-                    view.cancelHeaderUpdate()
-                    return
-                }
-                view.afterHeaderUpdate { [weak self, weak view] in
-                    guard let self, let view, let latest = self.parent, latest.host.collectionMatchesSelection,
-                          self.pendingHeader == latest.host.collectionQuery else { return }
-                    self.pendingHeader = nil
-                    self.apply(latest, in: view, headerIsCurrent: true)
-                }
-                return
-            }
-            if pendingHeader != nil {
-                pendingHeader = nil
-                view.cancelHeaderUpdate()
-                updateSupplement(IOSLibraryCollectionLayout.header, in: view)
-                setCardsEnabled(host.collectionMatchesSelection, in: view)
-            }
-            apply(parent, in: view, headerIsCurrent: false)
-        }
-
-        private func apply(_ parent: IOSLibraryCollection, in view: IOSLibraryCollectionView, headerIsCurrent: Bool) {
-            let host = parent.host
             let next = CollectionInputs(selection: host.collectionQuery, result: host.resultQuery, version: host.collectionResultVersion,
                                        revision: host.revision, appearance: host.appearance, category: view.traitCollection.preferredContentSizeCategory,
                                        width: parent.width, mode: parent.mode, headerHeight: parent.headerHeight, cards: parent.hasCards, footer: parent.hasFooter,
-                                       opening: host.isOpeningVault, loading: host.loading, skeleton: host.showCollectionSkeleton)
+                                       opening: host.isOpeningVault, load: host.collectionLoad, failure: host.collectionFailure, skeleton: host.isAwaitingCollectionData)
             guard next != inputs else { return }
+            updating = true
+            defer {
+                updating = false
+                if preparingViewport { view.setNeedsLayout() }
+            }
             let old = inputs
             inputs = next
             let changing = old?.selection != next.selection
             let home = host.page == .home
-            let animate = changing && old != nil && (host.collectionScroll.requestsCardTransition || departure != nil)
-                && !UIAccessibility.isReduceMotionEnabled
-            let transitionHeader = changing && home != layout.home && animate && host.collectionMatchesSelection
-            let oldHeader = transitionHeader ? headerSnapshot(in: view) : nil
             let rows = next.cards ? host.result.notes : []
             let ids = rows.map(\.id)
             let reflow = old?.mode != next.mode || old?.width != next.width || old?.category != next.category
             let resetMeasurements = reflow || next.appearance != old?.appearance
             let refreshContent = resetMeasurements || next.revision != old?.revision
-            if old != nil, !changing, resetMeasurements {
-                host.collectionScroll.capture()
-                pendingRestore = true
-            }
-            if changing {
-                if animate {
-                    let current = captureDeparture(retaining: host.collectionMatchesSelection ? Set(ids) : nil,
-                                                   filterChange: !home && !layout.home, in: view)
-                    if !current.poses.isEmpty || departure == nil { departure = current }
-                } else {
-                    departure = nil
-                }
-                stopMotion()
-                outgoingHeader?.removeFromSuperview()
-                pendingRestore = true
-            } else if motionClock != nil && (resetMeasurements || ids != layout.ids) {
-                stopMotion()
-            }
-            if next.skeleton, departure != nil {
-                // The placeholder has replaced the source cards. Fade the results in at their own positions.
-                departure = Departure(poses: [:], filterChange: false)
-            }
-
             let changed = Set(rows.compactMap { note -> String? in
-                guard let previous = notes[note.id] else { return nil }
-                return previous.contentHash != note.contentHash || previous.relativePath != note.relativePath ? note.id : nil
+                if let previous = notes[note.id] {
+                    return previous.contentHash != note.contentHash || previous.relativePath != note.relativePath ? note.id : nil
+                }
+                guard let state = states[note.id] else { return nil }
+                return state.contentHash != note.contentHash || state.path != note.relativePath ? note.id : nil
             })
             let previousIDs = layout.ids
+            // Use the viewport at commit, including any scrolling while the read was pending.
+            if !pendingRestore, !changing, old?.result == next.result, old?.cards == true, next.cards,
+               resetMeasurements || !changed.isEmpty || !ids.starts(with: previousIDs) {
+                host.collectionScroll.rememberViewport(in: view)
+                pendingRestore = true
+            }
+            if changing || next.opening { pendingRestore = true }
             notes = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
             layout.update(ids: ids, changed: changed, home: home, headerHeight: parent.headerHeight, footer: next.footer,
                           mode: next.mode, listInset: parent.listInset, reset: resetMeasurements)
+            var viewport = view.bounds
+            if pendingRestore && host.collectionMatchesSelection {
+                viewport.origin.y = targetOffset(host.collectionScroll, in: view)
+            }
+            preparingViewport = next.cards && (pendingRestore || preparingViewport || old?.cards != true)
+                && !layout.viewportIsMeasured(viewport)
+            layout.showsSkeleton = next.skeleton || preparingViewport
             let reconfigureRetained = refreshContent || (next.mode == .list && changing)
             if old == nil || ids != previousIDs || !changed.isEmpty || reconfigureRetained {
                 var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
@@ -797,138 +726,49 @@ struct IOSLibraryCollection<Header: View, Footer: View>: UIViewRepresentable {
                 snapshot.reconfigureItems(Array(reconfigureRetained ? retained : retained.intersection(changed)))
                 dataSource.apply(snapshot, animatingDifferences: false)
             }
-            if !headerIsCurrent { updateSupplement(IOSLibraryCollectionLayout.header, in: view) }
+            if changing || resetMeasurements || old?.headerHeight != next.headerHeight {
+                updateSupplement(IOSLibraryCollectionLayout.header, in: view)
+            }
             updateSupplement(IOSLibraryCollectionLayout.footer, in: view)
+            if layout.showsSkeleton { updateSupplement(IOSLibraryCollectionLayout.skeleton, in: view) }
             if next.mode == .list { updateSupplement(IOSLibraryCollectionLayout.listBackground, in: view) }
-            view.isScrollEnabled = !next.opening
-            setCardsEnabled(host.collectionMatchesSelection, in: view)
-            if host.collectionMatchesSelection && !next.opening {
+            view.isScrollEnabled = !layout.showsSkeleton
+            setCardsEnabled(host.collectionMatchesSelection && !layout.showsSkeleton, in: view)
+            if next.skeleton && (changing || old?.skeleton != true) {
+                view.contentOffset.y = -view.adjustedContentInset.top
+            } else if host.collectionMatchesSelection {
                 view.layoutIfNeeded()
                 if pendingRestore {
-                    pendingRestore = false
                     restore(host.collectionScroll, in: view)
-                    layout.resetMountedCards()
-                    if let departure {
-                        startMotion(from: departure, in: view)
-                        self.departure = nil
-                    }
+                    if !preparingViewport { pendingRestore = false }
                 }
-                host.collectionScroll.bind(view)
+                if !preparingViewport { host.collectionScroll.bind(view) }
             }
-            if transitionHeader { animateHeader(oldHeader, in: view) }
+        }
+
+        private func targetOffset(_ position: IOSCollectionScrollPosition, in view: IOSLibraryCollectionView) -> CGFloat {
+            let top = -view.adjustedContentInset.top
+            let bottom = max(top, layout.collectionViewContentSize.height + view.adjustedContentInset.bottom - view.bounds.height)
+            var y = top + position.distanceFromTop
+            for anchor in position.anchors {
+                if let frame = layout.frame(for: anchor.id) {
+                    y = top + frame.minY - anchor.offset
+                    break
+                }
+            }
+            return min(bottom, max(top, y))
         }
 
         private func restore(_ position: IOSCollectionScrollPosition, in view: IOSLibraryCollectionView) {
-            func offset() -> CGFloat {
-                let top = -view.adjustedContentInset.top
-                let bottom = max(top, layout.collectionViewContentSize.height + view.adjustedContentInset.bottom - view.bounds.height)
-                var y = top + position.distanceFromTop
-                if let anchor = position.anchor, let frame = layout.frame(for: anchor.id) {
-                    y = top + frame.minY - anchor.offset
-                }
-                return min(bottom, max(top, y))
-            }
-            let first = offset()
+            let first = targetOffset(position, in: view)
             if view.contentOffset.y != first { view.contentOffset.y = first }
             view.layoutIfNeeded()
             // Newly visible self-sizing cells can refine the anchor after a deep restore.
-            let measured = offset()
+            let measured = targetOffset(position, in: view)
             if abs(view.contentOffset.y - measured) >= 0.5 {
                 view.contentOffset.y = measured
                 view.layoutIfNeeded()
             }
-        }
-
-        private func captureDeparture(retaining ids: Set<String>?, filterChange: Bool, in view: UICollectionView) -> Departure {
-            var result = Departure(poses: layout.screenPoses(in: view, filterChange: filterChange), filterChange: filterChange)
-            if !filterChange, let ids {
-                for cell in view.visibleCells {
-                    guard let path = view.indexPath(for: cell), let id = dataSource.itemIdentifier(for: path),
-                          !ids.contains(id) else { continue }
-                    result.snapshots[id] = cell.contentView.snapshotView(afterScreenUpdates: false)
-                }
-            }
-            // A removed card can become a retained card again during its fade.
-            for (id, image) in fadingCards {
-                result.poses[id] = CollectionPose(frame: view.convert(image.view.frame, to: view.window), alpha: image.view.alpha)
-                if !filterChange, let ids, !ids.contains(id) { result.snapshots[id] = image.view }
-            }
-            return result
-        }
-
-        fileprivate func stopMotion() {
-            motionClock?.invalidate()
-            motionClock = nil
-            layout.setMotionTime(nil)
-            removeFadingCards()
-        }
-
-        private func removeFadingCards() {
-            for image in fadingCards.values { image.view.removeFromSuperview() }
-            fadingCards.removeAll()
-        }
-
-        private func startMotion(from departure: Departure, in view: UICollectionView) {
-            guard view.window != nil, !UIAccessibility.isReduceMotionEnabled else { return }
-            for (id, image) in departure.snapshots {
-                guard layout.frame(for: id) == nil, let pose = departure.poses[id] else { continue }
-                image.frame = view.convert(pose.frame, from: view.window)
-                image.alpha = pose.alpha
-                image.isUserInteractionEnabled = false
-                image.accessibilityElementsHidden = true
-                image.layer.zPosition = -1
-                view.addSubview(image)
-                fadingCards[id] = (image, pose.alpha)
-            }
-            guard layout.beginMotion(from: departure.poses, in: view, filterChange: departure.filterChange) else { return }
-            view.layoutIfNeeded()
-            startedAt = CACurrentMediaTime()
-            let link = CADisplayLink(target: self, selector: #selector(advanceMotion(_:)))
-            motionClock = link
-            link.add(to: .main, forMode: .common)
-        }
-
-        @objc private func advanceMotion(_ link: CADisplayLink) {
-            let elapsed = link.targetTimestamp - startedAt
-            guard elapsed < CollectionTiming.movement, let view = layout.collectionView, view.window != nil, !UIAccessibility.isReduceMotionEnabled else {
-                stopMotion()
-                return
-            }
-            if !fadingCards.isEmpty {
-                if elapsed >= CollectionTiming.exit {
-                    removeFadingCards()
-                } else {
-                    let opacity = 1 - CollectionTiming.easeOut(elapsed, over: CollectionTiming.exit)
-                    for image in fadingCards.values { image.view.alpha = image.alpha * opacity }
-                }
-            }
-            layout.setMotionTime(elapsed)
-            view.layoutIfNeeded()
-        }
-
-        private func headerSnapshot(in view: UICollectionView) -> (UIView, CGRect)? {
-            guard let header = view.visibleSupplementaryViews(ofKind: IOSLibraryCollectionLayout.header).first,
-                  let image = header.snapshotView(afterScreenUpdates: false) else { return nil }
-            image.alpha = CGFloat(header.layer.presentation()?.opacity ?? header.layer.opacity)
-            return (image, header.convert(header.bounds, to: view.window))
-        }
-
-        private func animateHeader(_ captured: (UIView, CGRect)?, in view: UICollectionView) {
-            let image = captured?.0
-            if let (image, screenFrame) = captured {
-                image.frame = view.convert(screenFrame, from: view.window)
-                image.isUserInteractionEnabled = false
-                image.accessibilityElementsHidden = true
-                image.layer.zPosition = 2
-                view.addSubview(image)
-                outgoingHeader = image
-            }
-            let header = view.visibleSupplementaryViews(ofKind: IOSLibraryCollectionLayout.header).first
-            header?.alpha = 0
-            UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
-                image?.alpha = 0
-                header?.alpha = 1
-            } completion: { _ in image?.removeFromSuperview() }
         }
     }
 }

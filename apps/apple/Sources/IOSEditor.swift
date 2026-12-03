@@ -31,6 +31,8 @@ final class IOSEditSession: Identifiable {
     var tagSuggestion: TagSuggestion?
     @ObservationIgnored weak var bodyInput: IOSBodyTextView?
     var imageLed = false
+    var coverImages: [String] = []
+    private(set) var imagePaths: [String: String] = [:]
     private var leadingImageLayout: (path: String, images: [String], ratio: CGFloat)?
     var title: String { didSet { if oldValue != title { changed() } } }
     var body: String { didSet { if oldValue != body && !applyingTagEdit { changed() } } }
@@ -38,7 +40,9 @@ final class IOSEditSession: Identifiable {
     struct Attachment: Codable, Equatable { let path, markdown: String }
     var attachments: [Attachment] = [] { didSet { if oldValue != attachments { changed() } } }
     var hash: String?
-    var path: String?
+    var path: String? {
+        didSet { if path != oldValue { imagePaths.removeAll() } }
+    }
     var failure: String?
     var autoCommit: Bool
     private var dirty = false
@@ -55,12 +59,7 @@ final class IOSEditSession: Identifiable {
 
         init(_ note: IOSNote) {
             body = IOSNoteBlocks.parse(note.body)
-            imageLed = Self.isImageLed(note, firstBlock: body.blocks.first)
-        }
-
-        static func isImageLed(_ note: IOSNote, firstBlock: IOSNoteBlock?) -> Bool {
-            note.contentTypeOverride.map { $0 == "image" }
-                ?? (firstBlock?.kind == .image && IOSCardContent.read(note).imageLed)
+            imageLed = note.isImageNote
         }
     }
 
@@ -99,7 +98,8 @@ final class IOSEditSession: Identifiable {
         if autoCommit {
             document.load(body, parsed: prepared?.body)
             if let note {
-                imageLed = prepared?.imageLed ?? PreparedNote.isImageLed(note, firstBlock: document.blocks.first)
+                coverImages = note.cardPreview?.images ?? []
+                imageLed = prepared?.imageLed ?? note.isImageNote
             }
         }
     }
@@ -108,10 +108,23 @@ final class IOSEditSession: Identifiable {
     }
     func prepareLeadingImage() async {
         guard imageLed, let path else { return }
-        let images = document.leadingImageTargets
+        let candidates = document.imageLayout(imageNote: true, covers: coverImages, paths: [:]).gallery.map(\.target)
+        await resolveImagePaths(for: candidates)
+        var seen = Set<String>()
+        let images = candidates.filter { seen.insert(imagePaths[$0] ?? $0).inserted }
         guard !images.isEmpty else { return }
         let ratio = await IOSNoteImages.measuredAspectRatio(for: images, path: path, vault: vault)
         if !Task.isCancelled { leadingImageLayout = (path, images, ratio) }
+    }
+    func resolveImagePaths(for targets: [String]) async {
+        guard targets.count > 1, let path else { return }
+        var resolved: [String: String] = [:]
+        for target in targets where imagePaths[target] == nil {
+            guard !Task.isCancelled else { return }
+            let link = MarkdownTarget.link(target)
+            resolved[target] = try? await vault.core.noteImagePath(target: link.target, sourcePath: path, wiki: link.wiki, expectedBinding: vault.binding)
+        }
+        if !resolved.isEmpty, self.path == path, !Task.isCancelled { imagePaths.merge(resolved) { _, new in new } }
     }
     func preparedAspectRatio(for images: [String]) -> CGFloat? {
         guard let leadingImageLayout, leadingImageLayout.path == path, leadingImageLayout.images == images else { return nil }
@@ -761,7 +774,7 @@ struct IOSEditor: View {
                         Button("读取磁盘版本") {
                             host.run {
                                 try await session.protect()
-                                let note: IOSNote = try await session.vault.read("getNote", ["id": session.id])
+                                let note = try await session.vault.libraryNote(id: session.id)
                                 guard host.editor === session else { return }
                                 try await session.keepDraft()
                                 let replacement = IOSEditSession(vault: session.vault, note: note)

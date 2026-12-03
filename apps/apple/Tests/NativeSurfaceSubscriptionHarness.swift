@@ -1,4 +1,5 @@
 import Combine
+import CoreImage
 import MemoCardCore
 import Darwin
 import SwiftUI
@@ -99,8 +100,9 @@ enum NativeSurfaceSubscriptionProbe {
         #if !SURFACE_SUBSCRIPTION_BASELINE
         verifyCollectionUpdates()
         verifyBodySourceEdits()
+        verifyPhotoNoteGallery()
         guard try! await verifyBodyFocusScheduling() else { return false }
-        try! await verifyTabSelectionDuringLaunch()
+        guard try! await verifyLibraryLoading() else { return false }
         try! await verifyCardImageRefresh()
         let fieldChanges = await verifyFieldsAndLifecycle()
         print("NATIVE_SURFACE_PROBE_STAGE fields-complete count=\(fieldChanges)")
@@ -140,6 +142,62 @@ enum NativeSurfaceSubscriptionProbe {
     }
 
     #if !SURFACE_SUBSCRIPTION_BASELINE
+    private static func verifyPhotoNoteGallery() {
+        let document = IOSNoteBlocks()
+        let source = """
+        开头说明
+
+        <figure><img src="../assets/a.png" data-image-caption="第一张"><img src="../assets/b.png"><figcaption>图组</figcaption></figure>
+
+
+        文字与 ![行内](c.jpg) 同行
+
+        ![](b.png)
+
+        `![示例](code.png)`
+        """
+        document.load(source)
+        let paths = ["cover-a.png": "assets/a.png", "../assets/a.png": "assets/a.png", "b.png": "assets/b.png", "../assets/b.png": "assets/b.png"]
+        let photos = document.imageLayout(imageNote: true, covers: ["cover-a.png", "cover-only.png"], paths: paths)
+        precondition(photos.gallery.map(\.target) == ["cover-a.png", "cover-only.png", "../assets/b.png", "c.jpg"])
+        precondition(photos.gallery.map(\.caption) == ["第一张", nil, "图组", nil])
+        precondition(photos.rows.allSatisfy { $0.pictures.isEmpty })
+        precondition(photos.rows.contains { $0.block.source.contains("同行") })
+        let text = document.imageLayout(imageNote: false, covers: ["cover-only.png"], paths: paths)
+        precondition(text.gallery.isEmpty && text.rows.flatMap(\.pictures).count == 3)
+        precondition(document.serialize() == source)
+        let note = IOSNote(id: "photo", body: source, relativePath: "photo.md", contentHash: "", createdAt: "", updatedAt: "",
+                           title: nil, tags: [], cardPreview: nil, contentTypeOverride: nil)
+        precondition(IOSEditSession.PreparedNote(note).imageLed)
+
+        let references = """
+        ![引用][photo]
+
+        <p>正文<img src="embedded.png" data-image-caption="内嵌">继续</p>
+
+        | 图片 |
+        | --- |
+        | ![](table.png) |
+
+        ```md
+        ![示例](example.png)
+        ```
+
+        [photo]: reference.png
+        """
+        document.load(references)
+        let mixed = document.imageLayout(imageNote: true, covers: [], paths: [:])
+        precondition(mixed.gallery.map(\.target) == ["reference.png", "embedded.png", "table.png"])
+        precondition(mixed.gallery[1].caption == "内嵌" && mixed.rows.contains { $0.block.kind == .table })
+        precondition(document.serialize() == references)
+
+        let codeExample = "示例 `开始\n![示例](example.png)\n结束`。\n\n![](photo.png)"
+        document.load(codeExample)
+        let example = document.imageLayout(imageNote: true, covers: [], paths: [:])
+        precondition(example.gallery.map(\.target) == ["photo.png"], "A multiline code span must not add a gallery page")
+        precondition(example.rows.contains { $0.block.source.contains("![示例](example.png)") })
+    }
+
     private static func verifyBodySourceEdits() {
         let document = IOSNoteBlocks()
         for (original, expected) in [
@@ -188,7 +246,7 @@ enum NativeSurfaceSubscriptionProbe {
         }
     }
 
-    private static func verifyTabSelectionDuringLaunch() async throws {
+    private static func verifyLibraryLoading() async throws -> Bool {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         let defaults = UserDefaults.standard
         let keys = ["vaultBookmark", "ios.vault.id", "ios.vault.bookmarks"]
@@ -198,22 +256,440 @@ enum NativeSurfaceSubscriptionProbe {
             try? FileManager.default.removeItem(at: folder)
         }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try "# Launch note".write(to: folder.appending(path: "Launch.md"), atomically: true, encoding: .utf8)
+        for index in 0..<120 {
+            let body = index.isMultiple(of: 4) ? "![Cover](cover-\(index).jpg)" : "Library fixture"
+            try body.write(to: folder.appending(path: "Launch-\(index).md"), atomically: true, encoding: .utf8)
+        }
         let bookmark = try folder.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
         defaults.set(bookmark, forKey: "vaultBookmark")
         defaults.removeObject(forKey: "ios.vault.id")
 
         let host = NativeHost()
+        host.layout = "list"
         host.restoreBookmarkOnLaunch()
         host.nativeAction(host.nativeSurfaces["chrome"]!, "notes")
         precondition(host.isOpeningVault && host.page == .notes && host.nativeSurfaces["chrome"]?.title == LibraryPage.notes.rawValue)
-        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
-        while (host.isOpeningVault || host.loading) && ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
+        guard await waitForUI("opening the library", until: { host.busy && host.isOpeningVault }) else { return false }
+        host.nativeAction(host.nativeSurfaces["chrome"]!, "home")
+        guard host.page == .home else {
+            print("LIBRARY_LOADING_FAILED ignored a tab while opening")
+            return false
         }
-        precondition(host.page == .notes && host.resultQuery == .notes(tags: [], filter: nil)
-                     && host.result.notes.map(\.relativePath) == ["Launch.md"], "Restoring the vault lost the selected tab")
-        if let id = host.status?.vaultId { try await host.removeBookmark(id) }
+        host.nativeAction(host.nativeSurfaces["chrome"]!, "notes")
+        guard await waitForUI("last opening tab", until: { !host.isOpeningVault && !host.loading && host.collectionMatchesSelection }),
+              host.page == .notes, host.result.notes.count == 50, let vault = host.vault, let status = host.status else { return false }
+
+        await host.loadNotes(more: true)
+        guard host.result.notes.count == 100, let oldCursor = host.result.nextCursor,
+              try await withLibraryViewport(host, check: { view, layout in
+                  try await verifyLibraryViewport(host, folder: folder, view: view, layout: layout)
+              }) else { return false }
+        host.navigate(.home)
+        await host.refreshData()
+        host.navigate(.notes, keepNotesFilters: true)
+        guard await waitForUI("offscreen page depth", until: { !host.loading && host.result.notes.count == 100 }) else { return false }
+        // The file changes above invalidated this cursor. One tap still appends the last page.
+        host.result.nextCursor = oldCursor
+        await host.loadNotes(more: true)
+        guard Set(host.result.notes.map(\.id)).count == 120, host.result.nextCursor == nil else { return false }
+
+        vault.startupReconciliation = Task { try await Task.sleep(for: .milliseconds(700)); return status }
+        host.selectNoteType("images")
+        host.openLibraryNote(host.result.notes[0])
+        guard host.isAwaitingCollectionData, !host.collectionMatchesSelection, host.result.notes.count == 120,
+              host.libraryEditor == nil,
+              await waitForUI("image results", until: { !host.loading && host.collectionMatchesSelection }),
+              host.result.notes.count == 30 else { return false }
+        vault.startupReconciliation = Task { try await Task.sleep(for: .milliseconds(100)); return status }
+        host.selectNoteType("links")
+        guard host.isAwaitingCollectionData, await waitForUI("empty filter", until: { !host.loading && host.collectionMatchesSelection }),
+              host.result.notes.isEmpty else { return false }
+        vault.startupReconciliation = Task { try await Task.sleep(for: .milliseconds(700)); return status }
+        host.selectNoteType("untagged")
+        host.selectNoteType("images")
+        guard !host.loading, host.collectionMatchesSelection, host.result.notes.count == 30 else { return false }
+        _ = try await vault.startupReconciliation?.value
+        vault.startupReconciliation = nil
+        guard !host.isAwaitingCollectionData, host.result.notes.count == 30 else { return false }
+        host.selectNoteType("links")
+        guard !host.loading, host.collectionMatchesSelection, host.result.notes.isEmpty else { return false }
+        vault.startupReconciliation = Task { throw CocoaError(.fileReadNoPermission) }
+        host.selectNoteType("untagged")
+        guard await waitForUI("inline selection error", until: { !host.loading && host.collectionFailure?.operation == .selection }),
+              !host.isAwaitingCollectionData, !host.collectionMatchesSelection else { return false }
+        vault.startupReconciliation = nil
+        host.retryCollection()
+        guard await waitForUI("retry selection", until: { !host.loading && host.result.notes.count == 50 }) else { return false }
+        guard try await verifyStartupDraft(in: vault, id: host.result.notes[0].id) else { return false }
+        vault.startupReconciliation = Task { throw CocoaError(.fileReadNoPermission) }
+        await host.loadNotes(more: true)
+        guard host.collectionFailure?.operation == .more, host.result.notes.count == 50, host.collectionMatchesSelection else { return false }
+        vault.startupReconciliation = nil
+        host.retryCollection()
+        guard await waitForUI("retry pagination", until: { !host.loading && host.result.notes.count == 100 }) else { return false }
+        host.selectNoteType("images")
+        guard await waitForUI("image cards ready", until: { !host.loading && host.collectionMatchesSelection }),
+              try await verifyLatePortrait(host, folder: folder),
+              try await verifyAdaptiveCovers(host, folder: folder) else { return false }
+        host.selectNoteType("untagged")
+        guard await waitForUI("restore paginated notes", until: { !host.loading && host.result.notes.count == 100 }),
+              try await verifyFailedLibrarySwitch(host, folder: folder),
+              let scope = vault.homeIndexScope else { return false }
+        // Recently editing an older note puts it on Home, outside the first page by creation time.
+        let older = host.result.notes[75]
+        try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: folder.appending(path: older.relativePath).path)
+        await host.refreshData()
+        let defaultPage = try await vault.notePage(IOSCollectionQuery.allNotes.parameters)
+        let savedIDs = defaultPage.notes.map(\.id)
+        guard !savedIDs.contains(older.id), let removed = defaultPage.notes.first,
+              await waitForUI("both first pages saved in their own order", until: {
+                  let index = IOSHomeIndex.load(scope: scope, expectedVaultID: status.vaultId)
+                  return index?.notes.first?.id == older.id && index?.allNotes?.map(\.id) == savedIDs
+              }) else { return false }
+        try await host.removeBookmark(status.vaultId)
+        // Offline edits can make the new byte-limited first page shorter than the saved 50-card preview.
+        try FileManager.default.removeItem(at: folder.appending(path: removed.relativePath))
+        let longBody = Data(String(repeating: "large updated note ", count: 65_000).utf8)
+        for name in ["Offline-A.md", "Offline-B.md", "Offline-C.md"] { try longBody.write(to: folder.appending(path: name)) }
+        defaults.set(bookmark, forKey: "vaultBookmark")
+        defaults.set(status.vaultId, forKey: "ios.vault.id")
+        let relaunched = NativeHost()
+        relaunched.restoreBookmarkOnLaunch()
+        relaunched.navigate(.notes)
+        guard await waitForUI("saved All Notes visible during reconciliation", until: {
+            relaunched.vault?.startupReconciliation != nil && relaunched.collectionMatchesSelection && relaunched.result.notes.map(\.id) == savedIDs
+        }), relaunched.result.nextCursor == nil else { return false }
+        relaunched.selectNoteType("images")
+        guard relaunched.isAwaitingCollectionData, !relaunched.collectionMatchesSelection else { return false }
+        relaunched.selectNoteType("all")
+        guard relaunched.collectionMatchesSelection, relaunched.result.notes.map(\.id) == savedIDs else { return false }
+        guard await waitForUI("offscreen home reconciled", until: {
+            relaunched.revision >= 2 && relaunched.vault?.startupReconciliation == nil && !relaunched.loading && relaunched.collectionMatchesSelection
+        }), let reopened = relaunched.vault else { return false }
+        let current = try await reopened.notePage(IOSCollectionQuery.allNotes.parameters)
+        guard current.nextCursor != nil, current.notes.count < 50, !current.notes.contains(where: { $0.id == removed.id }),
+              relaunched.result.notes.map(\.id) == current.notes.map(\.id), relaunched.result.nextCursor == current.nextCursor else { return false }
+        func savedFirstPageIsCurrent() -> Bool {
+            IOSHomeIndex.load(scope: scope, expectedVaultID: status.vaultId)?.allNotes?.map(\.id) == current.notes.map(\.id)
+        }
+        guard await waitForUI("updated launch preview", until: savedFirstPageIsCurrent) else { return false }
+        await relaunched.loadNotes(more: true)
+        let count = relaunched.result.notes.count
+        guard count > current.notes.count, count <= 50, Set(relaunched.result.notes.map(\.id)).count == count else { return false }
+        try FileManager.default.removeItem(at: IOSHomeIndex.location(scope: scope))
+        await relaunched.refreshData()
+        guard relaunched.result.notes.count == count,
+              await waitForUI("persisted first page excludes appended notes", until: savedFirstPageIsCurrent) else { return false }
+        let fresh = try await reopened.notePage(IOSCollectionQuery.home(pinned: false).parameters)
+        relaunched.navigate(.home)
+        guard fresh.notes.count < 50, fresh.nextCursor != nil, relaunched.result.nextCursor == fresh.nextCursor,
+              relaunched.result.notes.map(\.contentHash) == fresh.notes.map(\.contentHash) else { return false }
+        await relaunched.loadNotes(more: true)
+        guard relaunched.result.notes.count > fresh.notes.count else { return false }
+        try await relaunched.removeBookmark(status.vaultId)
+        defaults.set(Data("invalid bookmark".utf8), forKey: "vaultBookmark")
+        let failedLaunch = NativeHost()
+        failedLaunch.restoreBookmarkOnLaunch()
+        failedLaunch.nativeAction(failedLaunch.nativeSurfaces["chrome"]!, "notes")
+        guard failedLaunch.page == .notes, await waitForUI("failed opening discards its pending tab", until: {
+            !failedLaunch.isOpeningVault && failedLaunch.problem != nil && failedLaunch.page == .home && !failedLaunch.isAwaitingCollectionData
+        }) else { return false }
+        print("NATIVE_SURFACE_PROBE_STAGE library-loading-complete")
+        return true
+    }
+
+    private static func verifyStartupDraft(in vault: IOSVault, id: String) async throws -> Bool {
+        vault.startupReconciliation = Task { throw CocoaError(.fileReadNoPermission) }
+        defer { vault.startupReconciliation = nil }
+        let note = try await vault.libraryNote(id: id)
+        let editor = IOSEditSession(vault: vault, note: note, autoCommit: false)
+        editor.body = "Typed before startup verification finished"
+        try await editor.protect()
+        do {
+            try await editor.flush()
+            return false
+        } catch let error as CocoaError where error.code == .fileReadNoPermission {}
+        vault.startupReconciliation = nil
+        let recovered = try await vault.object("getDrafts")["drafts"] as? [[String: Any]]
+        let source = try await vault.libraryNote(id: id)
+        return source.contentHash == note.contentHash && recovered?.contains {
+            $0["draftKey"] as? String == editor.draftKey && $0["body"] as? String == editor.body && $0["baseHash"] as? String == note.contentHash
+        } == true
+    }
+
+    private static func withLibraryViewport(_ host: NativeHost, waitForMeasurement: Bool = true,
+                                            check: (IOSLibraryCollectionView, IOSLibraryCollectionLayout) async throws -> Bool) async rethrows -> Bool {
+        guard let root = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive })?.keyWindow?.rootViewController else { return false }
+        let controller = UIHostingController(rootView: NativeChrome(host: host))
+        root.addChild(controller)
+        controller.view.frame = root.view.bounds
+        controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        root.view.addSubview(controller.view)
+        controller.didMove(toParent: root)
+        defer {
+            controller.willMove(toParent: nil)
+            controller.view.removeFromSuperview()
+            controller.removeFromParent()
+        }
+        func collection(in view: UIView) -> IOSLibraryCollectionView? {
+            if let view = view as? IOSLibraryCollectionView { return view }
+            return view.subviews.lazy.compactMap { collection(in: $0) }.first
+        }
+        var found: IOSLibraryCollectionView?
+        guard await waitForUI("rendered note collection", until: {
+            found = collection(in: controller.view)
+            return found?.numberOfItems(inSection: 0) == host.result.notes.count && found?.visibleCells.isEmpty == false
+                && (!waitForMeasurement || (found?.collectionViewLayout as? IOSLibraryCollectionLayout)?.showsSkeleton == false)
+        }), let view = found, let layout = view.collectionViewLayout as? IOSLibraryCollectionLayout else { return false }
+        return try await check(view, layout)
+    }
+
+    private static func verifyLibraryViewport(_ host: NativeHost, folder: URL, view: IOSLibraryCollectionView,
+                                              layout: IOSLibraryCollectionLayout) async throws -> Bool {
+        let note = host.result.notes[75]
+        func scroll(to id: String) {
+            view.contentOffset.y = layout.frame(for: id)!.minY + 8 - view.adjustedContentInset.top
+            view.layoutIfNeeded()
+        }
+        func offset(of id: String) -> CGFloat? {
+            layout.frame(for: id).map { $0.minY - view.contentOffset.y - view.adjustedContentInset.top }
+        }
+        func kept(_ anchor: IOSLibraryScrollAnchor) -> Bool {
+            guard !host.loading, layout.ids.count == 100, let offset = offset(of: anchor.id) else { return false }
+            return abs(offset - anchor.offset) <= 2
+        }
+        scroll(to: note.id)
+        guard let anchor = view.readingAnchors().first, anchor.id == note.id else { return false }
+        let revision = host.revision
+        view.refreshControl?.sendActions(for: .valueChanged)
+        guard await waitForUI("deep viewport after refresh control", until: { host.revision > revision && kept(anchor) }) else { return false }
+
+        // Insert before the viewport, then scroll while the presenter's debounced refresh is pending.
+        let original = folder.appending(path: note.relativePath)
+        let inserted = "Inserted-during-reading.md"
+        scroll(to: host.result.notes[65].id)
+        try await changeLibraryFile(folder.appending(path: inserted), data: Data(contentsOf: original))
+        scroll(to: note.id)
+        guard await waitForUI("deep viewport after external insertion", until: {
+            host.result.notes.contains { $0.relativePath == inserted } && layout.ids == host.result.notes.map(\.id) && kept(anchor)
+        }) else { return false }
+        guard let neighbor = view.readingAnchors().dropFirst().first else { return false }
+        try await changeLibraryFile(original, data: nil)
+        guard await waitForUI("nearest surviving anchor after external deletion", until: {
+            !layout.ids.contains(note.id) && kept(neighbor)
+        }) else { return false }
+        print("NATIVE_SURFACE_PROBE_STAGE deep-refresh-anchors-complete")
+        guard let vault = host.vault, let status = host.status else { return false }
+        host.navigate(.home)
+        guard await waitForUI("cached home cards", until: { !host.loading && !view.visibleCells.isEmpty }) else { return false }
+        vault.startupReconciliation = Task { try await Task.sleep(for: .milliseconds(700)); return status }
+        host.homePinned = true
+        host.reloadCollectionSelection()
+        guard host.isAwaitingCollectionData, await waitForUI("skeleton replaces only the cards", until: {
+            layout.showsSkeleton && layout.ids.isEmpty && !view.visibleSupplementaryViews(ofKind: IOSLibraryCollectionLayout.header).isEmpty
+                && !view.visibleSupplementaryViews(ofKind: IOSLibraryCollectionLayout.skeleton).isEmpty
+        }), await waitForUI("empty pinned result", until: { !host.loading && host.collectionMatchesSelection && host.result.notes.isEmpty }) else { return false }
+        vault.startupReconciliation = nil
+        host.homePinned = false
+        host.reloadCollectionSelection()
+        let (stream, gate) = AsyncStream<Void>.makeStream()
+        vault.startupReconciliation = Task { for await _ in stream { break }; return status }
+        defer { gate.finish(); vault.startupReconciliation = nil }
+        host.navigate(.notes, keepNotesFilters: true)
+        host.selectNoteType("images")
+        host.navigate(.home)
+        host.navigate(.notes, keepNotesFilters: true)
+        guard host.isAwaitingCollectionData, await waitForUI("cold tab shows its own header and skeleton", until: {
+            !layout.home && layout.showsSkeleton && layout.ids.isEmpty && view.visibleCells.isEmpty
+        }) else { return false }
+        host.selectNoteType("links")
+        guard host.isAwaitingCollectionData, layout.showsSkeleton,
+              await verifyGridSkeletons(host, view: view, layout: layout) else { return false }
+        host.selectNoteType("all")
+        guard !host.isAwaitingCollectionData, host.collectionMatchesSelection,
+              await waitForUI("cached viewport ready", until: { !layout.showsSkeleton && !view.visibleCells.isEmpty }) else { return false }
+        print("NATIVE_SURFACE_PROBE_STAGE collection-placeholders-complete reduceMotion=\(UIAccessibility.isReduceMotionEnabled)")
+        return true
+    }
+
+    private static func verifyGridSkeletons(_ host: NativeHost, view: IOSLibraryCollectionView,
+                                            layout: IOSLibraryCollectionLayout) async -> Bool {
+        let previous = (host.layout, host.gridColumns, host.adaptiveGridHeight)
+        defer { (host.layout, host.gridColumns, host.adaptiveGridHeight) = previous }
+        let context = CIContext()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        host.layout = "cards"
+        host.adaptiveGridHeight = false
+        for mode in [IOSLibraryLayoutMode.singleColumn, .twoColumns(adaptive: false)] {
+            host.gridColumns = mode.columns
+            guard await waitForUI("skeleton matches \(mode) with a saved fixed height", until: {
+                view.layoutIfNeeded()
+                guard layout.mode == mode,
+                      let overlay = view.visibleSupplementaryViews(ofKind: IOSLibraryCollectionLayout.skeleton).first else { return false }
+                let bounds = overlay.bounds
+                guard bounds.width > 0, bounds.height > 0 else { return false }
+                let image = UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
+                    overlay.drawHierarchy(in: bounds, afterScreenUpdates: true)
+                }
+                guard let cgImage = image.cgImage else { return false }
+                let ink = CIImage(cgImage: cgImage)
+                func filled(_ x: CGFloat, _ y: CGFloat) -> Bool {
+                    let sample = CGRect(x: floor(x), y: ink.extent.height - 1 - floor(y), width: 1, height: 1)
+                    var pixel = [UInt8](repeating: 0, count: 4)
+                    context.render(ink, toBitmap: &pixel, rowBytes: 4, bounds: sample, format: .RGBA8, colorSpace: nil)
+                    return pixel[3] > 128
+                }
+                let width = layout.columnWidth, gap = mode.gap
+                let height: CGFloat
+                if mode == .singleColumn {
+                    guard let end = stride(from: CGFloat(1), to: min(width, bounds.height), by: 1)
+                        .first(where: { !filled(width / 2, $0) }) else { return false }
+                    height = end
+                } else {
+                    height = width
+                }
+                let y = min(height, bounds.height) / 2
+                guard filled(2, y), filled(bounds.width - 3, y),
+                      mode == .singleColumn || !filled(width + gap / 2, y) else { return false }
+                for top in stride(from: CGFloat.zero, to: bounds.height, by: height + gap) {
+                    guard filled(width / 2, (top + min(top + height, bounds.height)) / 2) else { return false }
+                    if top + height + gap < bounds.height && filled(width / 2, top + height + gap / 2) { return false }
+                }
+                return true
+            }) else { return false }
+        }
+        return true
+    }
+
+    private static func changeLibraryFile(_ url: URL, data: Data?) async throws {
+        try await Task.detached {
+            var coordinationError: NSError?
+            var fileError: Error?
+            NSFileCoordinator().coordinate(writingItemAt: url, options: data == nil ? .forDeleting : .forReplacing, error: &coordinationError) { target in
+                do {
+                    if let data { try data.write(to: target) }
+                    else { try FileManager.default.removeItem(at: target) }
+                } catch { fileError = error }
+            }
+            if let error = coordinationError ?? fileError { throw error }
+        }.value
+    }
+
+    // Hold a coordinated read until the test has observed the intermediate UI.
+    private static func holdFile(_ url: URL) async throws -> DispatchSemaphore {
+        let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            var error: NSError?
+            NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &error) { _ in
+                entered.signal()
+                _ = release.wait(timeout: .now() + 10)
+            }
+        }
+        let acquired = await withCheckedContinuation { continuation in
+            DispatchQueue.global().async { continuation.resume(returning: entered.wait(timeout: .now() + 5) == .success) }
+        }
+        guard acquired else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        return release
+    }
+
+    private static func verifyLatePortrait(_ host: NativeHost, folder: URL) async throws -> Bool {
+        guard let vault = host.vault, let cover = host.result.notes.first, let target = cover.indexedCardContent?.images.first,
+              let known = host.result.notes.dropFirst().first, let knownTarget = known.indexedCardContent?.images.first else { return false }
+        let size = CGSize(width: 90, height: 220)
+        let image = UIGraphicsImageRenderer(size: size).image { $0.fill(CGRect(origin: .zero, size: size)) }
+        let url = folder.appending(path: target)
+        guard let bytes = image.jpegData(compressionQuality: 0.8) else { return false }
+        try bytes.write(to: url)
+        try bytes.write(to: folder.appending(path: knownTarget))
+        guard await vault.cardImage(path: known.relativePath, target: knownTarget, revision: host.revision, priority: .userInitiated) != nil else { return false }
+        let release = try await holdFile(url)
+        defer { release.signal() }
+        let previous = (host.layout, host.gridColumns, host.adaptiveGridHeight)
+        defer { (host.layout, host.gridColumns, host.adaptiveGridHeight) = previous }
+        (host.layout, host.gridColumns, host.adaptiveGridHeight) = ("cards", 2, true)
+        return await withLibraryViewport(host, waitForMeasurement: false) { view, layout in
+            guard layout.showsSkeleton, vault.cachedCardImage(path: cover.relativePath, target: target) == nil else { return false }
+            release.signal()
+            guard await waitForUI("cold and cached portrait sizes", until: {
+                view.layoutIfNeeded()
+                return !layout.showsSkeleton && [cover, known].allSatisfy { note in
+                    guard let frame = layout.frame(for: note.id) else { return false }
+                    return abs(frame.height - frame.width * size.height / size.width) < 1
+                }
+            }) else { return false }
+            let visible = view.indexPathsForVisibleItems.map { layout.ids[$0.item] }
+            let frames = visible.map { layout.frame(for: $0) }
+            guard await waitForUI("late portrait decoded", until: { vault.cachedCardImage(path: cover.relativePath, target: target) != nil }) else { return false }
+            view.layoutIfNeeded()
+            return !layout.showsSkeleton && visible.map { layout.frame(for: $0) } == frames
+        }
+    }
+
+    private static func verifyAdaptiveCovers(_ host: NativeHost, folder: URL) async throws -> Bool {
+        let notes = Array(host.result.notes.dropFirst(2).prefix(4))
+        let sizes = [CGSize(width: 240, height: 60), CGSize(width: 120, height: 90), CGSize(width: 90, height: 150)]
+        guard let vault = host.vault, notes.count == 4 else { return false }
+        for (note, size) in zip(notes, sizes) {
+            guard let target = note.indexedCardContent?.images.first,
+                  vault.cachedCardImage(path: note.relativePath, target: target) == nil else { return false }
+            let image = UIGraphicsImageRenderer(size: size).image { $0.fill(CGRect(origin: .zero, size: size)) }
+            guard let bytes = image.jpegData(compressionQuality: 0.8) else { return false }
+            try bytes.write(to: folder.appending(path: target))
+        }
+        let previous = (host.layout, host.gridColumns, host.adaptiveGridHeight)
+        defer { (host.layout, host.gridColumns, host.adaptiveGridHeight) = previous }
+        host.layout = "cards"
+        host.adaptiveGridHeight = true
+        // The fourth note points to an absent image and must still be readable.
+        let expected: [CGFloat] = [9.0 / 16, 0.75, 150.0 / 90, 9.0 / 16]
+        for columns in [2, 1] {
+            host.gridColumns = columns
+            let matches = await withLibraryViewport(host) { view, layout in
+                let width = (view.bounds.width - 24 - CGFloat(columns - 1) * IOSLibraryView.twoColumnSpacing) / CGFloat(columns)
+                for (note, ratio) in zip(notes, expected) {
+                    guard let index = layout.ids.firstIndex(of: note.id) else { return false }
+                    view.scrollToItem(at: IndexPath(item: index, section: 0), at: .top, animated: false)
+                    guard await waitForUI("\(columns)-column cover at height/width \(ratio)", until: {
+                        view.layoutIfNeeded()
+                        guard !layout.showsSkeleton, let frame = layout.frame(for: note.id),
+                              view.cellForItem(at: IndexPath(item: index, section: 0)) != nil else { return false }
+                        return abs(frame.width - width) < 1 && abs(frame.height - width * ratio) < 1
+                    }) else { return false }
+                }
+                return true
+            }
+            if !matches { return false }
+        }
+        return true
+    }
+
+    private static func verifyFailedLibrarySwitch(_ host: NativeHost, folder: URL) async throws -> Bool {
+        guard let vault = host.vault else { return false }
+        let other = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let metadata = other.appending(path: ".memocard")
+        try FileManager.default.createDirectory(at: metadata, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: other) }
+        let manifest = metadata.appending(path: "vault.json")
+        try JSONSerialization.data(withJSONObject: ["formatVersion": 2, "vaultId": UUID().uuidString.lowercased()]).write(to: manifest)
+        let bookmark = try other.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+        let release = try await holdFile(manifest)
+        defer { release.signal() }
+        let switching = Task { await host.restore(bookmark, expected: UUID().uuidString) }
+        guard await waitForUI("opening second library", until: { host.isOpeningVault }) else { return false }
+        let before = host.revision
+        let name = "Added-while-switching.md"
+        try await changeLibraryFile(folder.appending(path: name), data: Data("New external note".utf8))
+        guard await waitForUI("original library observed external write", until: { vault.pendingFileChange != nil }) else { return false }
+        release.signal()
+        await switching.value
+        return await waitForUI("failed switch restores and refreshes the original reading window", until: {
+            host.vault === vault && host.quickFilter == "untagged" && host.collectionMatchesSelection && host.problem != nil
+                && host.revision > before && !host.loading && host.result.notes.count == 100 && host.result.notes.contains { $0.relativePath == name }
+        })
     }
 
     private static func verifyBodyFocusScheduling() async throws -> Bool {
@@ -421,7 +897,7 @@ enum NativeSurfaceSubscriptionProbe {
         let layout = IOSLibraryCollectionLayout()
         let view = UICollectionView(frame: CGRect(x: 0, y: 0, width: 390, height: 800), collectionViewLayout: layout)
         let ids = (0..<2_000).map(String.init)
-        func update(_ items: [String], mode: IOSLibraryLayoutMode = .grid(columns: 2, adaptive: true), inset: CGFloat = 0) {
+        func update(_ items: [String], mode: IOSLibraryLayoutMode = .twoColumns(adaptive: true), inset: CGFloat = 0) {
             layout.update(ids: items, changed: [], home: false, headerHeight: 60, footer: false,
                           mode: mode, listInset: inset, reset: false)
             layout.prepare()
@@ -432,8 +908,7 @@ enum NativeSurfaceSubscriptionProbe {
         precondition(layout.cards(in: view.bounds).map(\.indexPath.item) == [0, 1])
         update([])
         precondition(layout.cards(in: view.bounds).isEmpty)
-        for mode in [IOSLibraryLayoutMode.list, .grid(columns: 1, adaptive: false), .grid(columns: 1, adaptive: true),
-                     .grid(columns: 2, adaptive: false), .grid(columns: 2, adaptive: true)] {
+        for mode in [IOSLibraryLayoutMode.list, .singleColumn, .twoColumns(adaptive: false), .twoColumns(adaptive: true)] {
             let inset: CGFloat = mode == .list ? 8 : 0
             update(ids, mode: mode, inset: inset)
             let first = layout.frame(for: "0")!, second = layout.frame(for: "1")!

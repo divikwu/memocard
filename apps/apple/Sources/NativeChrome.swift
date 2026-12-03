@@ -457,6 +457,8 @@ private struct NativeMainChrome: View {
                                     NativeTabBar(colors: host.appearance.foreground, tabs: tabs, destinations: chrome.sections?.first(where: { $0.id == "destinations" })?.actions ?? []) {
                                         host.nativeAction(chrome, $0)
                                     }
+                                    // A glass tab bar captures both tint and accessibility when its controls are installed.
+                                    .id(tabs.map { $0.disabled == true })
                                     captureShortcut(capture, in: chrome)
                                 }
                             } else if !bottom.isEmpty {
@@ -671,8 +673,7 @@ private struct NativeTabBar: UIViewRepresentable {
         bar.unselectedItemTintColor = colors.secondaryIcon
         let coordinator = context.coordinator
         let old = coordinator.parent.tabs
-        // A glass tab bar can retain the disabled tint when an installed item becomes enabled.
-        let rebuild = tabs.map(\.id) != old.map(\.id) || bar.items?.map(\.isEnabled) != tabs.map { $0.disabled != true }
+        let rebuild = bar.items?.count != tabs.count || tabs.map(\.id) != old.map(\.id)
         let items = rebuild ? tabs.indices.map { UITabBarItem(title: nil, image: nil, tag: $0) } : (bar.items ?? [])
         for (index, item) in items.enumerated() {
             let tab = tabs[index]
@@ -681,12 +682,10 @@ private struct NativeTabBar: UIViewRepresentable {
                 item.image = tab.id == "destinations" ? Self.menuIcon(image) : image
             }
             item.isEnabled = tab.disabled != true
-        }
-        if rebuild { bar.items = items }
-        for (item, tab) in zip(items, tabs) {
             item.accessibilityIdentifier = "tab-" + tab.id
             item.accessibilityLabel = tab.id == "destinations" ? tab.title + "，切换页面" : tab.title
         }
+        if rebuild { bar.setItems(items, animated: false) }
         coordinator.parent = self
         let selected = tabs.firstIndex { $0.selected == true }.flatMap { bar.items?[$0] }
         if bar.selectedItem !== selected { bar.selectedItem = selected }
@@ -1288,13 +1287,15 @@ private struct NativeCollectionLayoutMenu: View {
                 .pickerStyle(.inline)
                 .labelsHidden()
             }
-            Menu("尺寸") {
-                Picker("尺寸", selection: $host.adaptiveGridHeight) {
-                    Text("固定高度").tag(false)
-                    Text("自适应高度").tag(true)
+            if host.gridColumns == 2 {
+                Menu("尺寸") {
+                    Picker("尺寸", selection: $host.adaptiveGridHeight) {
+                        Text("固定高度").tag(false)
+                        Text("自适应高度").tag(true)
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
                 }
-                .pickerStyle(.inline)
-                .labelsHidden()
             }
         }
     }
