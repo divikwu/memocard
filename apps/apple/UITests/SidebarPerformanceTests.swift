@@ -3809,6 +3809,9 @@ final class SidebarPerformanceTests: XCTestCase {
         add(preview)
         try XCTSkipUnless(app.buttons["quick-capture"].isEnabled, "Requires a connected vault.")
         XCTAssertTrue(search.isEnabled)
+        // Give both translucent tab buttons the same backdrop, independent of the QA vault's cards.
+        selectPhoneDestination("calendar")
+        XCTAssertTrue(app.staticTexts["日历视图即将推出。"].waitForExistence(timeout: 5))
         func glyphContrast(_ item: XCUIElement) throws -> Int {
             let image = try XCTUnwrap(item.screenshot().image.cgImage)
             let center = CGRect(x: image.width / 4, y: image.height / 4, width: image.width / 2, height: image.height / 2)
@@ -3822,6 +3825,7 @@ final class SidebarPerformanceTests: XCTestCase {
             return Int(tones[tones.count * 9 / 10]) - Int(tones[tones.count / 20])
         }
         XCTAssertEqual(try glyphContrast(search), try glyphContrast(tabs.buttons["tab-notes"]), accuracy: 5)
+        tabs.buttons["tab-home"].tap()
         let press = search.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         press.press(forDuration: 0.2, thenDragTo: press.withOffset(CGVector(dx: 0, dy: -80)))
         XCTAssertTrue(tabs.buttons["tab-home"].isSelected)
