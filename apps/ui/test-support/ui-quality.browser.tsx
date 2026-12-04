@@ -5,6 +5,7 @@ import type { Note, NoteProperties as Properties, PropertyLayout, TagPreferenceS
 import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogDescription, AlertDialogTitle, AlertDialogTrigger } from "@ui-sdk/react/alert-dialog";
 import { commands, page, server, userEvent } from "vitest/browser";
 import { act, cleanup, render, waitFor, within } from "@testing-library/react";
+import { waitForAnimations } from "./browser-animations";
 import { InputFocusFixture } from "./input-focus-fixture";
 import { ComponentDocs } from "../ui/ComponentDocs";
 import { ComponentDocsExample } from "../ui/ComponentDocsTemplate";
@@ -174,7 +175,7 @@ function expectPropertyCaretInsideCorners(input: HTMLElement) {
 // Geometry and focus assertions must run after the popup's opening and closing animations.
 async function settlePropertyPopup(popup: HTMLElement) {
   await expect.element(popup).not.toHaveAttribute("data-starting-style");
-  await expect.poll(() => popup.getAnimations().some(animation => animation.pending || animation.playState === "running")).toBe(false);
+  await waitForAnimations(popup);
 }
 
 async function dismissPropertyPopup(popup: HTMLElement, trigger?: HTMLElement) {
@@ -698,7 +699,7 @@ for (const close of ["pointer leave", "Escape", "click", "scroll"]) test(`delega
   const button = within(view.container).getByRole("button", { name: "yami" });
   await userEvent.hover(button);
   const tooltip = await within(document.body).findByRole("tooltip");
-  await Promise.all(tooltip.getAnimations().map(animation => animation.finished));
+  await waitForAnimations(tooltip);
   const positioner = tooltip;
   const width = tooltip.offsetWidth;
   const position = positioner.getBoundingClientRect().toJSON();
@@ -1458,8 +1459,6 @@ for (const mode of ["light", "dark"] as const) {
       // Wait for both the exit animation and focus restoration.
       if (menu) {
         await waitFor(() => expect(select.getAttribute("aria-expanded")).toBe("false"));
-        const popup = menu.closest<HTMLElement>('[data-slot="select-content"]')!;
-        await Promise.all(popup.getAnimations().map(animation => animation.finished));
         await expect.element(menu).not.toBeVisible();
         await expect.element(select).toHaveFocus();
       }
@@ -1789,7 +1788,7 @@ for (const mode of ["light", "dark"] as const) {
     for (const [trigger, surface] of [[card, card], [wrapper, wrapper.querySelector('[data-slot="card"]')!]]) {
       const restingSurfaceShadow = getComputedStyle(surface).boxShadow;
       await userEvent.hover(trigger);
-      await Promise.all(surface.getAnimations().map(animation => animation.finished));
+      await waitForAnimations(surface);
       await waitFor(() => {
         const actual = getComputedStyle(surface);
         expect(actual.transform).toBe(width >= 768 && scaleEnabled ? "matrix(1.02, 0, 0, 1.02, 0, 0)" : "none");
@@ -1802,7 +1801,7 @@ for (const mode of ["light", "dark"] as const) {
         else expect(actual.boxShadow).toBe(restingSurfaceShadow);
       });
       await userEvent.unhover(trigger);
-      await Promise.all(surface.getAnimations().map(animation => animation.finished));
+      await waitForAnimations(surface);
       await waitFor(() => {
         expect(getComputedStyle(surface).boxShadow).toBe(restingSurfaceShadow);
         const transform = getComputedStyle(surface).transform;
@@ -3234,7 +3233,7 @@ test("tag icon picker expands and collapses its controls as one panel", async ()
   expect(expanded.height).toBeLessThan(expanded.contentHeight);
   expect(expanded).toMatchObject({hasTabs: true, hasSearch: true});
   const panel = controls.getByRole("region", {name: "标签图标选项"});
-  await Promise.all(panel.getAnimations().map(animation => animation.finished));
+  await waitForAnimations(panel);
   expect(controls.getByRole("tab", {name: "Emoji", selected: true})).toBeVisible();
   const grid = controls.getByRole("group", {name: "Emoji"});
   expect(grid.querySelectorAll("button").length).toBeLessThan(150);
@@ -3995,7 +3994,7 @@ for (const mode of ["light", "dark"] as const) test(`settings groups share card 
       if (width === 522 || width === 1082) {
         const fontSize = canvas.getByRole("combobox", {name: "字号"});
         const summary = vaultSummary;
-        await Promise.all(summary.getAnimations({subtree: true}).map(animation => animation.finished));
+        await waitForAnimations(summary, {subtree: true});
         const arrow = fontSize.querySelector("svg")!;
         const selectBounds = fontSize.getBoundingClientRect();
         const summaryBounds = summary.getBoundingClientRect();
