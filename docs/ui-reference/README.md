@@ -22,5 +22,5 @@ AppSidebar 将官方团队菜单映射为笔记库、主要导航映射为笔记
 ## 验收入口
 
 - 正常应用：`http://127.0.0.1:5179/`
-- 开发验收：`http://127.0.0.1:5179/tests/ui-preview.html`（明确标识模拟数据，桥接只操作内存，不访问用户文件；不进入 Vite 生产构建）
+- 当前内存样本与启动方式见[状态预览](../../design/ui-preview.md)。
 - 详细结果：`UI_REBUILD_ACCEPTANCE.md`

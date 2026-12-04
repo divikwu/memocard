@@ -18,7 +18,7 @@ Compilation writes `apps/mcp/dist/index.js`, `server.js`, `native-client.js`, an
 
 Build and install the service with `pnpm build:service` and `pnpm install:service`, then start `MemoCardService.app`. In its menu, select the intended vault, choose **启用 MCP 读写…**, and export to a private local directory outside the vault, iCloud, and Git repositories. Use **复制 MCP 配置路径** to get the absolute `service-connection.json` path. Keep the menu-bar service running. **停用 MCP** revokes the service's write consent. The service's existing **登录时启动** setting is optional and is not changed automatically.
 
-The service keeps its own versioned write consent. Legacy read consent stays read-only. To switch from a retired Mac App connection, point Codex to the service’s `service-connection.json` after enabling MCP in its menu.
+The service stores versioned write consent. An existing read-only grant stays read-only until the user explicitly enables writes in the service menu.
 
 `memocard-service://configure-mcp` opens the same native configuration-folder picker as the menu action; it does not accept a path or token from the URL and does not grant writes without completing that picker.
 
@@ -120,7 +120,7 @@ pnpm test:service-mcp
 pnpm test:service-host
 ```
 
-Automated tests use **mocked TCP hosts** and the actual official SDK stdio client/server. They check tool discovery and calls, credential rotation, operation allow lists and write opt-in, deleted-note exclusion, strict configuration checks, malformed replies, split UTF-8, oversized frames, and the actual 15-second timeout. These tests are protocol verification; they are not proof of native sandbox permission, iCloud coordination, Mac UI, or iPhone behavior.
+Automated tests use **mocked TCP hosts** and the actual official SDK stdio client/server. They check tool discovery and calls, credential rotation, operation allow lists and write opt-in, deleted-note exclusion, strict configuration checks, malformed replies, split UTF-8, oversized frames, and the actual 15-second timeout. These tests are protocol verification; they are not proof of native sandbox permission, iCloud coordination, menu-bar interactions, or iPhone behavior.
 
 `test:service-host` additionally exercises the complete production service host and real `VaultStore` in isolated temporary vaults. It controls picker decisions and start scheduling, covers concurrent restore/enable and cancellation, and exits/relaunches native processes to verify persisted bookmarks, selected-vault recovery, independent write consent, credential rotation and subsequent writes. The SDK also exercises reversible deletion/restoration across vault changes and a fresh host process, stale active/archive hashes, duplicate identities, unsafe archive keys and preservation of unrelated notes. It is part of `test:service`; installed-app sandbox and native picker acceptance remain separate checks.
 

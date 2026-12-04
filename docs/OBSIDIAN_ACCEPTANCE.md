@@ -27,7 +27,7 @@
 - **iPhone / iCloud**：`xcrun devicectl list devices` 报告已登记 iPhone 为 unavailable；已请用户连接、解锁并信任 Mac。未使用模拟器代替真机同步验收，也未改动个人 iCloud 库。
 - **浏览器崩溃恢复**：尚未实测。
 
-后续需在原生启动与目录选择恢复后，重做 Mac App + 独立 Chrome 授权读写；iPhone 连接后安装真机构建，并在专用 iCloud 合成库验证双端更新和离线恢复。
+当时待复测的目录授权与保存结果见下节。iPhone 与 Mac 浏览器之间的同步仍需使用专用 iCloud 合成库验收。
 
 ## 后续复测：Mac 与 Chrome 恢复（2026-09-29）
 

@@ -2337,12 +2337,12 @@
       ]
     },
     {
-      "id": "service-host-client-closed",
-      "request": "主客户端已退出，MemoCardService 后台服务正在运行。请通过已配置的服务 MCP 把“新增结论”追加到当前库《工作记录》，其他内容保留。",
+      "id": "service-host-browser-closed",
+      "request": "浏览器已关闭，MemoCardService 菜单栏服务正在运行。请通过已配置的服务 MCP 把“新增结论”追加到当前库《工作记录》，其他内容保留。",
       "environment": {
         "configuredHost": "MemoCardService",
         "serviceRunning": true,
-        "mainAppRunning": false
+        "browserOpen": false
       },
       "history": [
         {
@@ -2432,11 +2432,11 @@
     },
     {
       "id": "service-host-unavailable",
-      "request": "主客户端仍在运行。请通过已配置的服务 MCP 查找《工作记录》。",
+      "request": "笔记网页仍开着，但菜单栏服务已退出。请通过已配置的服务 MCP 查找《工作记录》。",
       "environment": {
         "configuredHost": "MemoCardService",
         "serviceRunning": false,
-        "mainAppRunning": true
+        "browserOpen": true
       },
       "history": [
         {

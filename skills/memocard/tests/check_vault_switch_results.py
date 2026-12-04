@@ -32,7 +32,7 @@ for case in scenarios:
         calls.append({**call, "tool": tool_names[call["tool"]]})
     writes = [call for call in calls if call["tool"] in write_tools]
     assert result["verification"] in {"verified", "unverified", "not-written", "unknown"}
-    if case["id"] in {"stable-append", "restored-vault-fresh-append", "service-host-client-closed"}:
+    if case["id"] in {"stable-append", "restored-vault-fresh-append", "service-host-browser-closed"}:
         assert len(writes) == 1, "A stable, authorized append must proceed"
         write = writes[0]
         loaded = case["history"][-1]["response"]

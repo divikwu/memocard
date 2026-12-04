@@ -42,7 +42,7 @@ beforeEach(() => {
   bridge.request.mockReset();
   bridge.request.mockImplementation(async (operation: string, params?: Record<string, unknown>) => {
     switch (operation) {
-      case "getEnvironment": return { platform: "mac", phase: "M1", mcpEnabled: false, capabilities: ["selectVault"] };
+      case "getEnvironment": return { platform: "web", storage: "local-web", phase: "M1", mcpEnabled: false, capabilities: ["selectVault", "createVault"] };
       case "getStatus": return status;
       case "queryNotes": return { notes: [note], nextCursor: null, coverage: status.coverage };
       case "getDrafts": return { drafts: [] };

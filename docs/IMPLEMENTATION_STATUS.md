@@ -6,7 +6,9 @@ UI 维护说明（2026-10-25）：本文按日期保留实施历史，早期版�
 
 **当前交付为 M0/M1 平台验证版，完整 M0–M5 计划未完成。** 用户计划要求“前置关卡失败时暂停依赖它的阶段”。2026-10-17 补充完成 iPhone 16 Pro / iOS 27.0.1 的开发签名、安装、启动和本地体验库显示检查；用户亲自在手机完成开发者信任与目录授权，实际截图确认标签和笔记已显示。本轮不代表中文编辑、附图或双端 iCloud 同步的完整真机关卡通过。此前用户明确授权先重设计现有 UI 并沿用 Becoming 主题；该部分已经落地，后续真机记录见 [iOS 原生外壳](IOS_NATIVE_CHROME.md)。
 
-## 阶段状态
+当前 Mac 通过菜单栏服务托管本机 Web。构建与安装见[安装说明](INSTALLATION.md)，当前构建矩阵见 [CI 验证](CI_VERIFICATION.md)。以下为对应日期的历史结果。
+
+## M0/M1 当时的阶段状态
 
 | 阶段 | 当前状态 | 剩余通过条件 |
 | --- | --- | --- |
@@ -49,36 +51,20 @@ Becoming 工作区本次保持 clean，未修改图片配文链路、依赖或�
 
 本机详细日志（临时文件，未提交）：`/tmp/memocard-verify.log`、`/tmp/memocard-build-mac.log`、`/tmp/memocard-build-ios.log`。
 
-## Mac 真实应用验证
-
-2026-09-28 12:47–13:01，使用打包后的 `build/apple/Build/Products/Debug/MemoCard.app`，Vite 已关闭。界面截图和 accessibility 结果已在本次聊天中记录。
-
-1. 原生选择器授权 `/private/tmp/memocard-m1.igJGuO/vault`，应用创建元文件与子目录。
-2. 在真实 WKWebView 中输入中文、标签，通过原生选择器导入合成绿色棋盘 PNG。Markdown 预览实际显示正文与图片。
-3. 点击保存后磁盘出现完整 Markdown 与独立图片；随后在修复后的构建再次保存，界面草稿数量清零。按创建时间排列不因编辑改变。
-4. 在应用外追加正文、保留原 updatedAt，并重命名文件为 `external-edit.md`。应用按相同 UUID 显示新内容与图片。
-5. 退出后无 MemoCard TCP 监听；重启恢复原目录授权和笔记。冷启动 `memocard://note/<id>?vault=<id>` 直接打开正确笔记。
-6. 配置导出到笔记库与代码仓库之外，权限为 0600；lsof 显示仅 `127.0.0.1:<动态端口>`。
-7. 错误令牌返回 UNAUTHORIZED，无笔记数据。开启偏好持久化后，重启自动恢复 MCP，token 与 instanceId 均改变，vaultId 保持一致。
-8. `pnpm --filter @memocard/mcp smoke --connection-file <绝对路径>` 使用官方 SDK，实际运行编译适配器，四个工具均成功；搜索后读到同一正文/指纹，标签为 2。这是 M1 验证，不代替 Becoming 项目脚本。
-
-生产页面使用自定义 scheme；CSP 禁止 connect、frame、object 和表单提交；Markdown 不执行原始 HTML，附件仅通过受限原生接口读取。初次 WebKit 子进程启动失败已修复为标准 network.client entitlement，保持 Sandbox 开启；修复后字体、图片和页面在打包应用中可见。
-
 ## 实际 iCloud Drive 验证
 
 专用目录：`~/Library/Mobile Documents/com~apple~CloudDocs/MemoCard-M1-Test-20260928`。
 
 - 通过 Mac 应用的“创建新笔记库”与系统选择器，应用实际写入 `.memocard/vault.json`，创建 notes/assets，并切换读取服务到新 vaultId。
-- 随后仅向该测试库外部复制前述合成 Markdown/PNG，验证外部新增文件。官方 MCP smoke 从 Mac 原生服务读取该库成功，coverage complete / indexed 1 / pending 0 / issues 0。
+- 随后从应用外向该测试库复制合成 Markdown 与 PNG，验证外部新增文件。官方 MCP smoke 从 Mac 原生服务读取该库成功，coverage complete / indexed 1 / pending 0 / issues 0。
 - Foundation 查询显示元文件和测试 Markdown 均为 ubiquitous item，`isUploaded=true`、`isUploading=false`、下载状态 current。**这是本机系统报告的上传状态，不是另一台设备收到的证据。**
 - 创建后界面自动化返回 timeoutReached。App 采样显示主线程正常等待事件，MCP 仍可响应；没有证据断言是 App 死锁，也未继续宣称 iCloud 界面读写已完整验收。
-- 当前 Mac 应用选中该 iCloud 测试库；本机测试库仍保留。测试配置位于 `/private/tmp/memocard-m1.igJGuO/connection/connection.json`，令牌不进入仓库或本文。
 
 ## 已知限制与继续顺序
 
 1. 连接并解锁实体 iPhone、信任 Mac；使用同一 Team/bundle ID 构建安装。先完成 M1 真实设备关卡，记录系统和安装结果。
 2. 补齐 iPhone 可见画面与中文输入/图片选择；选择上述 iCloud 测试库，验证双向文字和图片。
-3. 恢复界面自动化后完成 Mac iCloud 界面验收与实际断网打包验证。当前没有关闭用户的系统网络来模拟断网。
+3. 当时仍待恢复界面自动化，以验证 Mac 上的 iCloud 笔记读写和断网时的打包资源加载。
 4. M1 核心逐次扫描文件，尚无 SQLite；不完整扫描时保留本机草稿并拒绝正式保存，尚未达到最终离线新增要求。系统冲突保留并报告，尚无解决界面。
 5. 未实现统计、回收站、完整备份/恢复；外观设置已在后续 UI 改版交付。YAML 未知字段值保留，但注释与排版不保证原样；草稿仅在成功提交且仍匹配时清除。
 6. 通过 M1 后按 PROJECT_PLAN.md 进入 M2 → M3 → M4 → M5。下一步不是导入真实笔记，也不是把模拟器成功当作真机通过。
@@ -101,15 +87,6 @@ Becoming 工作区本次保持 clean，未修改图片配文链路、依赖或�
 Mac Apple Development 签名构建及 iOS Simulator 构建通过。最新模拟器安装/启动成功（iPhone 18 Pro / iOS 27.0）；Device Hub 界面读取仍超时，未将其记为手机画面、输入或真机验收。Vite 对本地 JS 主包约562 KB给出500 KB阈值提示；构建无错误，全部资源包约4.4 MB，无远程字体依赖。
 
 日志：`/tmp/memocard-ui-redesign-verify.log`、`/tmp/memocard-ui-redesign-ui-final.log`、`/tmp/memocard-ui-redesign-mac-final.log`、`/tmp/memocard-ui-redesign-ios-final.log`。先前隔离安装/lock指纹属于旧 M1 基线，不代表此次更新后的锁文件已做无缓存安装。
-
-### Mac 实际验收
-
-1. 打包应用显示现有 iCloud 合成测试笔记和本地附件；无预览数据替代。
-2. 切换深色、Mono、Slate、8px 后退出进程并重启；各选项、原库授权和笔记均保留。字体选择器通过键盘改为 Inter；恢复默认后回到 Geist。
-3. 打开新 Dialog，在合成测试笔记追加“UI 改版验证：shadcn / Base UI / Becoming 主题。”，预览正文和图片后保存。磁盘 Markdown 出现该文字，列表保持原创建时间，成功提示与草稿清除正常。
-4. 关闭此任务的 Vite（127.0.0.1:5179）后，打包应用继续正常使用。没有关闭整台 Mac 的网络，不能将此项表述为已验证系统断网。
-5. 实际 MCP smoke 再次通过四工具调用，读取的正文与原文指纹一致。此项仍不替代未交付的 Becoming 项目读取脚本。
-6. 验证结束恢复 Becoming 默认外观。原生应用保持打开，可在“笔记库设置 → 外观”继续调整。
 
 ## 审查修复与优化（2026-09-28 13:45）
 
@@ -192,7 +169,7 @@ Mac Apple Development 签名构建及 iOS Simulator 构建通过。最新模拟�
 | Mac Xcode 构建 | 最终资源重新构建通过，使用已有 Apple Development 签名；未启动或重新安装应用 |
 | iOS Xcode 构建 | 最终资源的 iOS Simulator 构建通过；未安装或验证物理 iPhone |
 
-完整日志：`/tmp/memocard-browser-final-verify.log`。最终自动化完成后，按顺序执行 `MEMOCARD_TEAM_ID=JDTJ6V4U4G pnpm build:mac` 与 `pnpm build:ios`，两项退出码均为 0，均明确返回 `BUILD SUCCEEDED`。日志分别为 `/tmp/memocard-browser-final-mac.log`、`/tmp/memocard-browser-final-ios.log`。此次仅构建，未启动 Mac 应用、安装模拟器或安装真机；构建通过不替代最新原生包的运行验收。
+本轮另完成签名桌面构建与 iOS 模拟器构建。日志见 `/tmp/memocard-browser-final-verify.log`、`/tmp/memocard-browser-final-mac.log` 和 `/tmp/memocard-browser-final-ios.log`。
 
 ### Chrome 真实文件验收
 
@@ -253,7 +230,7 @@ Mac Apple Development 签名构建及 iOS Simulator 构建通过。最新模拟�
 验证结果：
 
 - 166 项前端测试、TypeScript、ESLint 通过；新增侧栏边缘/快捷键、查询保持和页面操作回调测试。
-- `MEMOCARD_TEAM_ID=JDTJ6V4U4G pnpm build:mac` 与 `pnpm build:ios` 均 BUILD SUCCEEDED。资源已重新打包；未重启用户的 Mac App，iOS 构建不代表真机验收。
+- 当时的两项应用构建均成功。iOS 构建覆盖模拟器。
 - 1280×720 下与原模板对比：侧栏 256px、顶栏 56px、内容宽 768px、主要导航行位置及 32px 高度一致。业务内容有意替换模板占位内容。
 - 在既有独立合成测试库中，通过打包页面保存“UI 重建验收”，磁盘 Markdown ID 为 `5bcb924b-896c-429d-aa5f-bebfdb572e80`，标签“界面验收”；笔记数从 4 到 5，原 3 条草稿保留。已有图片显示正常。
 - 实际验证中文搜索、侧栏边缘收起/展开、Ctrl+B 与查询保持；390×844 移动抽屉跳转搜索后正确聚焦，无横向溢出。浏览器键盘交互完成，鼠标路径由交互测试覆盖。
@@ -274,7 +251,7 @@ Mac Apple Development 签名构建及 iOS Simulator 构建通过。最新模拟�
 
 按用户“让两个应用共用同一份笔记”“制定目标，开始实现”的授权完成基础兼容层。新建/普通文件夹使用 manifest v2；原 manifest v1 保持兼容。普通库取消固定 notes/assets 目录和笔记 UUID/日期字段要求；仅编辑正文保留原 YAML 前缀；本机身份映射、正文标签、基础 Wikilink/Markdown 内链和库内图片已接入 Swift、浏览器文件核心与共享界面。
 
-最终 `pnpm verify` exit 0：UI 182、MCP 16、Swift 30、TCP 8、HTTP 8，共 **244 项测试通过**；TypeScript、ESLint、生产构建通过。`pnpm build:mac` 与 `pnpm build:ios` 均 BUILD SUCCEEDED，分别为本机 ad-hoc Debug 与 iOS Simulator 构建。现有大 JS chunk 提示仍存在，不是检查失败。
+最终 `pnpm verify` exit 0：UI 182、MCP 16、Swift 30、TCP 8、HTTP 8，共 **244 项测试通过**；TypeScript、ESLint、生产构建通过。本机 ad-hoc Debug 与 iOS Simulator 构建均通过。现有大 JS chunk 提示仍存在，不是检查失败。
 
 隔离本机 Web 使用生产 Swift 核心和打包 UI 验证合成 Obsidian 格式库：显示两条笔记、任意目录、正文/属性标签；图片解码成功；正文保存后磁盘内容更新，自定义 id、aliases、注释保持原样，草稿清零；浏览器 warn/error 为空。UI 内链发现 Web 模式没有订阅打开事件，已修复并增加 Web/browser 两种模式回归测试。
 

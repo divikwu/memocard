@@ -6,9 +6,9 @@ UI 维护补充（2026-10-25）：当前只有 Luma / Base UI 一套视图和 St
 
 本文件整体替换原 Web/PWA + 服务端 SQLite 方案，是唯一执行依据。实现进度与证据记录在 docs/IMPLEMENTATION_STATUS.md；未验收能力不能标为已交付。
 
-2026-09-28 历史授权：支持本机 Web 查看、新建、编辑笔记及图片，复用当前 React 界面和 Swift 文件核心。最初由 Mac 应用提供 loopback 服务；该宿主方式已被 2026-09-29 的统一菜单栏服务授权取代。文件存储和只读 MCP 边界不变，当前实现见 docs/LOCAL_WEB.md。
+2026-09-28 历史授权：支持本机 Web 查看、新建、编辑笔记及图片，复用当前 React 界面和 Swift 文件核心。本机 Web 自 2026-09-29 起由菜单栏服务统一托管。文件存储和只读 MCP 边界不变，当前实现见 docs/LOCAL_WEB.md。
 
-2026-09-28 后续授权（优先于上述 Web 边界）：实现独立浏览器客户端，桌面 Chrome / Edge 经 File System Access API 直接授权本机文件夹，创建、打开、切换 MemoCard 笔记库并读写 Markdown 和图片，不要求 Mac App 运行。继续共用 React 界面、文件格式和操作契约；目录句柄和草稿存于浏览器 IndexedDB，正文仍以文件为准。换电脑需先将笔记库同步到当地磁盘并单独授权。原有本机 Web 能力继续保留，但宿主已在 2026-09-29 统一为菜单栏服务。范围不包含公开部署、账户云同步、Service Worker 离线安装、浏览器 MCP 后台服务或不支持该 API 的浏览器兼容层。
+2026-09-28 后续授权（优先于上述 Web 边界）：实现独立浏览器客户端，桌面 Chrome / Edge 经 File System Access API 直接授权本机文件夹，创建、打开、切换 MemoCard 笔记库并读写 Markdown 和图片。继续共用 React 界面、文件格式和操作契约；目录句柄和草稿存于浏览器 IndexedDB，正文仍以文件为准。换电脑需先将笔记库同步到当地磁盘并单独授权。原有本机 Web 能力继续保留，但宿主已在 2026-09-29 统一为菜单栏服务。范围不包含公开部署、账户云同步、Service Worker 离线安装、浏览器 MCP 后台服务或不支持该 API 的浏览器兼容层。
 
 浏览器实现必须验证：空目录建库、原库重开、换库与取消、草稿恢复与隔离、带图保存、外部编辑哈希冲突、外部重命名与删除、不完整扫描、权限失效、分页和跨语言格式。浏览器无法使用 Apple 文件协调或读取 iCloud 系统冲突版本；保存使用暂存写流并在提交前再次核对内容指纹，不能宣称与外部应用之间有原子比较替换保证。此扩展不代表原 M2–M5 或真机同步关卡完成。
 
@@ -22,18 +22,18 @@ UI 维护补充（2026-10-25）：当前只有 Luma / Base UI 一套视图和 St
 
 2026-09-29 用户追加授权：菜单栏服务支持注册多个已授权笔记库，并在侧栏和菜单栏中提供 Obsidian 式 Vault 切换。单次只激活一个 Vault；每个 Vault 独立保存 security-scoped bookmark，切换继续轮换 session 与 generation，不合并索引、草稿或文件目录。现有单 bookmark 自动迁移到注册表。
 
-2026-09-29 用户追加授权：浏览器访问统一由 `MemoCardService.app` 提供。Mac App 不再创建第二个 loopback listener；设置页“在浏览器中打开”及兼容 URL `memocard://web` 只负责把 `memocard-service://open-web` 交给已安装的菜单栏服务。浏览器统一使用服务维护的多 Vault 列表、会话和端口生命周期；Mac App 原生界面、目录 bookmark 与只读 MCP 保持独立，本轮不增加 App Group 或跨进程状态同步。
+2026-09-29 用户追加授权：本机 Web 统一由 `MemoCardService.app` 托管。启动器通过 `memocard-service://open-web` 打开浏览器，服务管理已授权的笔记库、会话与监听端口。
 
-2026-12-01：退役混合实现的 Mac 桌面 App，由本机 Web 承接桌面工作流。待 Web 和 iOS 核心流程稳定后再启动原生 Mac 客户端。
+2026-12-01 起，Mac 上通过浏览器编辑笔记，菜单栏服务提供本机 Web 与 MCP。独立原生 Mac 客户端列为 Web 和 iOS 核心流程稳定后的规划。
 
 ## 1. 目标、范围与默认选择
 
-交付个人使用的 Mac + iPhone 笔记应用：Markdown 文件保存在用户选择的 iCloud Drive 文件夹，支持外部编辑、离线记录、搜索统计，并通过只读 MCP 供 Becoming 项目内脚本读取。
+在 Mac 浏览器和 iPhone 上提供个人笔记功能。Markdown 文件保存在用户选择的 iCloud Drive 文件夹，支持外部编辑、离线记录、搜索统计，并通过只读 MCP 供 Becoming 项目内脚本读取。
 
 | 项目 | 首版决定 |
 | --- | --- |
 | 使用范围 | 单人、单个笔记库；每台设备分别授权同一个目录 |
-| 客户端 | Mac、iPhone、独立桌面 Web（Chrome / Edge）及菜单栏服务本机 Web；PWA 离线安装、Android 后置 |
+| 客户端 | iPhone / iPad 原生客户端、独立 Web（Chrome / Edge）及菜单栏服务托管的本机 Web；PWA 离线安装、Android 后置 |
 | 内容 | Markdown 正文、图片、标签；不强制标题 |
 | 存储 | Markdown 与附件为主数据；SQLite 仅做本机可重建索引 |
 | 同步 | 系统 iCloud Drive；应用处理文件访问、状态、冲突与恢复 |
@@ -54,7 +54,7 @@ UI 维护补充（2026-10-25）：当前只有 Luma / Base UI 一套视图和 St
 | 模块 | 职责 |
 | --- | --- |
 | apps/ui | 两端共享 React 界面 |
-| apps/apple | Xcode 工程，Mac/iPhone 两个目标 |
+| apps/apple | Xcode 工程，应用目标为 `MemoCardiOS` 和 `MemoCardService` |
 | packages/native-core | 共享 Swift 文件访问、解析、索引、备份 |
 | packages/contracts | 接口、JSON 示例、跨语言契约测试 |
 | apps/mcp | Node MCP 协议适配 |
@@ -150,10 +150,10 @@ tags: ["工作", "想法"]
 
 ## 4. MCP 与 Becoming
 
-Mac 启用 App Sandbox。用户启用 MCP 后 NWListener 只绑定 127.0.0.1 系统分配端口，随机 token 的 TCP 只读接口。退出/禁用关闭 listener 和全部连接。无 App Groups、无公开 HTTP、无后台 helper。
+菜单栏服务启用 App Sandbox，通过本机回环地址提供经授权的 MCP 连接。用户在菜单中启用读写，停用或退出服务时关闭监听和已有连接。权限与工具清单见 [MCP 接入](docs/mcp.md)。
 
 - 用户选择库及 Git 仓库之外的配置目录并保存授权。
-- listener ready 后原子写 0600 connection.json：version/host/port/token/instanceId/vaultId。
+- 监听就绪后原子写入权限为 0600 的 `service-connection.json`，记录 version、host、port、token、instanceId 和 vaultId。
 - 启动/重新启用轮换 token；Node 每次连接重读配置。发布失败不标就绪，失效明确报错。
 - 内部 NDJSON 正确缓冲分段 UTF8/多消息，限制长度和超时，先鉴权后返回数据；日志无 token 和正文。
 - 官方 TypeScript MCP SDK，锁版本。stdout 只有协议，日志 stderr。

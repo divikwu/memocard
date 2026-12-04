@@ -131,6 +131,7 @@ test('default SDK client receives large-result errors and bounded escaped result
   const oversized = await client.callTool({ name: 'get_note', arguments: { id: note.id } }) as CallToolResult;
   assert.equal(oversized.isError, true);
   assert.match(JSON.stringify(oversized), /RESPONSE_TOO_LARGE/);
+  assert.match(JSON.stringify(oversized), /local Web/);
   assert.ok(Buffer.byteLength(JSON.stringify(oversized)) < 1024);
   assert.deepEqual((await client.callTool({ name: 'get_status', arguments: {} })).structuredContent, { ...status, binding: { vaultId: f.config.vaultId, instanceId: f.config.instanceId } });
 

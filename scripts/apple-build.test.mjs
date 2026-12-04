@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, delimiter } from 'node:path';
 
@@ -80,6 +80,7 @@ test('project verification rejects missing, changed, and retired schemes without
   const service = join(schemes, 'MemoCardService.xcscheme');
   const retired = join(schemes, 'MemoCardMac.xcscheme');
   assert.equal(run().status, 0);
+  assert.deepEqual((await readdir(schemes)).sort(), ['MemoCardService.xcscheme', 'MemoCardiOS.xcscheme']);
   assert.equal(run('--check').status, 0);
 
   await writeFile(ios, 'stale iOS scheme');

@@ -38,7 +38,7 @@ test('quick capture keeps successful images in order when one file in a mixed DN
     await page.addInitScript(() => {
       window.showDirectoryPicker = () => navigator.storage.getDirectory();
       Object.defineProperty(window, 'webkit', { value: { messageHandlers: { memocard: {
-        postMessage() { throw new Error('The retired desktop bridge should not receive browser operations'); },
+        postMessage() { throw new Error('File-backed Web must use the browser transport'); },
       } } } });
     });
     await page.goto(baseURL + '/#/home');
@@ -265,7 +265,7 @@ test('refresh and layout switches keep the note toolbar and first row in place',
         await page.route(baseURL + '/api/bridge', async route => {
           const { operation } = route.request().postDataJSON();
           let data;
-          if (operation === 'getEnvironment') data = { platform: 'mac', storage: 'local-web', capabilities };
+          if (operation === 'getEnvironment') data = { platform: 'web', storage: 'local-web', capabilities };
           else if (operation === 'getStatus') data = { connected: true, vaultId: 'test', vaultName: 'Test', capabilities, coverage };
           else {
             assert.equal(operation, 'queryNotes');
@@ -346,7 +346,7 @@ for (const view of ['settings', 'trash']) {
             const { operation } = route.request().postDataJSON();
             const capabilities = ['getEnvironment', 'getStatus', 'getTrash', 'restoreNote', 'permanentlyDeleteNote'];
             let data;
-            if (operation === 'getEnvironment') data = { platform: 'mac', storage: 'local-web', capabilities };
+            if (operation === 'getEnvironment') data = { platform: 'web', storage: 'local-web', capabilities };
             else if (operation === 'getStatus') {
               await vault.promise;
               data = { connected, ...(connected && { vaultId: 'refresh', vaultName: 'Refresh' }), capabilities, coverage: { complete: true, indexed: 0, pending: 0, issues: 0 } };
@@ -503,7 +503,7 @@ async function serveLinkedNote(page, authentication = Promise.resolve(), saveNot
     sourceUrl: `memocard://note/${id}?vault=${vaultId}` };
   const replies = {
     getStatus: { connected: true, vaultId, vaultName: 'QA vault', capabilities, coverage },
-    getEnvironment: { platform: 'mac', storage: 'local-web', capabilities },
+    getEnvironment: { platform: 'web', storage: 'local-web', capabilities },
     getNote: note,
     getDrafts: { drafts: [] },
     queryNotes: { notes: [note], nextCursor: null, coverage },
@@ -703,7 +703,7 @@ for (const [interfaceTheme, oldBuild] of [['classic', true], ['minimal', true], 
         if (!classic) return route.fulfill({ status: 401, json: {} });
         const { operation } = route.request().postDataJSON();
         const capabilities = ['getStatus', 'getEnvironment'];
-        const data = operation === 'getEnvironment' ? { platform: 'mac', storage: 'local-web', capabilities }
+        const data = operation === 'getEnvironment' ? { platform: 'web', storage: 'local-web', capabilities }
           : { connected: false, capabilities, coverage: { complete: true, indexed: 0, pending: 0, issues: 0 } };
         assert.ok(capabilities.includes(operation), operation);
         return route.fulfill({ json: { ok: true, data } });
@@ -825,7 +825,7 @@ for (const [engine, width] of [[chromium, 1440], [webkit, 390]]) {
         await page.getByText('Persisted through the default UI. migrationproof', { exact: true }).waitFor();
       } else {
         await page.getByRole('heading', { name: '选择笔记库', exact: true }).waitFor();
-        await page.getByText('请在 MemoCard App 中打开笔记库。', { exact: true }).waitFor();
+        await page.getByText(/iPhone 和 iPad 可使用记忆卡 App/).waitFor();
         await page.getByRole('button', { name: '页面操作', exact: true }).click();
         await page.getByRole('menuitem', { name: '设置', exact: true }).click();
         await page.getByRole('heading', { name: '外观', exact: true }).waitFor();

@@ -10,7 +10,9 @@ import "../styles.css";
 
 const scenario = getScenario(new URLSearchParams(location.search).get("scenario"));
 const route = ["theme-storage-error", "font-error"].includes(scenario.id) ? "#/settings" : scenario.detail ? `#/notes/${noteId}` : "#/notes";
-history.replaceState(null, "", `${location.pathname}${location.search}${route}`);
+if (scenario.id !== "gallery" || !location.hash.startsWith("#/notes/")) {
+  history.replaceState(null, "", `${location.pathname}${location.search}${route}`);
+}
 document.addEventListener("click", event => {
   const target = event.target instanceof Element ? event.target.closest("a,button") : null;
   if (target instanceof HTMLAnchorElement) event.preventDefault();
