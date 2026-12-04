@@ -1,6 +1,6 @@
 # iOS 原生客户端
 
-iOS 17 起支持 iPhone 和 iPad。应用从 `MemoCardApp` 进入原生 `NativeChrome`，由 `IOSWorkspace` 管理笔记库、导航与查询，由 `IOSEditSession` 管理打开的文档。Xcode 的 iOS target 只编译原生客户端和共享文件核心，`pnpm build:ios` 可独立构建。Mac 的网页宿主继续使用原来的构建入口。
+iOS 17 起支持 iPhone 和 iPad。应用从 `MemoCardApp` 进入原生 `NativeChrome`，由 `IOSWorkspace` 管理笔记库、导航与查询，由 `IOSEditSession` 管理打开的文档。Xcode 的 iOS target 只编译原生客户端和共享文件核心，`pnpm build:ios` 可独立构建。Mac 通过菜单栏服务提供本机 Web，构建入口为 `pnpm build:service`。
 
 ## 各端功能对照
 
@@ -32,7 +32,7 @@ iOS 17 起支持 iPhone 和 iPad。应用从 `MemoCardApp` 进入原生 `NativeC
 - 设置笔记属性、固定到主页、删除、预览回收记录、恢复并按写入的标签找到笔记。
 - 系统相册选择图片、写入相对引用、在阅读模式打开大图。快速记录保留草稿后终止应用，重启读回输入。
 
-此次分批复测的 15 个 iPhone 功能场景均已通过。Swift 核心 156 项测试通过，Mac 宿主回归和原生表面订阅探针通过。Release 模拟器包的 arm64 与 x86_64 可执行文件均声明最低 iOS 17.0。检查包内容及动态链接后确认其中没有网页资源、WebKit 或 JavaScriptCore。
+此次分批复测的 15 个 iPhone 功能场景均已通过。Swift 核心 156 项测试通过，原生表面订阅探针通过。Release 模拟器包的 arm64 与 x86_64 可执行文件均声明最低 iOS 17.0。检查包内容及动态链接后确认其中没有网页资源、WebKit 或 JavaScriptCore。
 
 复测用笔记库包含 32 个名为 `Field note 00.md` 至 `Field note 31.md` 的文件，每个文件带有 YAML 标签 `field`、`topic0` 至 `topic31` 中的对应项，以及文本属性 `project`。可在专用模拟器的应用 Documents 下建立这个文件夹，用系统文件选择器打开；图片场景可用 `xcrun simctl addmedia` 加入一张测试图片。写入场景通过页面操作创建独立笔记。模拟器结果涵盖本机流程；实体设备、iOS 17 运行时及跨设备 iCloud 同步另需验证。
 

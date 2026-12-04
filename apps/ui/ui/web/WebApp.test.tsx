@@ -597,14 +597,14 @@ it.each([false, true])("shows the mobile folder guide with the available actions
   expect(screen.queryByRole("button", { name: "新建笔记库" }) !== null).toBe(!unsupported);
   expect(screen.queryByRole("button", { name: "打开已有笔记库" }) !== null).toBe(!unsupported);
   expect(screen.queryByText("仅访问所选文件夹") !== null).toBe(!unsupported);
-  expect(screen.getByText(unsupported ? "请在 MemoCard App 中打开笔记库。" : "新建时请选择空文件夹。")).toBeTruthy();
+  expect(screen.getByText(unsupported ? /iPhone 和 iPad 可使用记忆卡 App/ : "新建时请选择空文件夹。")).toBeTruthy();
 });
 
 it("keeps the local-service instructions without a folder-permission hint in unsupported browsers", async () => {
   setStorybookClientMode("browser");
   await mount("unsupported");
-  await screen.findByRole("heading", { level: 2, name: "通过本机服务连接笔记库" });
-  expect(screen.getByText("此浏览器无法直接读写文件夹。请从 MemoCard 菜单栏打开，或使用 memocard serve。")).toBeDefined();
+  await screen.findByRole("heading", { level: 2, name: "当前浏览器无法打开笔记库" });
+  expect(screen.getByText(/桌面版 Chrome 或 Edge.*Mac.*菜单栏选择「打开 Web」/)).toBeDefined();
   expect(screen.queryByText("只访问你授权的文件夹")).toBeNull();
 });
 

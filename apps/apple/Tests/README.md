@@ -12,7 +12,7 @@ Coverage includes half-closed streams containing multiple frames, split multibyt
 
 Configuration is exchanged via a temporary `0600` file. The harness prints only `READY`, never credentials or request content; test directories and processes are cleaned up afterward.
 
-These tests verify the production native TCP server with an in-memory handler. They do not verify the Mac app's sandbox, picker, vault storage, WebView bridge, iCloud, or iPhone. Use the application MCP smoke separately for the real vault read path.
+These tests exercise the production TCP server with an in-memory handler. The service-host suite covers the real vault read path. To verify an installed menu-bar service and its directory authorization, run the [MCP smoke test](../../../docs/mcp.md#verification-and-limits).
 
 ## Background service host MCP
 

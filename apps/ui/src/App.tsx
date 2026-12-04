@@ -592,7 +592,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
   const localWebReconnectRequired = isLocalWeb && ["BRIDGE_UNAVAILABLE", "WEB_UNAUTHORIZED"].includes(bridgeErrorCode(error) ?? "");
   const retryableError = bridgeErrorRetryable(error) ?? true;
   const chooseAllowed = capabilities.has("selectVault");
-  const createAllowed = chooseAllowed && (environment?.platform === "mac" || capabilities.has("createVault"));
+  const createAllowed = chooseAllowed && capabilities.has("createVault");
   const needsPermission = isBrowserVault && capabilities.has("reauthorizeVault");
   const unsupportedBrowser = isBrowserVault && environment !== null && !chooseAllowed;
   const vaultStatusText = isLocalWeb && !webConnected ? "等待连接本机服务" : needsPermission ? "需要重新授权" : !status?.connected ? "尚未连接"

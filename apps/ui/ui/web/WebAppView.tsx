@@ -188,15 +188,16 @@ function WorkspaceContent({ state: s, heading }: { state: AppViewState; heading?
   </WorkspaceEmpty></>;
   if (s.listTimeout === "initial") return <>{pageHeading}<WorkspaceEmpty role="alert" connection title="笔记加载超时" description="暂时无法读取笔记列表，请重试。"><Button onClick={s.onRefresh} disabled={s.refreshingPages || s.switchingVault}>重试</Button></WorkspaceEmpty></>;
   if (!s.loading && !s.status?.connected && !(s.view === "tags" ? s.sidebar.tags : s.collection.notes).length) {
+    const unsupportedHelp = "此浏览器无法直接读写文件夹。请使用桌面版 Chrome 或 Edge。Mac 也可从记忆卡菜单栏选择「打开 Web」，iPhone 和 iPad 可使用记忆卡 App。";
     const open = <Button variant="raised" disabled={!s.sidebar.canChooseVault || s.working} onClick={() => s.sidebar.onSelectVault(false)}><FolderIcon aria-hidden="true" />打开已有笔记库</Button>;
     const actions = !s.unsupportedBrowser && <>{s.sidebar.canCreateVault && <CreateButton disabled={s.working} onClick={() => s.sidebar.onSelectVault(true)}>{s.isMobile ? "新建笔记库" : "创建笔记库"}</CreateButton>}{open}</>;
     if (s.isMobile) {
       if (s.view === "tags" && !s.unsupportedBrowser) return <>{pageHeading}<MobileEmptyState kind="plug" title="连接笔记库后查看标签" description="打开笔记库即可查看标签和群组。">{open}</MobileEmptyState></>;
       return <>{pageHeading}<MobileEmptyState kind="plug" title="选择笔记库"
-        description={s.unsupportedBrowser ? "请在 MemoCard App 中打开笔记库。" : "新建时请选择空文件夹。"}
+        description={s.unsupportedBrowser ? unsupportedHelp : "新建时请选择空文件夹。"}
         footer={actions ? "仅访问所选文件夹" : undefined}>{actions}</MobileEmptyState></>;
     }
-    return <>{pageHeading}<WorkspaceEmpty guide title={s.unsupportedBrowser ? "通过本机服务连接笔记库" : "打开你的笔记文件夹"} description={s.unsupportedBrowser ? "此浏览器无法直接读写文件夹。请从 MemoCard 菜单栏打开，或使用 memocard serve。" : s.nativeChrome ? "在「文件」中选择已有的笔记文件夹。使用 iCloud Drive 时，请先确认笔记库已同步到此设备。" : "打开已有的 Markdown / Obsidian 文件夹，或创建一个新笔记库。内容保存在你授权的文件夹中。"}>
+    return <>{pageHeading}<WorkspaceEmpty guide title={s.unsupportedBrowser ? "当前浏览器无法打开笔记库" : "打开你的笔记文件夹"} description={s.unsupportedBrowser ? unsupportedHelp : s.nativeChrome ? "在「文件」中选择已有的笔记文件夹。使用 iCloud Drive 时，请先确认笔记库已同步到此设备。" : "打开已有的 Markdown / Obsidian 文件夹，或创建一个新笔记库。内容保存在你授权的文件夹中。"}>
       {actions && <div className="web-workspace-actions">{actions}</div>}
     </WorkspaceEmpty></>;
   }

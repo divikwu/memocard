@@ -70,7 +70,7 @@ export function createMemoCardServer(connectionFile: string): McpServer {
       }
       const reply: CallToolResult = { content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data as Record<string, unknown> };
       if (Buffer.byteLength(JSON.stringify(reply)) > MAX_TOOL_RESULT_BYTES) {
-        throw new BridgeFailure('RESPONSE_TOO_LARGE', 'The encoded MCP result exceeds 8 MiB. Narrow the search or open the note in the Mac app.');
+        throw new BridgeFailure('RESPONSE_TOO_LARGE', 'The encoded MCP result exceeds 8 MiB. Narrow the search or open the note in local Web.');
       }
       return reply;
     } catch (error) {
@@ -96,7 +96,7 @@ export function createMemoCardServer(connectionFile: string): McpServer {
     return call('queryNotes', params, pageSchema);
   });
   server.registerTool('get_note', {
-    description: 'Read one active MemoCard note by ID, including its source URL for citations. Deleted notes are unavailable. Encoded results over 8 MiB return RESPONSE_TOO_LARGE; open those notes in the Mac app.',
+    description: 'Read one active MemoCard note by ID, including its source URL for citations. Deleted notes are unavailable. Encoded results over 8 MiB return RESPONSE_TOO_LARGE; open those notes in local Web.',
     inputSchema: z.strictObject({ id: z.string().min(1).max(128) }), outputSchema: noteSchema, annotations,
   }, params => call('getNote', params, noteSchema));
   server.registerTool('list_tags', {

@@ -224,7 +224,7 @@ export async function requestNativeWithBinding(
         finish(error instanceof BridgeFailure ? error : new BridgeFailure('PROTOCOL_ERROR', 'Invalid native response.'));
       }
     });
-    socket.once('error', () => finish(new BridgeFailure('HOST_UNAVAILABLE', 'Cannot connect to MemoCard. Start the configured background service or Mac app and enable MCP.', true)));
+    socket.once('error', () => finish(new BridgeFailure('HOST_UNAVAILABLE', 'Cannot connect to MemoCard. Start MemoCardService and enable MCP in its menu.', true)));
     socket.once('end', () => finish(new BridgeFailure('PROTOCOL_ERROR', 'Native connection ended before a complete reply.')));
     socket.once('close', () => finish(new BridgeFailure('HOST_UNAVAILABLE', 'Native connection closed before a complete reply.', true)));
   });

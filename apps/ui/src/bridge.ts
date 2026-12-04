@@ -20,18 +20,21 @@ export class BridgeFailure extends Error {
 }
 
 function readReply<T>(reply: unknown): T {
-  if (!reply || typeof reply !== "object" || !("ok" in reply) || typeof reply.ok !== "boolean") {
-    throw new BridgeFailure("INVALID_RESPONSE", "无法识别 App 的响应，请重新打开应用。");
-  }
-  const response = reply as BridgeResponse<T>;
-  if (!response.ok) {
-    if (!response.error || typeof response.error.code !== "string" || typeof response.error.message !== "string") {
-      throw new BridgeFailure("INVALID_RESPONSE", "App 返回了不完整的错误信息。");
+  if (reply && typeof reply === "object" && "ok" in reply) {
+    const response = reply as BridgeResponse<T>;
+    if (response.ok === true && "data" in response) return response.data;
+    if (response.ok === false && typeof response.error?.code === "string" && typeof response.error.message === "string") {
+      throw new BridgeFailure(response.error.code, response.error.message, response.error.retryable === true);
     }
-    throw new BridgeFailure(response.error.code, response.error.message, response.error.retryable === true);
   }
-  if (!("data" in reply)) throw new BridgeFailure("INVALID_RESPONSE", "App 未返回操作结果。");
-  return response.data;
+  throw new BridgeFailure("INVALID_RESPONSE", "操作响应无效，请保留编辑内容后重试。");
+}
+
+function openBrowserLink(value: unknown) {
+  const url = typeof value === "string" ? externalUrl(value) : null;
+  if (!url) throw new BridgeFailure("INVALID_ARGUMENT", "这个链接无法打开。");
+  window.open(url, "_blank", "noopener,noreferrer");
+  return { ok: true, data: {} };
 }
 
 export function createBridge(transport?: Transport, timeoutMs = 15_000) {
@@ -50,7 +53,7 @@ export function createBridge(transport?: Transport, timeoutMs = 15_000) {
       return readReply<T>(reply);
     } catch (error) {
       if (error instanceof BridgeFailure) throw error;
-      throw new BridgeFailure("BRIDGE_UNAVAILABLE", "与 App 的连接暂时中断，请保留内容并重试。", true);
+      throw new BridgeFailure("BRIDGE_UNAVAILABLE", "连接暂时中断，请保留编辑内容后重试。", true);
     } finally {
       if (timer) clearTimeout(timer);
     }
@@ -63,12 +66,7 @@ export const request = createBridge(isLocalWeb ? createWebTransport() : isBrowse
 
 export function createBrowserFileTransport(transport: Transport = browserTransport!): Transport {
   return async (message) => {
-    if (message.operation === "openExternal") {
-      const url = typeof message.params.url === "string" ? externalUrl(message.params.url) : null;
-      if (!url) throw new BridgeFailure("INVALID_ARGUMENT", "这个链接无法打开。");
-      window.open(url, "_blank", "noopener,noreferrer");
-      return { ok: true, data: {} };
-    }
+    if (message.operation === "openExternal") return openBrowserLink(message.params.url);
     if (message.operation === "pickImage") {
       return pickWebImages(message.params.multiple === true, async file => {
         const payload = /\.dng$/i.test(file.name) ? { file } : { base64: await imageBase64(file) };
@@ -115,12 +113,7 @@ export function createWebTransport(fetcher: typeof fetch = fetch): Transport {
       });
     }
     await session;
-    if (message.operation === "openExternal") {
-      const url = typeof message.params.url === "string" ? externalUrl(message.params.url) : null;
-      if (!url) throw new BridgeFailure("INVALID_ARGUMENT", "这个链接无法打开。");
-      window.open(url, "_blank", "noopener,noreferrer");
-      return { ok: true, data: {} };
-    }
+    if (message.operation === "openExternal") return openBrowserLink(message.params.url);
     if (message.operation === "pickImage") {
       return pickWebImages(message.params.multiple === true, async file => {
         if (/\.dng$/i.test(file.name)) return post("/api/dng", message.params, file);
@@ -174,7 +167,7 @@ export { errorMessage } from "./error-messages";
 export type StorageMode = "native" | "local-web" | "browser";
 export type SelectVaultResult = { cancelled: true; diagnostic?: string } | { reconnectUrl: string } | { vaultId: string; vaultBinding?: string };
 export type RegisteredVault = { vaultId: string; name: string; active: boolean };
-export type Environment = { platform: "mac" | "ios" | "web"; phase: string; storage: StorageMode; mcpEnabled: boolean; mcpWritesEnabled?: boolean; webEnabled?: boolean; capabilities: string[]; vaultBinding?: string };
+export type Environment = { platform: "ios" | "web"; phase: string; storage: StorageMode; mcpEnabled: boolean; mcpWritesEnabled?: boolean; webEnabled?: boolean; capabilities: string[]; vaultBinding?: string };
 export function reconnectVault(url: string, location: Pick<Location, "replace" | "reload"> = window.location): void {
   location.replace(url);
   // A same-origin reconnect only changes the hash, so force a document reload to

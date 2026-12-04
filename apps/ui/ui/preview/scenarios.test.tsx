@@ -57,7 +57,7 @@ async function show(id: string) {
 
 it("retains every shared scenario identity while providing instructions for the new view", () => {
   expect(scenarios.map(scenario => scenario.id)).toEqual(sharedScenarios.map(scenario => scenario.id));
-  expect(new Set(scenarios.map(scenario => scenario.id)).size).toBe(56);
+  expect(new Set(scenarios.map(scenario => scenario.id)).size).toBe(58);
   expect(scenarios.filter(scenario => scenario.group === "空状态")).toHaveLength(9);
   expect(getScenario("date-invalid").instructions).toContain("MM/DD/YYYY");
 });
@@ -66,7 +66,7 @@ it.each([
   ["disconnected", "需要重新连接本机服务"],
   ["unauthorized", "需要重新连接本机服务"],
   ["permission", "需要文件夹访问权限"],
-  ["unsupported", "通过本机服务连接笔记库"],
+  ["unsupported", "当前浏览器无法打开笔记库"],
   ["detail-error", "无法打开笔记"],
   ["detail-missing", "笔记不存在"],
   ["timeout", "笔记加载超时"],
@@ -263,7 +263,10 @@ it("requires a real delete confirmation and changes only the current in-memory f
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   expect(fixture.snapshot().properties.properties.map(property => property.name)).toEqual(["日期", "阶段"]);
   expect(screen.queryByRole("button", { name: "编辑属性 摘要" })).toBeNull();
-  expect(fixture.snapshot().notes).toEqual(original.notes);
+  const saved = fixture.snapshot().notes[0];
+  expect(saved.contentHash).not.toBe(original.notes[0].contentHash);
+  expect(fixture.snapshot().properties.contentHash).toBe(saved.contentHash);
+  expect(fixture.snapshot().notes).toEqual([{ ...original.notes[0], contentHash: saved.contentHash }]);
   expect(untouched.snapshot()).toEqual(secondOriginal);
 });
 

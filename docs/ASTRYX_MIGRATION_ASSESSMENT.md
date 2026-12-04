@@ -8,7 +8,7 @@
 
 ## 已取消迁移方案的范围
 
-Web、H5、本机 Web、macOS WebView 和 iOS 内嵌 Web 采用同一套 Astryx 组件与主题。通用颜色、排版角色、间距、圆角、阴影、焦点和状态语义以 Astryx 为上游；MemoCard 的业务扩展在项目主题中明确维护。
+该方案曾计划让各个 Web 入口共用一套 Astryx 组件与主题。通用颜色、排版角色、间距、圆角、阴影、焦点和状态语义以 Astryx 为上游；MemoCard 的业务扩展在项目主题中明确维护。
 
 SwiftUI/UIKit 的系统导航、键盘、安全区、文件选择和系统菜单继续使用平台 API。Astryx 提供 React Web 组件，不提供可以直接替换这些控件的 SwiftUI/UIKit 组件。自定义原生界面共享必要的已解析颜色、品牌资源和产品尺寸。
 
@@ -89,7 +89,7 @@ Astryx 的浏览器文档将 Safari 26+ 列为完整表现层级，较旧支持�
 
 浏览器支持表的 Safari 17+ 不能理解为 iOS 17.0 拥有所有主题能力。WebKit 在 Safari 17.5 才加入 `light-dark()`，在 Safari 26.0 加入 CSS anchor positioning。具体使用的定位语法仍需要在目标 WebKit 中验证。[Safari 17.5](https://webkit.org/blog/15383/webkit-features-in-safari-17-5/)、[Safari 26.0](https://webkit.org/blog/17333/webkit-features-in-safari-26-0/)
 
-macOS 的独立 Safari 版本与嵌入式 WKWebView 验收不是同一个结果。必须在目标 macOS/iOS 的 App 内测试菜单、子菜单、对话框、底部抽屉、滚动边缘与键盘遮挡。
+当时的方案要求分别在 Safari 与嵌入式 WKWebView 中验证菜单、对话框、底部抽屉、滚动边缘与键盘遮挡。现行 Web 和原生界面的归属见[组件归属](../design/component-ownership.md)。
 
 ### token 应按角色映射
 

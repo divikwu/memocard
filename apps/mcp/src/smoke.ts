@@ -9,7 +9,7 @@ import { bindingSchema, type ConnectionBinding } from './native-client.ts';
 const writeEnabled = process.argv.includes('--write');
 const args = process.argv.slice(2).filter(arg => arg !== '--write');
 if (args.length !== 2 || args[0] !== '--connection-file' || !isAbsolute(args[1])) {
-  process.stderr.write('Usage: pnpm --filter @memocard/mcp smoke --connection-file /absolute/path/connection.json [--write]\n');
+  process.stderr.write('Usage: pnpm --filter @memocard/mcp smoke --connection-file /absolute/path/service-connection.json [--write]\n');
   process.exitCode = 1;
 } else {
   const client = new Client({ name: 'memocard-native-smoke', version: '0.1.0' });
@@ -66,7 +66,7 @@ if (args.length !== 2 || args[0] !== '--connection-file' || !isAbsolute(args[1])
       sameNoteVerified: true, writeVerified: writeEnabled, writtenNoteId: writtenNote?.id, writtenNoteUrl: writtenNote?.sourceUrl, tagCount: (tags.tags as unknown[]).length,
     }) + '\n');
   } catch {
-    process.stderr.write('Native MCP smoke failed. Keep the configured service or Mac app running, select a vault with one saved note, enable MCP, and use its latest exported connection file.\n');
+    process.stderr.write('Native MCP smoke failed. Start MemoCardService, select a vault with a saved note, enable MCP in its menu, and use the exported service-connection.json.\n');
     process.exitCode = 1;
   } finally {
     await client.close();

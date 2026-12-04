@@ -23,7 +23,7 @@
 
 日志：`/tmp/memocard-margin-repro.log`（修复前失败）、`/tmp/memocard-margin-verify.log`、`/tmp/memocard-margin-tests.log`、`/tmp/memocard-margin-service.log`、`/tmp/memocard-margin-install.log`。
 
-可重复的样本页面：`http://127.0.0.1:5173/tests/ui-preview.html?fixture=block-range#/notes/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee`。其数据只在内存中。验收截图：`memocard-margin-range-verified.jpg`。
+运行 `pnpm --filter @memocard/ui dev:states`，打开[待办范围拖选样本](http://127.0.0.1:5182/client.html?scenario=block-range)。该页面在内存中编辑四条待办。验收截图见 `memocard-margin-range-verified.jpg`。
 
 ## 拖动选框补充验收
 

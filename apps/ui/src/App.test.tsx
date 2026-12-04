@@ -74,7 +74,7 @@ beforeEach(() => {
   bridge.reconnect.mockReset();
   bridge.request.mockImplementation(async (operation: string, params?: Record<string, unknown>) => {
     switch (operation) {
-      case "getEnvironment": return { platform: "mac", phase: "M1", mcpEnabled: false, capabilities: ["selectVault"] };
+      case "getEnvironment": return { platform: "web", storage: "local-web", phase: "M1", mcpEnabled: false, capabilities: ["selectVault", "createVault"] };
       case "getStatus": return status;
       case "queryNotes": return { notes: params?.query ? [] : [note], nextCursor: null, coverage: status.coverage };
       case "getDrafts": return { drafts: pendingDrafts };
@@ -549,28 +549,31 @@ describe("note workspace", () => {
     bridge.request.mockImplementation((operation, params) => operation === "getEnvironment" ? Promise.resolve({ platform: "web", phase: "browser", mcpEnabled: false, capabilities: [] }) : operation === "getStatus" ? Promise.resolve({ ...status, connected: false, capabilities: [] }) : implementation(operation, params));
     render(<App />);
 
-    expect(await screen.findByText("通过本机服务连接笔记库")).toBeTruthy();
+    expect(await screen.findByText("当前浏览器无法打开笔记库")).toBeTruthy();
     expect(screen.getByText(/此浏览器无法直接读写文件夹/)).toBeTruthy();
     expect(screen.queryByRole("link", { name: "打开本机 Web" })).toBeNull();
-    expect(await screen.findByRole("heading", { name: "通过本机服务连接笔记库" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "当前浏览器无法打开笔记库" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "打开已有笔记库" })).toBeNull();
     expect(screen.queryByRole("combobox", { name: "搜索笔记" })).toBeNull();
     expect(screen.queryByText(note.body)).toBeNull();
     expect(bridge.request).not.toHaveBeenCalledWith("queryNotes", expect.anything());
   });
 
-  it.each([false, true])("opens a browser folder without a Mac app (create=%s)", async (create) => {
+  it.each([false, true])("uses the browser folder picker (create=%s)", async (create) => {
     bridge.browser = true;
     let connected = false;
+    const capabilities = create ? ["selectVault", "createVault"] : ["selectVault"];
     const implementation = bridge.request.getMockImplementation()!;
     bridge.request.mockImplementation((operation, params) => {
-      if (operation === "getEnvironment") return Promise.resolve({ platform: "web", phase: "browser", vaultBinding: "browser-vault", mcpEnabled: false, capabilities: ["selectVault", "createVault"] });
+      if (operation === "getEnvironment") return Promise.resolve({ platform: "web", phase: "browser", vaultBinding: "browser-vault", mcpEnabled: false, capabilities });
       if (operation === "getStatus") return Promise.resolve({ ...status, connected });
       if (operation === "selectVault") { connected = true; return Promise.resolve({ vaultId: status.vaultId, vaultBinding: "browser-vault" }); }
       return implementation(operation, params);
     });
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: create ? "创建笔记库" : "打开已有笔记库" }));
+    const openFolder = await screen.findByRole("button", { name: "打开已有笔记库" });
+    expect(Boolean(screen.queryByRole("button", { name: "创建笔记库" }))).toBe(create);
+    fireEvent.click(create ? screen.getByRole("button", { name: "创建笔记库" }) : openFolder);
 
     expect(bridge.request).toHaveBeenCalledWith("selectVault", { create });
     expect(await screen.findByText(note.body)).toBeTruthy();

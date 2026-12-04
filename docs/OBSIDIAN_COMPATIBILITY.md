@@ -52,7 +52,7 @@
 - UI 测试覆盖 Wikilink 显示名称、图片解析、代码块保留，以及 Web/浏览器模式打开笔记事件。
 - 隔离本机 HTTP 验证程序使用生产 `VaultStore`、`LocalWebServer` 和打包 UI，真实读取 `build/verification/obsidian-vault` 两条合成笔记。页面显示根目录与子目录、正文标签、链接；图片 naturalWidth=1，控制台 warn/error 为空；保存后磁盘包含“共用库保存验收”，原属性和注释保留，草稿清零。
 - 此次 Chrome 原生目录选择器未能完成选择，已取消。因此不把该次 UI 操作标为独立浏览器目录授权验收成功。浏览器读写由自动化适配器测试覆盖，本机 HTTP 不代替独立浏览器模式。
-- 追加真实 Obsidian 1.12.7 与隔离本机 HTTP 入口的双向操作验收：写入、内链、图片、冲突和外部重命名通过；详见 [实测记录](OBSIDIAN_ACCEPTANCE.md)。仅使用合成库。后续复测中 Mac 原生目录授权、保存和冷启动，独立 Chrome 新窗口授权、保存和刷新恢复均通过；真机 iPhone、iCloud 双向同步和浏览器崩溃恢复仍未验收。
+- 追加真实 Obsidian 1.12.7 与隔离本机 HTTP 入口的双向操作验收：写入、内链、图片、冲突和外部重命名通过；详见 [实测记录](OBSIDIAN_ACCEPTANCE.md)。仅使用合成库。后续复测中，独立 Chrome 新窗口授权、保存和刷新恢复均通过；真机 iPhone、iCloud 双向同步和浏览器崩溃恢复仍未验收。
 
 使用入口：MemoCard → 打开已有笔记库 → 选择 Obsidian 库根目录。无需运行转换脚本。
 

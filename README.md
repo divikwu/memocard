@@ -62,7 +62,7 @@ Safari、Codex、Chrome 和 Edge 的推荐本机入口是独立菜单栏应用 `
 
 ### 本机 Web
 
-推荐通过 `MemoCardService.app` 或 `memocard serve` 打开本机 Web。浏览器通过菜单栏服务连接笔记库，可以查看、新建、编辑、保存草稿和导入图片。旧 Mac App 的草稿和 MCP 配置切换见 [安装说明](docs/INSTALLATION.md#从旧-mac-桌面-app-切换)。
+推荐通过 `MemoCardService.app` 或 `memocard serve` 打开本机 Web。浏览器通过菜单栏服务连接笔记库，可以查看、新建、编辑、保存草稿和导入图片。已有笔记库的接入步骤见[安装说明](docs/INSTALLATION.md#mac-上的本机-web)。
 
 网页资源随宿主打包。服务更新重启后，同一笔记库可在原端口恢复会话，页面会自动重连并保留编辑内容。端口被占用或旧会话已撤销时，需要从菜单栏重新打开本机 Web。一次性启动链接仅用于当前授权。详细边界与验证见 [本机 Web](docs/LOCAL_WEB.md)。
 

@@ -6,13 +6,7 @@
 
 在仓库根目录运行 `pnpm install --frozen-lockfile`，再执行 `pnpm build:service && pnpm install:service`。运行 `memocard serve` 或从菜单栏选择「打开 Web」，通过系统目录选择器连接专用测试库。签名和目录授权见 [菜单栏服务](LOCAL_SERVICE.md)。
 
-### 从旧 Mac 桌面 App 切换
-
-1. 打开现有旧 App，在草稿列表恢复待处理草稿，将需要迁移的内容保存到原笔记库。草稿和目录授权存于各自的宿主容器，菜单栏服务使用自己的本机记录。
-2. 从菜单栏服务打开同一个笔记库，核对笔记与附件。
-3. 若 Codex 使用旧 App 导出的 `connection.json`，在服务菜单选择「启用 MCP 读写…」，将连接指向新导出的 `service-connection.json`，并验证读取与版本检查。详见 [MCP 接入](mcp.md)。
-
-原文链接由菜单栏服务打开对应笔记。如果系统仍把链接交给旧 App，可以在完成草稿迁移后移除旧 App，再启动菜单栏服务。
+使用已有笔记库时，先在原编辑界面将待保留的草稿保存到笔记文件，再从菜单栏选择同一文件夹并核对笔记与附件。草稿和目录授权由各自的宿主保管。需要连接 Codex 时，从服务菜单选择「启用 MCP 读写…」，使用该服务导出的 `service-connection.json`。[MCP 接入](mcp.md)
 
 ## iPhone 真机
 

@@ -1,10 +1,70 @@
 import { describe,it,expect,vi } from 'vitest';
 import { createPreviewMock } from './mock';
 import { scenarios,noteId } from './catalog';
-import type { DraftList } from '../src/bridge';
-import type { Note, VaultStatus } from '@memocard/contracts';
+import type { DraftList, Environment } from '../src/bridge';
+import type { Note, NotePage, NoteProperties, PropertyUpdateResult, VaultStatus } from '@memocard/contracts';
 
 describe('isolated state preview',()=>{
+  it('uses the Web environment and the advertised vault capabilities', async () => {
+    const local = await createPreviewMock('empty').request('getEnvironment');
+    expect(local).toMatchObject({ platform: 'web', storage: 'local-web', capabilities: expect.arrayContaining(['selectVault', 'createVault']) });
+    const unsupported = await createPreviewMock('unsupported').request<Environment>('getEnvironment');
+    expect(unsupported).toMatchObject({ platform: 'web', storage: 'browser' });
+    expect(unsupported.capabilities).not.toContain('createVault');
+  });
+  it('serves the gallery and range-selection samples from memory', async () => {
+    const gallery = createPreviewMock('gallery');
+    const { notes } = await gallery.request<{ notes: Note[] }>('queryNotes');
+    expect(notes).toHaveLength(12);
+    expect((await gallery.request<Note>('getNote', { id: notes[1].id })).title).toBe('让内容成为界面的主角');
+    await expect(gallery.request('getNote', { id: 'missing' })).rejects.toMatchObject({ code: 'NOTE_NOT_FOUND' });
+    const range = await createPreviewMock('block-range').request<Note>('getNote', { id: noteId });
+    expect(range.body.match(/^- \[ \]/gm)).toHaveLength(4);
+  });
+  it('combines gallery search with exact and descendant tag filters', async () => {
+    const gallery = createPreviewMock('gallery');
+    const parent = await gallery.request<NotePage>('queryNotes', { query: '留白', tags: ['工作/设计'] });
+    expect(parent.notes.map(note => note.title)).toEqual(['让内容成为界面的主角']);
+    const exact = await gallery.request<NotePage>('queryNotes', { query: '留白', tags: ['工作/设计'], exactTags: true });
+    expect(exact.notes).toEqual([]);
+    const multiple = await gallery.request<NotePage>('queryNotes', { tags: ['工作/设计', '生活'] });
+    expect(multiple.notes.map(note => note.title)).toEqual(['今天的三件小事']);
+    const untagged = await gallery.request<NotePage>('queryNotes', { quickFilters: ['untagged'] });
+    expect(untagged.notes.map(note => note.title)).toEqual(['一闪而过的想法', '']);
+  });
+  it('keeps gallery edits with the selected note and preserves creation order', async () => {
+    const gallery = createPreviewMock('gallery');
+    const { notes } = await gallery.request<NotePage>('queryNotes');
+    const [first, second] = notes;
+    const saved = await gallery.request<Note>('saveNote', { id: second.id, baseHash: second.contentHash, body: '更新正文 #设计' });
+    expect(saved).toMatchObject({ title: second.title, relativePath: second.relativePath, createdAt: second.createdAt, tags: ['设计'] });
+    const updated = await gallery.request<PropertyUpdateResult>('updateNoteProperty', { id: second.id, baseHash: saved.contentHash, name: '摘要', type: 'text', value: '第二条的摘要' });
+    expect(updated).toMatchObject({ id: second.id, title: second.title, body: saved.body, propertyData: { contentHash: updated.contentHash } });
+    expect((await gallery.request<Note>('getNote', { id: second.id })).contentHash).toBe(updated.contentHash);
+    const readProperties = (id: string) => gallery.request<NoteProperties>('getNoteProperties', { id });
+    expect((await readProperties(second.id)).properties).toContainEqual(expect.objectContaining({ name: '摘要', value: '第二条的摘要' }));
+    expect((await readProperties(first.id)).properties).toContainEqual(expect.objectContaining({ name: '摘要', value: '保留原始内容' }));
+    const after = await gallery.request<NotePage>('queryNotes');
+    expect(after.notes.map(note => note.id)).toEqual(notes.map(note => note.id));
+    expect(after.notes[0]).toEqual(first);
+    const added = await gallery.request<Note>('saveNote', { id: 'new-gallery-note', baseHash: null, body: '新笔记' });
+    expect(added.title).toBe('');
+    expect(notes.some(note => note.relativePath === added.relativePath)).toBe(false);
+    const { coverage } = await gallery.request<VaultStatus>('getStatus');
+    expect(coverage.indexed).toBe(notes.length + 1);
+  });
+  it('removes a vault-wide property from each gallery note and future notes', async () => {
+    const gallery = createPreviewMock('gallery');
+    const [first, second] = (await gallery.request<NotePage>('queryNotes')).notes;
+    await gallery.request('updateNoteProperty', { id: first.id, name: '摘要', type: 'text', value: '第一条的摘要' });
+    await gallery.request('updateNoteProperty', { id: second.id, name: '摘要', remove: true });
+    const added = await gallery.request<Note>('saveNote', { id: 'new-gallery-note', body: '新笔记', baseHash: null });
+    for (const item of [first, second, added]) {
+      const data = await gallery.request<NoteProperties>('getNoteProperties', { id: item.id });
+      expect(data.properties.map(field => field.name)).toEqual(['日期', '阶段']);
+      expect(data.contentHash).toBe((await gallery.request<Note>('getNote', { id: item.id })).contentHash);
+    }
+  });
   it('never delegates mocked operations to a real transport',async()=>{
     const fetch=vi.spyOn(globalThis,'fetch').mockRejectedValue(new Error('real network forbidden'));
     try{

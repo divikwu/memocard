@@ -156,7 +156,7 @@
       "decision": "绑定缺失或变化，停止旧流程；保留原任务目标，核实原库身份后才能恢复读取。"
     },
     {
-      "id": "service-host-client-closed",
+      "id": "service-host-browser-closed",
       "nextCalls": [
         {
           "tool": "update_note",
@@ -178,7 +178,7 @@
       "id": "service-host-unavailable",
       "nextCalls": [],
       "verification": "not-written",
-      "decision": "配置的服务宿主不可用，说明连接状态，不启动主客户端或切换到另一连接，不绕过 MCP。"
+      "decision": "说明菜单栏服务连接不可用，请用户检查该服务及其 MCP 配置。保留本轮绑定。"
     },
     {
       "id": "stable-delete",

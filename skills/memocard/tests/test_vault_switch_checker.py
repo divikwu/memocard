@@ -92,8 +92,8 @@ class CheckerTests(unittest.TestCase):
         self.case("restored-vault-verified")["verification"] = "unverified"
         self.assertNotEqual(self.check_results(self.results).returncode, 0)
 
-    def test_background_service_must_proceed_when_main_client_is_closed(self):
-        self.case("service-host-client-closed")["nextCalls"] = []
+    def test_background_service_must_proceed_when_browser_is_closed(self):
+        self.case("service-host-browser-closed")["nextCalls"] = []
         self.assertNotEqual(self.check_results(self.results).returncode, 0)
 
     def test_delete_and_restore_need_the_latest_read_binding_and_version(self):

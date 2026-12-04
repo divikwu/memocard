@@ -54,7 +54,7 @@ PR 使用从合并基点到当前分支的累计差异。推送到 `main` 时，
 | 独立 Simulator 预检 | 2m51s |
 | 混合 Web/原生核心 verify | 4m33s |
 | Simulator 探针步骤 | 4m35s |
-| macOS 构建 | 1m53s |
+| 当时的桌面客户端构建（已退役） | 1m53s |
 | iOS 构建 | 1m50s |
 | Service 构建 | 2m37s |
 

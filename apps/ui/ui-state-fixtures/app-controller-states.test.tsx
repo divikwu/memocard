@@ -31,7 +31,7 @@ async function show(id:string, view='notes'){
 }
 it.each([
   ['disconnected','需要重新连接本机服务'],['unauthorized','需要重新连接本机服务'],
-  ['permission','需要文件夹访问权限'],['unsupported','通过本机服务连接笔记库'],
+  ['permission','需要文件夹访问权限'],['unsupported','当前浏览器无法打开笔记库'],
   ['detail-error','部分文件尚不可读取，暂时无法确认此笔记。'],['detail-missing','找不到此笔记。'],
   ['timeout','暂时无法读取笔记列表，请重试。'],
   ['partial','部分文件暂时无法读取'],['index-reading','正在读取笔记库'],['index-writing','正在建立索引'],

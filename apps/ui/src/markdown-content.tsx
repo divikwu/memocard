@@ -48,7 +48,7 @@ export function MarkdownContent({ body, notePath, onError, interactive = true, o
         if (href.startsWith("memocard-internal:")) {
           const { target, wiki } = JSON.parse(decodeURIComponent(href.slice("memocard-internal:".length))) as { target: string; wiki: boolean };
           void openVaultLink(target, notePath ?? "notes/note.md", wiki).catch((error: unknown) => onError?.(error instanceof Error ? error.message : "无法打开笔记链接。"));
-        } else void request("openExternal", { url: href }).catch(() => onError?.("无法打开链接，请在 App 中重试。"));
+        } else void request("openExternal", { url: href }).catch(() => onError?.("无法打开链接，请重试。"));
       }}>{children}</a> : <span id={id} data-ui-tooltip={title}>{children}</span>,
       aside: markdownCallout,
       figure: markdownFigure,

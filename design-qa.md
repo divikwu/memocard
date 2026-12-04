@@ -3,7 +3,7 @@
 ## Evidence
 
 - Source visual truth: the current MemoCard light-theme shell surrounding the note grid, plus the user-selected Notion gallery page on `https://app.notion.com/p/2dc0eb3ea8b480b8a04dfe79c198a870?v=2dc0eb3ea8b480eaa21f000cdfdb7f4d`. The reference page title computes to 32 px, 700 weight, and 38.4 px line height. The reference card's computed shadow is `0 4px 12px rgba(25,25,25,0.027), 0 1px 2px rgba(25,25,25,0.02), 0 0 0 1px rgba(42,28,0,0.07)`.
-- Rendered implementation: `http://127.0.0.1:5173/tests/ui-preview.html?fixture=gallery#/notes`, captured in the Codex in-app browser with 12 in-memory notes.
+- The gallery capture used 12 in-memory notes in the Codex in-app browser. The same examples are available in the [gallery preview](http://127.0.0.1:5182/client.html?scenario=gallery).
 - Desktop viewport: 1280 x 720 CSS px, device pixel ratio 2. Browser capture was normalized to the CSS viewport by the capture surface.
 - Mobile viewport: 390 x 844 CSS px, device pixel ratio 2. Browser capture was normalized to the CSS viewport by the capture surface.
 - State: light theme, populated all-notes list, one Markdown task-list note.
@@ -49,7 +49,7 @@ The title, card, and surrounding MemoCard sidebar/header were reviewed in the sa
 
 ## Content-page verification
 
-- Isolated preview: `http://127.0.0.1:5173/tests/ui-preview.html?fixture=gallery#/notes/aaaaaaaa-bbbb-4ccc-8ddd-000000000002`.
+- Open the gallery note [让内容成为界面的主角](http://127.0.0.1:5182/client.html?scenario=gallery#/notes/aaaaaaaa-bbbb-4ccc-8ddd-000000000002) to reproduce the content-page layout.
 - With the 256 px sidebar open, measured body widths at 768 / 1024 / 1455 / 1920 px are 320 / 576 / 720 / 720 px. Left and right margins inside the main pane are equal: 96 / 96 / 239.5 / 472 px.
 - With the sidebar closed at 1024 px, body width remains 720 px, with 152 px on either side. At 390 px, body width is 310 px with a separate operation area; no horizontal overflow occurs.
 - At all five tested widths, title, property-tag container, and body have identical left coordinates. Paragraph hover moves the one shared control group to the first line; desktop control dimensions and the 10 px document gap were measured in the rendered DOM.
