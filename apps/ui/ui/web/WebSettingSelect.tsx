@@ -12,7 +12,7 @@ export function WebSettingSelect<Value extends string>({ id, label, value, optio
 }) {
   return <div className="web-setting-list-row">
     <Label className="web-setting-list-label" htmlFor={id}>{label}</Label>
-    <Select items={options} value={value} onValueChange={next => { if (next !== null) onValueChange(next); }}>
+    <Select items={[...options]} value={value} onValueChange={next => { if (next !== null) onValueChange(next); }}>
       <SelectTrigger id={id} ref={ref} className="web-setting-list-trigger"><SelectValue className="web-setting-list-value" /></SelectTrigger>
       <SelectContent className="web-setting-select-content" align="end" alignItemWithTrigger={false}>
         {options.map(option => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}

@@ -160,7 +160,10 @@ export async function buildTokenCatalog({ root = repository, registryPath = 'des
     const code = await readFile(resolve(root, entry.source), 'utf8');
     if (!ids.has(entry.contract)) throw new Error(`Unknown external contract: ${entry.contract}`);
     for (const [name, token] of Object.entries(entry.tokens)) {
-      if (!types.includes(token.type) || !code.includes(`"${name}"`)) throw new Error(`Missing upstream token: ${name}`);
+      const prefix = entry.variablePrefix;
+      const declared = code.includes(JSON.stringify(name)) || (prefix && name.startsWith(prefix)
+        && code.includes('`' + prefix + '${name}`') && code.includes(JSON.stringify(name.slice(prefix.length))));
+      if (!types.includes(token.type) || !declared) throw new Error(`Missing upstream token: ${name}`);
       externalNames.add(name);
     }
   }
@@ -235,7 +238,7 @@ export async function buildTokenCatalog({ root = repository, registryPath = 'des
   const lines = [
     '<!-- Generated from design/tokens/registry.json and owning sources. Run pnpm tokens:build; do not edit. -->',
     '# Token 覆盖清单', '',
-    `登记 ${records.length} 个静态公开 CSS 名称、${runtime.length} 项 Web 运行时输出、${portable.length} 个可移植尺寸和 ${registry.owned.length} 项组件/平台/上游契约；另逐项登记 Base UI 的上游运行时变量。运行时输出包含对既有 CSS 字体默认值的覆盖，不按新名称重复计数。覆盖全部 ${categories.length} 类；登记状态与浏览器验收范围分别记录。`, '',
+    `登记 ${records.length} 个静态公开 CSS 名称、${runtime.length} 项 Web 运行时输出、${portable.length} 个可移植尺寸和 ${registry.owned.length} 项组件/平台/上游契约；另逐项登记 UI SDK 的上游运行时变量。运行时输出包含对既有 CSS 字体默认值的覆盖，不按新名称重复计数。覆盖全部 ${categories.length} 类；登记状态与浏览器验收范围分别记录。`, '',
     '默认表达式来自该名称在权威 CSS 源中的首个声明，不是解析后的颜色或最终组件值；覆盖数包括不同 selector / 主题轴，按原始 CSS 优先级运行。完整定义和所有覆盖请读取源码。', '',
     '## 公开 CSS 定义', '',
     '| 名称 | 类别与层级 | 类型与状态 | 默认表达式 | 后续声明数 | 权威来源 |',
@@ -250,7 +253,7 @@ export async function buildTokenCatalog({ root = repository, registryPath = 'des
     '| 名称 | 类型与单位 | 契约 | 默认或回退来源 | 输出与派生 |', '| --- | --- | --- | --- | --- |',
     ...runtime.map(token => `| \`${token.name}\` | ${token.type} / ${Array.isArray(token.unit) ? token.unit.join(' / ') : token.unit ?? '无单位'} | ${token.contract} | ${link(token.defaults)} | ${link(token.source)} |`), '',
     '## 上游运行时变量', '',
-    'Base UI Positioner 提供浮层可用空间、锚点宽度与变换原点，不能当作全局固定默认值。逐项核对锁定安装包的声明；组件仅在 Positioner 后代作用域消费。', '',
+    'UI SDK 在浮层、标签页和折叠面板上写入布局变量。下表与锁定安装包的实现逐项核对。', '',
     '| 名称 | 类型 | 契约 | 上游声明 |', '| --- | --- | --- | --- |',
     ...(registry.externalSources ?? []).flatMap(entry => Object.entries(entry.tokens).map(([name, token]) => `| \`${name}\` | ${token.type} | ${entry.contract} | ${link('apps/ui/package.json')} · \`${entry.source}\` |`)), '',
     '## 可移植尺寸', '',

@@ -78,13 +78,13 @@ Dialog / Sheet 与属性确认弹窗的 surface / on-surface 默认等于既有 
 
 `hues.css` 提供 Astryx 十色与兼容内容用的 brown，每色四个角色独立覆盖。Tag 的既有前景别名接入公共文字角色，背景仍由原透明度派生，旧 tag-* 覆盖与原生采样继续有效。Callout 同名颜色原本不同，因此在组件作用域把公共 background/text 绑定到既有 callout-* token；根级 hue 覆盖不会重绘已保存 Callout。覆盖 callout-* 或组件局部公共角色均可定制。公共 ring/icon 尚无对应产品业务入口，以真实 Badge 和图标验证可编译、可渲染、可独立覆盖，不将其描述为新业务功能。
 
-禁用文字/图标默认分别引用当前中性色阶，浅色为 neutral-400，深色为 neutral-600，可独立覆盖。生产 CSS 同时识别原生 `:disabled`、Base UI `data-disabled` 和 `aria-disabled=true`，颜色优先于变体/选中颜色；原有禁止操作的代码和 ARIA 状态保持。填充按钮及开关使用既有 muted 表面，开关滑块使用禁用图标色。输入框组内的禁用输入不会把仍可操作的附加按钮染成禁用色；QuickCapture 的不可编辑文本同步暴露 aria-disabled。
+禁用文字/图标默认分别引用当前中性色阶，浅色为 neutral-400，深色为 neutral-600，可独立覆盖。生产 CSS 同时识别原生 `:disabled`、UI SDK `data-disabled` 和 `aria-disabled=true`，颜色优先于变体/选中颜色；原有禁止操作的代码和 ARIA 状态保持。填充按钮及开关使用既有 muted 表面，开关滑块使用禁用图标色。输入框组内的禁用输入不会把仍可操作的附加按钮染成禁用色；QuickCapture 的不可编辑文本同步暴露 aria-disabled。
 
 `--pressed-bg` 在浅色使用 neutral-800 的 12% 混合，深色使用 neutral-200 的 24% 混合。可操作按钮、链接及相应 ARIA 控件在真实 `:active` 时使用背景图叠加；禁用控件排除。Sidebar 移除原 active 填充切换，保留 data-active 选中状态。松开后恢复既有 hover/默认背景，不修改变换、关键帧或过渡时长。
 
 焦点默认使用紧贴控件边缘的 2px 实线，偏移为 0。浅色用 `blue-600`，深色用 `blue-400`，强制颜色模式使用 `CanvasText`。`focus-visible:focus-ring` 和 CSS 消费者共用 `--focus-outline-*`。输入框组与快速记录由外框显示焦点。经典和简约主题的桌面导航按钮、标签群组表格按钮使用内描边。
 
-`theme-tokens` 在 Chromium / WebKit 检查全部 32 种模式/配色组合，焦点色相对页面、卡片、浮层和侧栏表面均达到 3:1；这不是整页无障碍合规结论。独立回归覆盖文字/填充分离、禁用文字/图标独立覆盖、原生/ARIA/Base UI 禁用状态、单圈焦点、四项焦点覆盖和真实鼠标按下/松开。macOS WebKit 使用 Option+Tab 遍历按钮，其他环境使用 Tab。
+`theme-tokens` 在 Chromium / WebKit 检查全部 32 种模式/配色组合，焦点色相对页面、卡片、浮层和侧栏表面均达到 3:1；这不是整页无障碍合规结论。独立回归覆盖文字/填充分离、禁用文字/图标独立覆盖、原生/ARIA/UI SDK 禁用状态、单圈焦点、四项焦点覆盖和真实鼠标按下/松开。macOS WebKit 使用 Option+Tab 遍历按钮，其他环境使用 Tab。
 
 Elevation 分类页直接读取已安装 `tailwindcss/theme.css`：基础阴影为 `--shadow-2xs / xs / sm / md / lg / xl / 2xl`，内阴影为 `--inset-shadow-2xs / xs / sm`，轮廓投影为 `--drop-shadow-xs / sm / md / lg / xl / 2xl`。三组共用表头、列宽与预览布局；外/内阴影通过 box-shadow 展示，轮廓投影通过透明 SVG 的 filter: drop-shadow 展示，项目定义继续单列。16 项上游标尺不计入项目自有定义，也不重复放入 All tokens 项目目录。
 
@@ -187,7 +187,7 @@ pnpm theme:build design/themes/ocean.json design/themes/ocean.generated.css --ch
 | transition bridge | 四个 transition-* 使用当前 Tailwind 内建属性集合：colors 保留 outline / gradient，transform 保留独立 translate / scale / rotate。它们读取已有 motion 时长／标准曲线；ease-out 保留原 Tailwind 曲线，不改为 Astryx 的 ease-standard。上游旧 transition-property 命名不为当前编译器重复声明。 |
 | size / border / focus / shadow | 已有真实组件消费及独立覆盖回归；尺寸数值用原密度，几何与颜色职责分离。选区、图标、触摸命中框及装饰性的 1px 偏移不当作普通边框替换。 |
 | data / syntax | 全部 56 / 19 项接口已提供真实默认值、独立导入与验证；当前没有图表业务或 tokenizer，不为对齐新增产品功能。旧 chart-* 继续 reserved。 |
-| components / icons / indicators | Astryx 组件变体、图标替换及 indicator registry 依赖它自己的运行时。MemoCard 保留 Base UI、组件 variants、Lucide / SF Symbols 与 CSS 局部覆盖，不复制第二套组件解释器。工厂明确拒绝这些未知字段。 |
+| components / icons / indicators | Astryx 组件变体、图标替换及 indicator registry 依赖它自己的运行时。MemoCard 保留 UI SDK、组件 variants、Lucide / SF Symbols 与 CSS 局部覆盖，不复制第二套组件解释器。工厂明确拒绝这些未知字段。 |
 | onDark / onLight / adaptations | Astryx 的局部 MediaTheme 和环境规则工厂未引入；当前反色浮层使用 inverted / on-inverted 配对，响应式与媒体偏好使用已有 Tailwind / CSS。当前主题是文档根单实例，未宣称支持 Astryx 区域主题或复刻其全部 API。 |
 | 原生非颜色轴 | NativeSurface 只有 rowRadius 这一可复用标量字段。NativeSidebar 的 @ScaledMetric / 系统字体及 NativeChrome 的平台动画没有 Web 字体／动效字段；沿已有原生契约，不增加协议或改变平台默认行为。Web 内容仍使用 Web token。JS 发布回归与浏览器采样已覆盖，真机视觉未验收。 |
 
@@ -281,13 +281,14 @@ iOS 生产界面的安全区由 SwiftUI 和 UIKit 管理。Web 中的原生表�
 
 ## 上游浮层定位变量
 
-Base UI Positioner 在浮层局部计算以下变量。定义来自锁定依赖，不复制为产品全局默认值。
+UI SDK 在浮层元素上计算以下变量。定义来自锁定依赖，不复制为产品全局默认值。
 
 | 变量 | 含义 |
 | --- | --- |
 | `--available-height` | 当前浮层的可用高度 |
 | `--available-width` | 当前浮层的可用宽度 |
 | `--anchor-width` | 锚点宽度 |
+| `--anchor-height` | 锚点高度 |
 | `--transform-origin` | 相对定位结果的变换原点 |
 
 可用宽高在初始阶段可能使用视口单位，完成测量后使用计算尺寸；不要假定整个生命周期都为固定 px。类型与依赖声明路径见覆盖清单的“上游运行时变量”；实际消费者包括 Select、Popover、Dropdown Menu、Tooltip 和编辑器浮层。

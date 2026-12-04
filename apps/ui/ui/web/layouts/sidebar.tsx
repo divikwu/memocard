@@ -1,4 +1,5 @@
-import { AppSidebar } from "../../business/sidebar";
+import { Suspense } from "react";
+import { recoverableLazy } from "../../components/recoverable-lazy";
 import { SidebarTrigger } from "../../components/sidebar";
 import { Separator } from "../../components/separator";
 import type { LayoutAdapter, NavigationControlsProps } from "../appearance/contracts";
@@ -13,4 +14,12 @@ function SidebarNavigationControls(p: NavigationControlsProps) {
   </>;
 }
 
-export const sidebarLayout: LayoutAdapter = { SideNavigation: AppSidebar, NavigationControls: SidebarNavigationControls };
+const AppSidebar = recoverableLazy(() => import("../../business/sidebar").then(module => ({ default: module.AppSidebar })), "侧边栏");
+
+const SideNavigation: NonNullable<LayoutAdapter["SideNavigation"]> = props => (
+  <Suspense fallback={<div aria-hidden="true" className="hidden w-(--sidebar-width) shrink-0 md:block" />}>
+    <AppSidebar {...props} />
+  </Suspense>
+);
+
+export const sidebarLayout: LayoutAdapter = { SideNavigation, NavigationControls: SidebarNavigationControls };

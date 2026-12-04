@@ -28,10 +28,10 @@ export function FilterChip({ label, icon, count, ariaLabel = label, description,
 
 export function NoteTypeTabs({ disabled, scrollerRef, children }: Pick<NoteCollectionFiltersProps, "disabled"> & { scrollerRef: Ref<HTMLDivElement>; children: ReactNode }) {
   const options = [{ id: "all", label: "全部类型", icon: "layers" as const }, ...workspaceFilters];
-  return <TabsList ref={scrollerRef} variant="pill" activateOnFocus aria-label="类型"
-    className="ui-note-recent-tags gap-2 justify-start [--color-tab-active:var(--color-control-selected)]">
+  return <TabsList ref={scrollerRef} variant="pill" data-transparent-inactive aria-label="类型"
+    className="ui-note-recent-tags gap-2 justify-start">
     {options.map(option => <TabsTrigger key={option.id} value={option.id} disabled={disabled} aria-label={option.label}
-      className="group/type-tab flex-none gap-1.5 bg-control font-normal text-primary button-feedback data-active:font-medium">
+      className="group/type-tab flex-none gap-1.5 font-normal text-primary transition-[color] button-feedback data-active:font-medium">
       <span className="text-icon-secondary group-data-active/type-tab:text-icon-primary"><SidebarIcon name={option.icon} /></span>
       {option.label}
     </TabsTrigger>)}

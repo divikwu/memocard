@@ -49,7 +49,7 @@ export function TextareaExample() {
 
 export function CardExample() {
   return <Card className="luma-example-card" data-testid="luma-card">
-    <CardHeader><CardTitle>一套共同的设计语言</CardTitle><CardDescription>Shared theme · Luma · Base UI</CardDescription></CardHeader>
+    <CardHeader><CardTitle>一套共同的设计语言</CardTitle><CardDescription>Shared theme · Luma · UI SDK</CardDescription></CardHeader>
     <CardContent><p>组件使用 Astryx 语义角色，并从 Tailwind 基础色板取值。</p></CardContent>
     <CardFooter><span className="luma-secondary">默认 8px 圆角基准 · 支持明暗模式</span></CardFooter>
   </Card>;
@@ -73,11 +73,11 @@ export function DropdownMenuExample() {
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="outline" data-testid="luma-menu-trigger" />}>打开菜单</DropdownMenuTrigger>
       <DropdownMenuContent align="start" data-testid="luma-menu-content">
-        <DropdownMenuItem onClick={() => setAction("已选择复制操作")}>复制</DropdownMenuItem>
-        <DropdownMenuItem onClick={() => setAction("已选择重命名操作")}>重命名</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => setAction("已选择复制操作")}>复制</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => setAction("已选择重命名操作")}>重命名</DropdownMenuItem>
         <DropdownMenuItem disabled>不可用操作</DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuCheckboxItem checked={details} onCheckedChange={setDetails}>显示说明</DropdownMenuCheckboxItem>
+        <DropdownMenuCheckboxItem value="details" checked={details} onCheckedChange={setDetails}>显示说明</DropdownMenuCheckboxItem>
       </DropdownMenuContent>
     </DropdownMenu>
     <p className="luma-status" role="status">{action} · {details ? "显示说明" : "隐藏说明"}</p>
@@ -122,7 +122,7 @@ export function SheetExample() {
     <SheetTrigger render={<Button variant="outline" data-testid="luma-sheet-trigger" />}>打开侧面板</SheetTrigger>
     <SheetContent data-testid="luma-sheet-content">
       <SheetHeader><SheetTitle>侧面板示例</SheetTitle><SheetDescription>用于需要更多空间的辅助内容。</SheetDescription></SheetHeader>
-      <p className="luma-sheet-copy">面板沿用 Luma 的布局与 Base UI 的焦点管理。</p>
+      <p className="luma-sheet-copy">面板沿用 Luma 的布局与 UI SDK 的焦点管理。</p>
       <SheetFooter><SheetClose render={<Button />}>关闭面板</SheetClose></SheetFooter>
     </SheetContent>
   </Sheet>;
@@ -144,7 +144,7 @@ export function TabsExample() {
       <Tabs defaultValue="overview" className="luma-example-tabs" data-testid={variant === "default" ? "luma-tabs" : undefined}>
         <TabsList variant={variant} aria-label={`${label}标签示例`}><TabsTrigger value="overview">概览</TabsTrigger><TabsTrigger value="details">详细信息</TabsTrigger><TabsTrigger value="disabled" disabled>不可用</TabsTrigger></TabsList>
         <TabsContent value="overview"><p>使用方向键在标签间移动，查看当前主题下的选中反馈。</p></TabsContent>
-        <TabsContent value="details"><p data-testid={variant === "default" ? "luma-tabs-details" : undefined}>主题：Luma；底座：Base UI；默认圆角基准：8px，可在工具栏切换。</p></TabsContent>
+        <TabsContent value="details"><p data-testid={variant === "default" ? "luma-tabs-details" : undefined}>主题：Luma；底座：UI SDK；默认圆角基准：8px，可在工具栏切换。</p></TabsContent>
       </Tabs>
     </div>)}
   </div>;

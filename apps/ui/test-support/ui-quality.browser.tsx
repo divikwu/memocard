@@ -2,7 +2,7 @@ import { AppearanceCatalogProvider } from "../ui/web/appearance/AppearanceRuntim
 import { expandedSidebarFixture } from "../ui-state-fixtures/appearance-fixture";
 import { afterEach, expect, inject, test, vi } from "vitest";
 import type { Note, NoteProperties as Properties, PropertyLayout, TagPreferenceState, VaultStatus } from "@memocard/contracts";
-import { AlertDialog } from "@base-ui/react/alert-dialog";
+import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogDescription, AlertDialogTitle, AlertDialogTrigger } from "@ui-sdk/react/alert-dialog";
 import { commands, page, server, userEvent } from "vitest/browser";
 import { act, cleanup, render, waitFor, within } from "@testing-library/react";
 import { InputFocusFixture } from "./input-focus-fixture";
@@ -171,21 +171,70 @@ function expectPropertyCaretInsideCorners(input: HTMLElement) {
   expect(input.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)).toBeGreaterThanOrEqual(parseFloat(style.fontSize));
 }
 
-// Geometry and focus assertions must run after Base UI's opening/closing lifecycle.
+// Geometry and focus assertions must run after the popup's opening and closing animations.
 async function settlePropertyPopup(popup: HTMLElement) {
   await expect.element(popup).not.toHaveAttribute("data-starting-style");
-  await Promise.all(popup.getAnimations().map(animation => animation.finished));
+  await expect.poll(() => popup.getAnimations().some(animation => animation.pending || animation.playState === "running")).toBe(false);
 }
 
 async function dismissPropertyPopup(popup: HTMLElement, trigger?: HTMLElement) {
   await userEvent.keyboard("{Escape}");
-  await Promise.all(popup.getAnimations().map(animation => animation.finished));
   await expect.element(popup).not.toBeInTheDocument();
   if (trigger) await expect.element(trigger).toHaveFocus();
 }
 
 // The fixed touch project registers only the shared list flow below.
 if (!inject("uiQualityTouch")) {
+test("the tag editor stays anchored from its first visible frame on open and reopen", async () => {
+  await page.viewport(1525, 1248);
+  await commands.setReducedMotion("no-preference");
+  const selected = ["设计", "work", "交互说明"];
+  const release = setStorybookRequestHandler(async operation => {
+    if (operation === "getStatus") return propertyLayoutStatus();
+    if (operation === "getPropertyLayout") return emptyPropertyLayout();
+    if (operation === "getPropertyLabels") return { labels: {}, contentHash: "labels" };
+    if (operation === "listTags") return { tags: [{ name: "候选" }] };
+    throw new Error(`Unexpected operation: ${operation}`);
+  });
+  const view = render(<PreviewModeProvider mode="light"><main className="ui-theme mx-auto max-w-3xl">
+    <NoteProperties note={editorNote} tags={selected} canEdit busy={false} onApply={async () => {}} savedProperties={{
+      contentHash: editorNote.contentHash, writable: true, properties: [],
+      tagProperty: { name: "tags", type: "list", value: selected, editable: true },
+    }} />
+  </main></PreviewModeProvider>);
+  let frame = 0;
+  try {
+    const trigger = await within(view.container).findByRole("button", { name: "编辑标签" });
+    await document.fonts.ready;
+    const anchor = trigger.querySelector(".note-tag-pill")!.getBoundingClientRect();
+    for (const opening of ["open", "reopen"]) {
+      const frames: {left: number; top: number}[][] = [];
+      const sample = () => {
+        const chips = document.querySelectorAll(".note-tag-popup[data-open] .note-tag-header .note-tag-pill");
+        if (chips[0]?.checkVisibility()) frames.push(Array.from(chips, chip => chip.getBoundingClientRect()));
+        frame = requestAnimationFrame(sample);
+      };
+      frame = requestAnimationFrame(sample);
+      await userEvent.click(trigger);
+      const popup = await within(document.body).findByRole("dialog", { name: "编辑标签" });
+      await within(popup).findByRole("combobox", {name: "搜索或新建属性标签"}, {timeout: 10_000});
+      await waitFor(() => expect(frames.length).toBeGreaterThan(8), {timeout: 5000});
+      await new Promise(requestAnimationFrame);
+      cancelAnimationFrame(frame);
+      const final = frames.at(-1)!;
+      for (const chips of frames) {
+        expect(chips.length).toBe(selected.length);
+        for (const [i, chip] of chips.entries()) {
+          const expected = i === 0 ? anchor : final[i];
+          expect(Math.abs(chip.left - expected.left), opening).toBeLessThanOrEqual(1);
+          expect(Math.abs(chip.top - expected.top), opening).toBeLessThanOrEqual(1);
+        }
+      }
+      await dismissPropertyPopup(popup, trigger);
+    }
+  } finally { cancelAnimationFrame(frame); view.unmount(); release(); }
+});
+
 for (const mode of ["light", "dark"] as const) test(`property selectors expand in place and keep selected values during loading in ${mode}`, async () => {
   await page.viewport(1280, 900);
   await commands.setReducedMotion("reduce");
@@ -476,8 +525,22 @@ for (const mode of ["light", "dark"] as const) test(`property controls share 32p
         const toggle = canvas.getByRole("button", { name: /^(更多属性|收起)$/ });
         expect(toggle.getBoundingClientRect().height, toggle.textContent ?? '').toBe(32);
         await userEvent.click(toggle);
+        const section = toggle.closest(".note-properties")!;
+        const dividerTop = section.getBoundingClientRect().bottom - parseFloat(getComputedStyle(section).borderBottomWidth);
+        const toggleBounds = toggle.getBoundingClientRect();
+        expect(dividerTop - toggleBounds.bottom).toBeCloseTo(8, 1);
         const addRow = view.container.querySelector(".note-property-add-row");
-        if (addRow) expect(addRow.getBoundingClientRect().height).toBe(32);
+        if (addRow) {
+          const lastRow = view.container.querySelector(".note-property-group > :last-child")!;
+          const add = addRow.getBoundingClientRect();
+          expect(add.height).toBe(32);
+          expect(add.top - lastRow.getBoundingClientRect().bottom).toBeCloseTo(4, 1);
+          expect(toggleBounds.top - add.bottom).toBeCloseTo(4, 1);
+          await userEvent.hover(toggle);
+          await waitFor(() => expect(getComputedStyle(toggle).backgroundColor).not.toBe("rgba(0, 0, 0, 0)"));
+          await userEvent.hover(addRow);
+          await waitFor(() => expect(getComputedStyle(toggle).backgroundColor).toBe("rgba(0, 0, 0, 0)"));
+        }
       }
       await waitFor(() => {
         for (const row of view.container.querySelectorAll<HTMLElement>(".note-property-row[data-property-key]")) {
@@ -636,7 +699,7 @@ for (const close of ["pointer leave", "Escape", "click", "scroll"]) test(`delega
   await userEvent.hover(button);
   const tooltip = await within(document.body).findByRole("tooltip");
   await Promise.all(tooltip.getAnimations().map(animation => animation.finished));
-  const positioner = tooltip.parentElement!;
+  const positioner = tooltip;
   const width = tooltip.offsetWidth;
   const position = positioner.getBoundingClientRect().toJSON();
   const background = getComputedStyle(tooltip).backgroundColor;
@@ -1384,7 +1447,7 @@ for (const mode of ["light", "dark"] as const) {
       const select = canvas.getByLabelText(label, { exact: true });
       await userEvent.click(select);
       expect(getComputedStyle(select).outlineStyle, label + " pointer").toBe("none");
-      // Base UI opens pointer-triggered selects on the next animation frame.
+      // A pointer-triggered select opens on the next animation frame.
       const menu = select.getAttribute("data-slot") === "select-trigger" ? await within(document.body).findByRole("listbox") : null;
       if (menu) {
         await expect.element(menu).toBeVisible();
@@ -1392,7 +1455,7 @@ for (const mode of ["light", "dark"] as const) {
         expect(getComputedStyle(document.activeElement!).outlineStyle, label + " pointer popup").toBe("none");
       }
       await userEvent.keyboard("{Escape}");
-      // Base UI hides its retained portal after exit animations, then restores focus.
+      // Wait for both the exit animation and focus restoration.
       if (menu) {
         await waitFor(() => expect(select.getAttribute("aria-expanded")).toBe("false"));
         const popup = menu.closest<HTMLElement>('[data-slot="select-content"]')!;
@@ -1454,9 +1517,9 @@ for (const mode of ["light", "dark"] as const) {
       expect(getComputedStyle(surface).outlineStyle, control.outerHTML).toBe("none");
       if (slider) {
         control.focus();
-        const previous = Number(control.getAttribute("aria-valuenow"));
+        const previous = Number((control as HTMLInputElement).value);
         await userEvent.keyboard("{ArrowRight}");
-        expect(Number(control.getAttribute("aria-valuenow"))).toBeGreaterThan(previous);
+        expect(Number((control as HTMLInputElement).value)).toBeGreaterThan(previous);
       }
       else { await userEvent.tab(); await userEvent.tab({ shift: true }); }
       expect(document.activeElement).toBe(control);
@@ -1767,15 +1830,15 @@ test("animated property confirmation reaches the viewport edge after opening com
   await commands.setReducedMotion("no-preference");
   let finishOpening = () => {};
   const opened = new Promise<void>(resolve => { finishOpening = resolve; });
-  const view = render(<PreviewModeProvider mode="light"><AlertDialog.Root onOpenChangeComplete={open => { if (open) finishOpening(); }}>
-    <AlertDialog.Trigger render={<Button />}>打开属性确认</AlertDialog.Trigger>
-    <AlertDialog.Portal><AlertDialog.Backdrop className="note-property-backdrop bg-overlay" />
+  const view = render(<PreviewModeProvider mode="light"><AlertDialog onOpenChangeComplete={open => { if (open) finishOpening(); }}>
+    <AlertDialogTrigger render={<Button />}>打开属性确认</AlertDialogTrigger>
+    <AlertDialogBackdrop className="note-property-backdrop bg-overlay" />
       <PropertyConfirmationPopup className="note-property-confirm surface-floating shadow-high" style={{ transitionDuration: "1.5s" }}>
-        <AlertDialog.Title>删除属性？</AlertDialog.Title><AlertDialog.Description>验证普通入场动画结束后的布局。</AlertDialog.Description>
-        <AlertDialog.Close render={<Button />}>取消</AlertDialog.Close>
+        <AlertDialogTitle>删除属性？</AlertDialogTitle><AlertDialogDescription>验证普通入场动画结束后的布局。</AlertDialogDescription>
+        <AlertDialogClose render={<Button />}>取消</AlertDialogClose>
       </PropertyConfirmationPopup>
-    </AlertDialog.Portal>
-  </AlertDialog.Root></PreviewModeProvider>);
+
+  </AlertDialog></PreviewModeProvider>);
   await userEvent.click(within(view.container).getByRole("button", { name: "打开属性确认" }));
   const popup = await within(document.body).findByRole("alertdialog");
   expect(parseFloat(getComputedStyle(popup).transitionDuration)).toBe(1.5);
@@ -1855,6 +1918,8 @@ for (const width of [320, 1024]) {
       await userEvent.keyboard("{ArrowDown>20}");
       const twentieth = await within(list).findByRole("option", {name: "属性标签 area/tag0019"});
       await waitFor(() => expect(search.getAttribute("aria-activedescendant")).toBe(twentieth.id));
+      await userEvent.keyboard("{Shift>}{End}{/Shift}");
+      expect(search.getAttribute("aria-activedescendant")).toBe(twentieth.id);
       await userEvent.keyboard("{End}");
       const last = await within(list).findByRole("option", {name: "属性标签 area/tag1999"});
       await waitFor(() => expect(search.getAttribute("aria-activedescendant")).toBe(last.id));
@@ -2284,9 +2349,9 @@ for (const mode of ["light", "dark"] as const) for (const width of [390, 1024]) 
     expect(getComputedStyle(webThumb).borderTopColor, "Web slider boundary").toBe(width < 768 ? "rgba(0, 0, 0, 0)" : getComputedStyle(canvas.getByTestId("border-reference")).borderTopColor);
     expect(sliderStyle.boxShadow).not.toBe("none");
     slider.focus();
-    const previous = Number(slider.getAttribute("aria-valuenow"));
+    const previous = Number((slider as HTMLInputElement).value);
     await userEvent.keyboard("{ArrowRight}");
-    expect(Number(slider.getAttribute("aria-valuenow"))).toBeGreaterThan(previous);
+    expect(Number((slider as HTMLInputElement).value)).toBeGreaterThan(previous);
     expectKeyboardOutline(thumb, mode);
     const checkFloating = (surface: HTMLElement) => {
       const style = getComputedStyle(surface);
@@ -2444,7 +2509,7 @@ for (const mode of ["light", "dark"] as const) test(`Web ActionGroup sizes share
     await waitFor(() => expect(getComputedStyle(button).backgroundColor).toBe(hoverColor));
     const before = button.getBoundingClientRect(), group = button.closest<HTMLElement>('[data-slot="action-group"]')!;
     const groupBox = group.getBoundingClientRect(), shadow = getComputedStyle(group).boxShadow, count = calls.length;
-    const click = Promise.resolve(userEvent.click(button, {delay: 400}));
+    await commands.pressLeftMouseButton();
     try {
       await waitFor(() => expect(button.matches(":active")).toBe(true));
       expect(getComputedStyle(button).backgroundColor).toBe(hoverColor);
@@ -2453,7 +2518,7 @@ for (const mode of ["light", "dark"] as const) test(`Web ActionGroup sizes share
       expect(group.getBoundingClientRect().height).toBe(groupBox.height);
       expect(getComputedStyle(group).boxShadow).toBe(shadow);
       expect(calls).toHaveLength(count);
-    } finally { await click; }
+    } finally { await commands.releaseLeftMouseButton(); }
     expect(calls).toHaveLength(count + 1);
   };
   for (const size of ["default", "lg"] as const) {
@@ -5640,7 +5705,16 @@ if (!inject("uiQualityTouch")) test("note type indicator slides only when the fi
     const plate = () => getComputedStyle(indicator);
     const offset = () => Number.parseFloat(plate().translate);
     const target = (tab: HTMLElement) => tab.getBoundingClientRect().left - list.getBoundingClientRect().left + list.scrollLeft;
+    const expectIdle = (tab: HTMLElement) => {
+      expect(tab).toHaveAttribute("aria-selected", "false");
+      expect(getComputedStyle(tab).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+      expect(getComputedStyle(tab, "::before").backgroundColor).toBe("rgba(0, 0, 0, 0)");
+    };
     expect(all).toHaveAttribute("aria-selected", "true");
+    expectIdle(images);
+    expectIdle(links);
+    expect(plate().backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+    expect(plate().getPropertyValue("--color-tab-active")).toBe(plate().getPropertyValue("--color-neutral"));
     await waitFor(() => expect(offset()).toBeCloseTo(target(all), 1));
     expect(plate().transitionDuration).toBe("0.165s, 0.165s");
     await userEvent.hover(images);
@@ -5649,6 +5723,7 @@ if (!inject("uiQualityTouch")) test("note type indicator slides only when the fi
     await expectSlide(indicator, () => userEvent.click(images));
     await waitFor(() => expect(images).toHaveAttribute("aria-selected", "true"));
     await waitFor(() => expect(offset()).toBeCloseTo(target(images), 1));
+    expectIdle(all);
     await commands.setReducedMotion("reduce");
     images.focus();
     await userEvent.keyboard("{ArrowRight}");

@@ -1,6 +1,6 @@
 # MemoCard token 定义规范
 
-现行产品、唯一 Storybook 和状态 Preview 共用 Luma / Base UI 主题。默认浅色、黑白强调色、Neutral、Noto Sans、8px 控件圆角。入口与职责总览见[设计维护入口](README.md)，工程消费见[Token 消费映射](token-consumption.md)。
+现行产品、唯一 Storybook 和状态 Preview 共用 Luma / UI SDK 主题。默认浅色、黑白强调色、Neutral、Noto Sans、8px 控件圆角。入口与职责总览见[设计维护入口](README.md)，工程消费见[Token 消费映射](token-consumption.md)。
 
 ## 权威来源
 
@@ -76,7 +76,7 @@ z-index 决定实际的前后顺序，阴影等级表达感知高度；嵌套菜
 
 原生自定义表面的平台阴影由 `NativeSurfaceState.swift` 中的 `NativeElevation` 集中管理，并登记为 `platform.elevation`：搜索与快速记录共用浮层配方，浅色/深色透明度为 9%/12%，半径 24pt、偏移 (0, 8)pt；侧栏抽屉为 11.25%/15%，半径 20pt、偏移 (-8, 0)pt，最终透明度乘展开进度。原生深色保留当前强度、浅色减淡 25%，通过 SwiftUI 的实际 colorScheme 跟随主题，不解析 CSS 多层投影。系统 Sheet、菜单外观仍由 Apple 负责。
 
-悬停、按下、选中、键盘焦点、禁用、只读和校验错误分别表达。使用 Base UI / 原生控件的真实 ARIA、disabled 和焦点机制，不能从颜色推断保存成功或同步完成。图表、syntax 和 brand 角色的登记不证明业务页面已接入；brand 未配置。
+悬停、按下、选中、键盘焦点、禁用、只读和校验错误分别表达。使用 UI SDK / 原生控件的真实 ARIA、disabled 和焦点机制，不能从颜色推断保存成功或同步完成。图表、syntax 和 brand 角色的登记不证明业务页面已接入；brand 未配置。
 
 ## 主题、偏好和单位
 

@@ -49,7 +49,7 @@ export function TagOptionSettings({ tag, vaultId, disabled, className, onChangeT
   return <>
     <Button type="button" variant="ghost" size="icon-xs" className={className} disabled={disabled}
       aria-label={`管理标签 ${tag}`} aria-haspopup="dialog" aria-expanded={Boolean(anchor)}
-      onClick={event => setAnchor(anchor ? null : event.currentTarget)}>
+      onClick={event => { if (event.currentTarget instanceof HTMLButtonElement) setAnchor(anchor ? null : event.currentTarget); }}>
       <HugeiconsIcon icon={MoreHorizontalIcon} className="size-4" aria-hidden="true" strokeWidth={2} />
     </Button>
     {anchor && <TagOptionEditor tag={tag} vaultId={vaultId} anchor={anchor} disabled={disabled} onClose={() => setAnchor(null)} onChangeTag={onChangeTag} />}

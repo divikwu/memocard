@@ -1,5 +1,5 @@
 import type { ComponentProps } from 'react';
-import { PopoverPortal } from '../components/popover';
+import { ScopedPopoverContent } from '../components/popover';
 import { createRichFormatTools } from '../../src/rich-format-core';
 import type { DialogContent } from '../components/dialog';
 import { Sheet, SheetCloseButton, SheetContent, SheetHeader, SheetTitle } from '../components/sheet';
@@ -35,7 +35,7 @@ function RichToolbar(props: ComponentProps<'div'>) {
 }
 
 export const RichFormatTools = createRichFormatTools({
-  PopoverPortal, icons: {
+  ScopedPopoverContent, icons: {
     ...richIcons,
     Superscript: richIcon(TextSuperscriptIcon),
     Subscript: richIcon(TextSubscriptIcon),

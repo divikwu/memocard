@@ -418,18 +418,222 @@ private struct WholeBodyInput: UIViewRepresentable {
     func updateUIView(_ view: Input, context: Context) {}
 }
 
-struct IOSEditor: View {
+struct IOSEditor<Placeholder: View>: View {
+    let host: NativeHost
+    let session: IOSEditSession?
+    let showsBackButton: Bool
+    @ViewBuilder let placeholder: () -> Placeholder
+    @ObservedObject private var chromeState: NativeSurfaceState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var typography = false
+    @State private var folders: [String]?
+    @State private var showsFinishButton = false
+    @State private var finishing = false
+    @State private var finishRequest = 0
+
+    init(host: NativeHost, session: IOSEditSession?, showsBackButton: Bool = false,
+         @ViewBuilder placeholder: @escaping () -> Placeholder) {
+        self.host = host
+        self.session = session
+        self.showsBackButton = showsBackButton
+        self.placeholder = placeholder
+        chromeState = host.nativeSurfaceStore.state(for: "chrome")
+    }
+
+    @ViewBuilder var body: some View {
+        if showsBackButton, #available(iOS 26.0, *) {
+            content
+                .safeAreaInset(edge: .top, spacing: 0) { detailToolbar }
+                .toolbar(.hidden, for: .navigationBar)
+        } else {
+            content.toolbar { editorToolbar }
+        }
+    }
+
+    @ToolbarContentBuilder private var editorToolbar: some ToolbarContent {
+        if showsBackButton {
+            ToolbarItem(placement: .topBarLeading) { backButton }
+        }
+        if let chrome = chromeState.surface {
+            ToolbarItem(placement: .topBarTrailing) { pageMenu(chrome) }
+        }
+        if showsFinishButton {
+            if #available(iOS 26.0, *) {
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            }
+            ToolbarItem(placement: .topBarTrailing) { finishButton }
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private var detailToolbar: some View {
+        IOSDetailNavigationBar(
+            tint: host.appearance.foreground.icon, showsFinishButton: showsFinishButton,
+            finishing: finishing, animate: !reduceMotion, back: closeEditor, finish: { finishRequest += 1 }
+        ) {
+            if let chrome = chromeState.surface {
+                pageMenu(chrome, hitSize: 44)
+                    .labelStyle(.iconOnly).imageScale(.large)
+                    .environment(\.iosAppearance, host.appearance)
+            }
+        }
+        .frame(height: 44)
+        .padding(.bottom, 10)
+    }
+
+    private var content: some View {
+        Group {
+            if let session {
+                IOSEditorContent(host: host, session: session, typography: $typography,
+                                 showsFinishButton: $showsFinishButton, finishing: $finishing,
+                                 finishRequest: finishRequest).id(session.draftKey)
+            } else {
+                placeholder()
+            }
+        }
+        .confirmationDialog(
+            "选择保存目录", isPresented: Binding(get: { folders != nil }, set: { if !$0 { folders = nil } }), presenting: folders
+        ) { paths in
+            Button("笔记库默认目录") { session?.selectFolder(nil) }
+            ForEach(paths.filter { !$0.isEmpty }, id: \.self) { folder in Button(folder) { session?.selectFolder(folder) } }
+        }
+        .onChange(of: session?.draftKey) { _, _ in
+            typography = false
+            folders = nil
+            showsFinishButton = false
+            finishing = false
+        }
+    }
+
+    private var backButton: some View {
+        Button(action: closeEditor) {
+            Image(systemName: "chevron.left").foregroundStyle(host.appearance.primaryIcon)
+        }
+        .accessibilityLabel("返回")
+    }
+
+    private func closeEditor() {
+        host.run { try await host.closeEditor() }
+    }
+
+    private func pageMenu(_ chrome: NativeSurface, hitSize: CGFloat? = nil) -> some View {
+        NativePageMenu(host: host, chrome: chrome, hitSize: hitSize) {
+            if let session, session.hash == nil {
+                Button {
+                    host.run {
+                        let paths = try await session.vault.object("listFolders")["folders"] as? [String] ?? []
+                        if host.editor === session { folders = paths }
+                    }
+                } label: {
+                    Label("选择保存目录", image: "Editor-Folder01")
+                }
+            }
+            Button { typography = true } label: {
+                Label("外观和布局", image: "Editor-SlidersHorizontal")
+            }
+            Divider()
+        }
+        .allowsHitTesting(session != nil)
+        .accessibilityHidden(session == nil)
+    }
+
+    private var finishButton: some View {
+        Button { finishRequest += 1 } label: {
+            Image(decorative: IOSEditorIcon.tick.rawValue)
+                .resizable().scaledToFit().frame(width: 24, height: 24)
+                .foregroundStyle(host.appearance.primaryIcon)
+        }
+        .disabled(finishing)
+        .accessibilityLabel("保存并完成编辑")
+        .accessibilityIdentifier("editor-finish")
+    }
+}
+
+// The detail's system bar travels with the note, outside the outer navigation bar's button morph.
+@available(iOS 26.0, *)
+private struct IOSDetailNavigationBar<Menu: View>: UIViewRepresentable {
+    let tint: UIColor
+    let showsFinishButton: Bool
+    let finishing: Bool
+    let animate: Bool
+    let back: () -> Void
+    let finish: () -> Void
+    @ViewBuilder let menu: () -> Menu
+
+    private var menuConfiguration: UIHostingConfiguration<Menu, EmptyView> {
+        UIHostingConfiguration(content: menu).margins(.all, 0)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UINavigationBar {
+        let coordinator = context.coordinator
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithTransparentBackground()
+        let bar = UINavigationBar()
+        bar.standardAppearance = appearance
+        bar.scrollEdgeAppearance = appearance
+        coordinator.menuItem.customView = menuConfiguration.makeContentView()
+        coordinator.item.leftBarButtonItem = coordinator.backItem
+        coordinator.item.rightBarButtonItem = coordinator.menuItem
+        bar.items = [coordinator.item]
+        return bar
+    }
+
+    func updateUIView(_ bar: UINavigationBar, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.back = back
+        coordinator.finish = finish
+        bar.tintColor = tint
+        coordinator.finishItem.isEnabled = !finishing
+        (coordinator.menuItem.customView as? UIContentView)?.configuration = menuConfiguration
+        guard coordinator.showsFinish != showsFinishButton else { return }
+        coordinator.showsFinish = showsFinishButton
+        coordinator.item.setRightBarButtonItems(
+            showsFinishButton ? [coordinator.finishItem, coordinator.spacer, coordinator.menuItem] : [coordinator.menuItem],
+            animated: animate
+        )
+    }
+
+    @MainActor final class Coordinator {
+        let item = UINavigationItem()
+        let menuItem = UIBarButtonItem()
+        let spacer = UIBarButtonItem.fixedSpace()
+        var showsFinish = false
+        var back: () -> Void = {}
+        var finish: () -> Void = {}
+
+        lazy var backItem: UIBarButtonItem = {
+            let symbol = UIImage.SymbolConfiguration(pointSize: 17, weight: .regular, scale: .large)
+            let image = UIImage(systemName: "chevron.left", withConfiguration: symbol)
+            let item = UIBarButtonItem(image: image, primaryAction: UIAction { [weak self] _ in self?.back() })
+            item.accessibilityLabel = "返回"
+            return item
+        }()
+
+        lazy var finishItem: UIBarButtonItem = {
+            let image = UIImage(named: IOSEditorIcon.tick.rawValue)?.withRenderingMode(.alwaysTemplate)
+            let item = UIBarButtonItem(image: image, primaryAction: UIAction { [weak self] _ in self?.finish() })
+            item.accessibilityLabel = "保存并完成编辑"
+            item.accessibilityIdentifier = "editor-finish"
+            return item
+        }()
+    }
+}
+
+private struct IOSEditorContent: View {
     let host: NativeHost
     @Bindable var session: IOSEditSession
-    @ObservedObject private var chromeState: NativeSurfaceState
+    @Binding var typography: Bool
+    @Binding var showsFinishButton: Bool
+    @Binding var finishing: Bool
+    let finishRequest: Int
     private var document: IOSNoteBlocks { session.document }
     @ScaledMetric(relativeTo: .title) private var titleSize: CGFloat = UIDevice.current.userInterfaceIdiom == .phone ? 28 : 32
     @ScaledMetric(relativeTo: .body) private var propertyTextSize = IOSTypography.fontSize
     @ScaledMetric(relativeTo: .body) private var codeToolbarIconSize: CGFloat = 22
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var titleFocused: Bool
-    @State private var showsFinishButton = false
-    @State private var finishing = false
     @State private var outlineTarget: UUID?
     @State private var bodyScrollTarget: UUID?
     @State private var bodyViewportWidth: CGFloat = 0
@@ -438,9 +642,7 @@ struct IOSEditor: View {
     @State private var wholeBody: WholeBodyDraft?
     @State private var choosingPhoto = false
     @State private var photos: [PhotosPickerItem] = []
-    @State private var typography = false
     @State private var table = false
-    @State private var folders: [String]?
     @State private var selection = NSRange(location: 0, length: 0)
     @State private var returnAnchor: IOSBodyAnchor?
     @State private var photoAnchor: IOSBodyAnchor?
@@ -464,10 +666,14 @@ struct IOSEditor: View {
     private static let saveCommand = "保存笔记"
     private var editing: Bool { !session.holdsBodyFocus && (titleFocused || document.focused != nil) }
 
-    init(host: NativeHost, session: IOSEditSession) {
+    init(host: NativeHost, session: IOSEditSession, typography: Binding<Bool>,
+         showsFinishButton: Binding<Bool>, finishing: Binding<Bool>, finishRequest: Int) {
         self.host = host
         self.session = session
-        chromeState = host.nativeSurfaceStore.state(for: "chrome")
+        _typography = typography
+        _showsFinishButton = showsFinishButton
+        _finishing = finishing
+        self.finishRequest = finishRequest
     }
 
     private var editorContent: some View {
@@ -552,6 +758,7 @@ struct IOSEditor: View {
                 showsFinishButton = editing
             }
         }
+        .onChange(of: finishRequest) { _, _ in finishEditing() }
         .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidChangeNotification)
             .merge(with: NotificationCenter.default.publisher(for: UITextField.textDidChangeNotification))) { notice in
             guard titleFocused, session.pendingFormatCommand == Self.saveCommand,
@@ -563,42 +770,6 @@ struct IOSEditor: View {
             if UserDefaults.standard.bool(forKey: "qa.observeEditorKeyboard") { EditorKeyboardDismissals() }
         }
         #endif
-        .toolbar {
-            if let chrome = chromeState.surface {
-                ToolbarItem(placement: .topBarTrailing) {
-                    NativePageMenu(host: host, chrome: chrome) {
-                        if session.hash == nil {
-                            Button {
-                                host.run { folders = try await session.vault.object("listFolders")["folders"] as? [String] ?? [] }
-                            } label: {
-                                Label("选择保存目录", image: "Editor-Folder01")
-                            }
-                        }
-                        Button {
-                            typography = true
-                        } label: {
-                            Label("外观和布局", image: "Editor-SlidersHorizontal")
-                        }
-                        Divider()
-                    }
-                }
-            }
-            if showsFinishButton {
-                if #available(iOS 26.0, *) {
-                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: finishEditing) {
-                        Image(decorative: IOSEditorIcon.tick.rawValue)
-                            .resizable().scaledToFit().frame(width: 24, height: 24)
-                            .foregroundStyle(host.appearance.primaryIcon)
-                    }
-                    .disabled(finishing)
-                    .accessibilityLabel("保存并完成编辑")
-                    .accessibilityIdentifier("editor-finish")
-                }
-            }
-        }
     }
 
     var body: some View {
@@ -619,12 +790,6 @@ struct IOSEditor: View {
             IOSLinkComposer(vault: session.vault, existing: sheet.existing, wiki: sheet.wiki, target: sheet.target, label: sheet.label,
                             apply: { target, label, wiki in applyLink(sheet.anchor, target: target, label: label, wiki: wiki) },
                             remove: { applyLink(sheet.anchor, target: nil, label: sheet.label, wiki: sheet.wiki) })
-        }
-        .confirmationDialog(
-            "选择保存目录", isPresented: Binding(get: { folders != nil }, set: { if !$0 { folders = nil } }), presenting: folders
-        ) { paths in
-            Button("笔记库默认目录") { session.selectFolder(nil) }
-            ForEach(paths.filter { !$0.isEmpty }, id: \.self) { folder in Button(folder) { session.selectFolder(folder) } }
         }
         .sheet(isPresented: $table, onDismiss: resumeEditing) {
             IOSTableComposer {
@@ -806,7 +971,7 @@ struct IOSEditor: View {
         if session.pendingFormatCommand == Self.saveCommand { session.pendingFormatCommand = nil }
         finishing = true
         Task {
-            defer { finishing = false }
+            defer { if host.editor === session { finishing = false } }
             do { try await session.flush() }
             catch {
                 // The session shows the save error with retry actions beside the title.

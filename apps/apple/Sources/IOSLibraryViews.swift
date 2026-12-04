@@ -21,7 +21,7 @@ struct IOSLibraryView: View {
     var body: some View {
         Group {
             if host.libraryEditor == nil, let editor = host.editor {
-                IOSEditor(host: host, session: editor).id(editor.draftKey)
+                IOSEditor(host: host, session: editor) { EmptyView() }.id(editor.draftKey)
             } else if host.page == .drafts || host.page == .trash {
                 IOSRecoveryList(host: host, trash: host.page == .trash).id(host.page)
             } else if host.page == .tags {

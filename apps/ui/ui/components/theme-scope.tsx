@@ -11,7 +11,7 @@ export type ThemeScopeValue = {
 };
 const ThemeScopeContext = createContext<ThemeScopeValue | null>(null);
 
-// Base UI keeps ownership of its portal nodes and focus/inert management.
+// UI SDK keeps ownership of its portal nodes and focus/inert management.
 // Only their attributes change when a scope changes; no portal is reparented.
 export function ThemeScope({ value, children }: { value: ThemeScopeValue; children: ReactNode }) {
   const parent = useContext(ThemeScopeContext);

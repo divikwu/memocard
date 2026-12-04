@@ -100,12 +100,12 @@
     pointer-events: none;
   }
   @media (hover: hover) {
-    .web-setting-list-trigger:hover:not(:active, :disabled, [aria-expanded=true], [data-popup-open])::before { background: var(--color-overlay-hover); }
+    .web-setting-list-trigger:hover:not(:active, :disabled, [aria-expanded=true], [aria-expanded=true])::before { background: var(--color-overlay-hover); }
   }
   .web-setting-list-trigger:active:not(:disabled)::before { background: var(--color-overlay-pressed); }
   .web-setting-list-value { grid-area: 1 / value; display: block; overflow: visible; overflow-wrap: anywhere; color: var(--color-text-control-secondary); font-size: var(--font-size-sm); text-align: end; }
   .web-setting-list-trigger > svg { grid-area: 1 / icon; width: var(--font-size-base); height: var(--font-size-base); color: var(--color-icon-secondary); }
-  .web-setting-list-trigger:is([aria-expanded=true], [data-popup-open]) > svg { rotate: 180deg; }
+  .web-setting-list-trigger:is([aria-expanded=true], [aria-expanded=true]) > svg { rotate: 180deg; }
   .web-file-status { margin-inline: 0; }
   .web-file-status summary { min-block-size: var(--web-settings-row-min); border-radius: var(--radius-element); }
   .web-file-status summary::before { inset: 0; }

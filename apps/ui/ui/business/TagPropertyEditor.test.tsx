@@ -253,7 +253,7 @@ it('keeps selected tags out of search results and removes associations only thro
   expect(screen.getByRole('button',{name:'移除属性标签 work'}).title).toBe('');
   expect(screen.queryByText('已选标签')).toBeNull();
   expect(screen.getByText('选择或创建').tagName).toBe('P');
-  expect(screen.queryByRole('status')).toBeNull();
+  expect(within(input.closest<HTMLElement>('.note-tag-editor')!).queryByRole('status')).toBeNull();
   await user.type(input,'work');
   expect(screen.queryByRole('option',{name:'属性标签 work'})).toBeNull();
   await user.keyboard('{Enter}');
@@ -262,7 +262,7 @@ it('keeps selected tags out of search results and removes associations only thro
   await waitFor(()=>expect(onSave).toHaveBeenCalledWith([]));
   await user.clear(input);
   expect(screen.getByRole('option',{name:'属性标签 work'})).toBeTruthy();
-  expect(screen.queryByRole('status')).toBeNull();
+  expect(within(input.closest<HTMLElement>('.note-tag-editor')!).queryByRole('status')).toBeNull();
 });
 it('excludes current body tags from suggestions and duplicate creation while allowing other library tags',async () => {
   const user = userEvent.setup(), onSave = vi.fn().mockResolvedValue(undefined);

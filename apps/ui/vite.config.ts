@@ -1,10 +1,12 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
+import { retryModuleEntries } from "./retry-module-entries";
 
 export default defineConfig({
+  test: { setupFiles: [fileURLToPath(new URL("./test-support/dom-platform.ts", import.meta.url))] },
   publicDir: fileURLToPath(new URL("./public", import.meta.url)),
   base: "./",
   resolve: { alias: {
@@ -13,7 +15,7 @@ export default defineConfig({
   } },
   worker: { format: "es" },
   server: { host: "127.0.0.1", port: 5180, strictPort: true },
-  plugins: [react(), tailwindcss(), {
+  plugins: [react(), tailwindcss(), retryModuleEntries(), {
     name: "app-content-policy",
     apply: "build",
     generateBundle() {

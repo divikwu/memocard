@@ -1,7 +1,6 @@
 // Adapted from shadcn/ui base-luma (MIT); see design/licenses/shadcn-ui.txt and design/licenses/shadcn-preview-02.md.
 import * as React from "react"
-import { mergeProps } from "@base-ui/react/merge-props"
-import { useRender } from "@base-ui/react/use-render"
+import { renderElement, type RenderProp } from "@ui-sdk/react/primitive"
 import { cn } from "@ui/lib/utils"
 
 import { IconPlaceholder } from "@ui/showcase-icons"
@@ -44,20 +43,12 @@ function BreadcrumbLink({
   className,
   render,
   ...props
-}: useRender.ComponentProps<"a">) {
-  return useRender({
-    defaultTagName: "a",
-    props: mergeProps<"a">(
-      {
-        className: cn("transition-colors hover:text-primary focus-visible:focus-ring", className),
-      },
-      props
-    ),
-    render,
-    state: {
-      slot: "breadcrumb-link",
-    },
-  })
+}: (React.ComponentProps<"a"> & { render?: RenderProp })) {
+  return renderElement("a", {
+    "data-slot": "breadcrumb-link",
+    className: cn("transition-colors hover:text-primary focus-visible:focus-ring", className),
+    ...props,
+  }, render, { slot: "breadcrumb-link" })
 }
 
 function BreadcrumbPage({ className, ...props }: React.ComponentProps<"span">) {

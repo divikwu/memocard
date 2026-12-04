@@ -35,7 +35,8 @@ export function useNotePreview(body: string, compact: boolean, hiddenTags: strin
       if (compact && viewport.current) {
         // A line-clamped body clips its own overflow before it reaches the wrapper.
         const height = Math.max(element.scrollHeight, element.firstElementChild?.scrollHeight ?? 0);
-        setOverflows(height > viewport.current.clientHeight);
+        // Firefox can report one extra scroll pixel for a fully visible line of CJK text.
+        setOverflows(height - viewport.current.clientHeight > 1);
       } else {
         setOverflows(element.scrollHeight > 360);
       }

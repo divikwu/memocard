@@ -12,6 +12,7 @@ import { appearanceCatalog } from "./appearance/catalog";
 import type { AppearanceCatalog } from "./appearance/contracts";
 import { appearanceFixture, expandedSidebarFixture } from "../../ui-state-fixtures/appearance-fixture";
 import { preloadWebEditor, renderWebApp } from "./WebAppView";
+import { noteAppearanceStoragePrefix } from "./note-appearance";
 
 let detach: (() => void) | undefined;
 beforeAll(async () => {
@@ -24,7 +25,7 @@ beforeEach(() => {
   document.elementFromPoint = () => null;
   Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
   Range.prototype.getBoundingClientRect = () => new DOMRect();
-  Object.defineProperty(document, "fonts", { configurable: true, value: { load: vi.fn(async () => [{}]) } });
+  Object.defineProperty(document, "fonts", { configurable: true, value: Object.assign(new EventTarget(), { load: vi.fn(async () => [{}]) }) });
   vi.stubGlobal("innerWidth", 1200);
   vi.stubGlobal("matchMedia", vi.fn((query: string) => ({ matches: query.includes("max-width") && window.innerWidth < 768, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
   vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -106,7 +107,7 @@ it("keeps a home-opened note under the home breadcrumb", async () => {
   await screen.findByRole("button", { name: "打开 今天的手冲记录" });
   expect(screen.queryByRole("navigation", { name: "当前位置" })).toBeNull();
   expect(screen.getByRole("heading", { name: "主页", level: 1 })).toBeDefined();
-  await user.click(screen.getByRole("button", { name: "收起侧栏" }));
+  await user.click(await screen.findByRole("button", { name: "收起侧栏" }));
   await screen.findByRole("button", { name: "展开侧栏" });
   expect(screen.queryByRole("navigation", { name: "当前位置" })).toBeNull();
   expect(document.querySelector(".web-header-separator")).toBeNull();
@@ -421,13 +422,13 @@ it("honors missing write/delete capabilities across sidebar, detail and page act
   const user = userEvent.setup();
   const { request } = await mount("loading", true);
   await screen.findByRole("button", { name: "打开 今天的手冲记录" });
-  expect(screen.getByRole("button", { name: "新建笔记" })).toHaveProperty("disabled", true);
+  expect(await screen.findByRole("button", { name: "新建笔记" })).toHaveProperty("disabled", true);
   await user.click(screen.getByRole("button", { name: "打开 今天的手冲记录" }));
   const field = await screen.findByRole("textbox", { name: "笔记内容" });
   expect(field.getAttribute("contenteditable")).toBe("false");
   await user.click(screen.getByRole("button", { name: "页面操作" }));
   const menu = await screen.findByRole("menu");
-  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["外观和布局"]);
+  expect((await within(menu).findAllByRole("menuitem")).map(item => item.textContent)).toEqual(["外观和布局"]);
   expect(request.mock.calls.some(([operation]) => ["saveNote", "deleteNote", "deleteDraft"].includes(operation))).toBe(false);
 });
 
@@ -668,19 +669,32 @@ it("keeps typography choices with the current note without saving its content", 
   expect(detail.hasAttribute("data-small-text")).toBe(false);
   await user.click(screen.getByRole("button", { name: "页面操作" }));
   const menu = await screen.findByRole("menu");
+  const appearanceTrigger = await within(menu).findByRole("menuitem", { name: "外观和布局" });
   expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["外观和布局", "移入回收站"]);
-  await user.click(within(menu).getByRole("menuitem", { name: "外观和布局" }));
+  act(() => appearanceTrigger.focus());
+  await user.keyboard("{ArrowRight}");
   const appearance = await screen.findByRole("menu", { name: "外观和布局" });
-  const choose = async (group: string, name: string) => {
+  await waitFor(() => expect(document.activeElement).toBe(within(appearance).getAllByRole("menuitemradio")[0]));
+  const writes = vi.spyOn(Storage.prototype, "setItem");
+  const noteWrites = () => writes.mock.calls.filter(([key]) => key.startsWith(noteAppearanceStoragePrefix)).length;
+  const choose = async (group: string, name: string, pointer = false) => {
     const choice = within(within(appearance).getByRole("group", { name: group })).getByRole("menuitemradio", { name });
-    act(() => choice.focus());
-    await user.keyboard("{Enter}");
+    const before = noteWrites();
+    if (pointer) await user.click(choice);
+    else {
+      act(() => choice.focus());
+      await user.keyboard("{Enter}");
+    }
     expect(choice.getAttribute("aria-checked")).toBe("true");
+    expect(noteWrites()).toBe(before + 1);
   };
   const smallText = await within(appearance).findByRole("menuitemcheckbox", { name: "小字号" });
   expect(smallText.getAttribute("aria-checked")).toBe("false");
   expect(within(appearance).queryByText("跟随全局")).toBeNull();
   await choose("标题字体", "等宽体");
+  await choose("标题字体", "等宽体", true);
+  await choose("正文字体", "衬线体", true);
+  await choose("正文字体", "无衬线体");
   await choose("正文字体", "无衬线体");
   act(() => smallText.focus());
   await user.keyboard("{Enter}");
@@ -720,6 +734,19 @@ it("keeps H5 navigation in its drawer and the global search/capture in the recor
   expect(screen.getByRole("navigation", { name: "当前位置" }).textContent).toContain("主页");
   expect(screen.queryByText("MEMOCARD")).toBeNull();
   expect(screen.queryByText("一句发现、一段灵感，留在自己的笔记里。")).toBeNull();
+});
+
+it("refreshes the mobile library once when its menu action is selected with the keyboard", async () => {
+  vi.stubGlobal("innerWidth", 390);
+  const user = userEvent.setup(), refresh = vi.fn();
+  await mount("loading", false, state => ({ ...state, onRefresh: refresh }));
+  await screen.findByRole("button", { name: "打开 今天的手冲记录" });
+  act(() => screen.getByRole("button", { name: "页面操作" }).focus());
+  await user.keyboard("{ArrowDown}{ArrowDown}");
+  expect(document.activeElement).toBe(await screen.findByRole("menuitem", { name: "刷新笔记库" }));
+  await user.keyboard(" ");
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  expect(refresh).toHaveBeenCalledTimes(1);
 });
 
 it("retains page headings and the home mascot while showing the disconnected vault guide", async () => {
@@ -813,8 +840,10 @@ it("uses a dropdown instead of the desktop rail and back button in note details"
   await waitFor(() => expect(document.activeElement).toBe(trigger));
   expect(screen.getByRole("textbox", { name: "笔记内容" })).toBe(editor);
   replaceEditorText("导航前保存正文", editor);
-  await user.click(trigger);
-  await user.click(await screen.findByRole("menuitem", { name: "标签" }));
+  act(() => trigger.focus());
+  await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+  expect(document.activeElement).toBe(await screen.findByRole("menuitem", { name: "标签" }));
+  await user.keyboard("{Enter}");
   await screen.findByRole("region", { name: "标签目录" });
   expect(fixture.snapshot().notes.find(note => note.title === "今天的手冲记录")?.body).toBe("导航前保存正文");
   expect(await screen.findByRole("navigation", { name: "桌面导航" })).toBeDefined();

@@ -14154,7 +14154,7 @@
       "type": "position",
       "status": "upstream-owned",
       "axes": [],
-      "description": "Base UI floating positioner, drawer gesture and accordion panel geometry outputs.",
+      "description": "UI SDK floating panels, tabs and disclosure geometry.",
       "sources": [
         "apps/ui/package.json"
       ],
@@ -14250,109 +14250,67 @@
       "name": "--active-tab-left",
       "type": "dimension",
       "contract": "platform.positioning",
-      "source": "apps/ui/node_modules/@base-ui/react/tabs/indicator/TabsIndicatorCssVars.d.ts"
+      "source": "apps/ui/node_modules/@ui-sdk/core/dist/components/tabs/tabs.js"
     },
     {
       "name": "--active-tab-top",
       "type": "dimension",
       "contract": "platform.positioning",
-      "source": "apps/ui/node_modules/@base-ui/react/tabs/indicator/TabsIndicatorCssVars.d.ts"
+      "source": "apps/ui/node_modules/@ui-sdk/core/dist/components/tabs/tabs.js"
     },
     {
       "name": "--active-tab-width",
       "type": "dimension",
       "contract": "platform.positioning",
-      "source": "apps/ui/node_modules/@base-ui/react/tabs/indicator/TabsIndicatorCssVars.d.ts"
+      "source": "apps/ui/node_modules/@ui-sdk/core/dist/components/tabs/tabs.js"
     },
     {
       "name": "--active-tab-height",
       "type": "dimension",
       "contract": "platform.positioning",
-      "source": "apps/ui/node_modules/@base-ui/react/tabs/indicator/TabsIndicatorCssVars.d.ts"
+      "source": "apps/ui/node_modules/@ui-sdk/core/dist/components/tabs/tabs.js"
     },
     {
       "name": "--accordion-panel-height",
       "type": "dimension",
       "contract": "platform.positioning",
-      "source": "apps/ui/node_modules/@base-ui/react/accordion/panel/AccordionPanelCssVars.d.ts"
+      "source": "apps/ui/node_modules/@ui-sdk/core/dist/components/accordion/accordion.js"
     },
     {
       "name": "--available-height",
       "type": "dimension",
       "contract": "platform.positioning",
-      "source": "apps/ui/node_modules/@base-ui/react/select/positioner/SelectPositionerCssVars.d.ts"
+      "source": "apps/ui/node_modules/@ui-sdk/core/dist/foundation/platform/position.js"
     },
     {
       "name": "--available-width",
       "type": "dimension",
       "contract": "platform.positioning",
-      "source": "apps/ui/node_modules/@base-ui/react/select/positioner/SelectPositionerCssVars.d.ts"
+      "source": "apps/ui/node_modules/@ui-sdk/core/dist/foundation/platform/position.js"
     },
     {
       "name": "--anchor-width",
       "type": "dimension",
       "contract": "platform.positioning",
-      "source": "apps/ui/node_modules/@base-ui/react/select/positioner/SelectPositionerCssVars.d.ts"
+      "source": "apps/ui/node_modules/@ui-sdk/core/dist/foundation/platform/position.js"
     },
     {
       "name": "--transform-origin",
       "type": "position",
       "contract": "platform.positioning",
-      "source": "apps/ui/node_modules/@base-ui/react/select/positioner/SelectPositionerCssVars.d.ts"
+      "source": "apps/ui/node_modules/@ui-sdk/core/dist/foundation/platform/position.js"
+    },
+    {
+      "name": "--anchor-height",
+      "type": "dimension",
+      "contract": "platform.positioning",
+      "source": "apps/ui/node_modules/@ui-sdk/core/dist/foundation/platform/position.js"
     },
     {
       "name": "--collapsible-panel-height",
       "type": "dimension",
       "contract": "platform.positioning",
-      "source": "apps/ui/node_modules/@base-ui/react/collapsible/panel/CollapsiblePanelCssVars.d.ts"
-    },
-    {
-      "name": "--nested-drawers",
-      "type": "number",
-      "contract": "platform.positioning",
-      "source": "apps/ui/node_modules/@base-ui/react/drawer/popup/DrawerPopupCssVars.d.ts"
-    },
-    {
-      "name": "--drawer-height",
-      "type": "dimension",
-      "contract": "platform.positioning",
-      "source": "apps/ui/node_modules/@base-ui/react/drawer/popup/DrawerPopupCssVars.d.ts"
-    },
-    {
-      "name": "--drawer-frontmost-height",
-      "type": "dimension",
-      "contract": "platform.positioning",
-      "source": "apps/ui/node_modules/@base-ui/react/drawer/popup/DrawerPopupCssVars.d.ts"
-    },
-    {
-      "name": "--drawer-swipe-movement-x",
-      "type": "dimension",
-      "contract": "platform.positioning",
-      "source": "apps/ui/node_modules/@base-ui/react/drawer/popup/DrawerPopupCssVars.d.ts"
-    },
-    {
-      "name": "--drawer-swipe-movement-y",
-      "type": "dimension",
-      "contract": "platform.positioning",
-      "source": "apps/ui/node_modules/@base-ui/react/drawer/popup/DrawerPopupCssVars.d.ts"
-    },
-    {
-      "name": "--drawer-snap-point-offset",
-      "type": "dimension",
-      "contract": "platform.positioning",
-      "source": "apps/ui/node_modules/@base-ui/react/drawer/popup/DrawerPopupCssVars.d.ts"
-    },
-    {
-      "name": "--drawer-swipe-strength",
-      "type": "number",
-      "contract": "platform.positioning",
-      "source": "apps/ui/node_modules/@base-ui/react/drawer/popup/DrawerPopupCssVars.d.ts"
-    },
-    {
-      "name": "--drawer-swipe-progress",
-      "type": "number",
-      "contract": "platform.positioning",
-      "source": "apps/ui/node_modules/@base-ui/react/drawer/backdrop/DrawerBackdropCssVars.d.ts"
+      "source": "apps/ui/node_modules/@ui-sdk/core/dist/components/collapsible/collapsible.js"
     }
   ]
 }

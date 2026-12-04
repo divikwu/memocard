@@ -1,6 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 import { PropertyOptionsFailure } from "../../src/PropertyOptionsFailure";
-import { Collapsible as CollapsiblePrimitive } from "@base-ui/react/collapsible";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { HugeiconsIcon, type HugeiconsIconProps } from "@hugeicons/react";
 import type { RichIcon } from "../../src/rich-editor-core";
 import Calendar03Icon from "@hugeicons/core-free-icons/Calendar03Icon";
@@ -30,7 +30,7 @@ import * as menus from "../components/dropdown-menu";
 import { cn, cnState } from "../lib/utils";
 import { ImageViewer } from "./NoteMedia";
 import { richIcons } from "./rich-icons";
-import { PropertyConfirmationPortal, PropertyConfirmationPopup } from "./property-confirmation";
+import { PropertyConfirmationBackdrop, PropertyConfirmationPopup } from "./property-confirmation";
 import "./tag.css";
 import "./note-properties.css";
 
@@ -62,7 +62,7 @@ export function TagPill({ name, className, children, ...props }: ComponentProps<
 }
 
 export { NameEditor } from "./NameEditor";
-export const PropertyOptionMenu = createPropertyOptionMenu({ ...menus, ...propertyIcons, Button, Input, TagPill, ConfirmationPortal: PropertyConfirmationPortal, ConfirmationPopup: PropertyConfirmationPopup });
+export const PropertyOptionMenu = createPropertyOptionMenu({ ...menus, ...propertyIcons, Button, Input, TagPill, ConfirmationBackdrop: PropertyConfirmationBackdrop, ConfirmationPopup: PropertyConfirmationPopup });
 export const TagColorMenu = createTagColorMenu({ PropertyOptionMenu });
 export const ImagePropertyEditor = createImagePropertyEditor({ ...menus, ...propertyIcons, Button, Skeleton, Popover: PropertyPopover, PopoverContent: PropertyPopoverContent, PopoverTrigger: PropertyPopoverTrigger, DropdownMenuContent: props => <menus.DropdownMenuContent {...props} className={cnState(props.className, "note-property-image-menu")} />, ImageViewer });
-export const collapsibles = { Collapsible: CollapsiblePrimitive.Root, CollapsibleContent: CollapsiblePrimitive.Panel, CollapsibleTrigger: CollapsiblePrimitive.Trigger };
+export const collapsibles = { Collapsible: Collapsible, CollapsibleContent: CollapsiblePanel, CollapsibleTrigger: CollapsibleTrigger };

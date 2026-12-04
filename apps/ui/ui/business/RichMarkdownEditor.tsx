@@ -1,5 +1,5 @@
-import { PopoverPortal } from '../components/popover';
-import { DropdownMenuPortal } from '../components/dropdown-menu';
+import { ScopedPopoverContent } from '../components/popover';
+import { ScopedMenuContent } from '../components/dropdown-menu';
 import { recoverableLazy } from "../components/recoverable-lazy";
 import { createRichMarkdownEditor } from '../../src/rich-editor-core';
 import { createRichHeadingFolding } from '../../src/rich-heading-fold-core';
@@ -19,7 +19,7 @@ const RichHeadingFoldButton = createRichHeadingFoldButton(richIcons.ChevronRight
 const RichHeadingFolding = createRichHeadingFolding(RichHeadingFoldButton);
 export type { RichEditorProps } from '../../src/rich-editor-core';
 export const RichMarkdownEditor = createRichMarkdownEditor({
-  PopoverPortal, MenuPortal: DropdownMenuPortal, RichHeadingFolding, icons: richIcons, Markdown: props => <NoteMarkdown {...props} />, NoteImage: VaultImage,
+  ScopedPopoverContent, ScopedMenuContent, RichHeadingFolding, icons: richIcons, Markdown: props => <NoteMarkdown {...props} />, NoteImage: VaultImage,
   RichCodeBlock, RichFormatTools, RichImageTools, CalloutColorsMenu, CalloutIconPicker,
   NoteOutline,
   contentClassName: 'markdown typeset typeset-memocard ui-note-markdown rich-editor-content', uiClassName: 'ui-rich-ui',

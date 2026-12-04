@@ -1,19 +1,20 @@
 // Adapted from shadcn/ui base-luma (MIT); see design/licenses/shadcn-ui.txt and design/themes/ui-luma.sources.json.
 "use client"
 
-import { Switch as SwitchPrimitive } from "@base-ui/react/switch"
+import { Switch as SwitchPrimitive, SwitchThumb } from "@ui-sdk/react/switch"
 import { cnState } from "../lib/utils"
 
 function Switch({
   className,
   size = "default",
   ...props
-}: SwitchPrimitive.Root.Props & {
+}: React.ComponentProps<typeof SwitchPrimitive> & {
   size?: "sm" | "default"
 }) {
   return (
-    <SwitchPrimitive.Root
+    <SwitchPrimitive
       data-slot="switch"
+      tabIndex={0}
       data-size={size}
       className={cnState(
         className,
@@ -21,11 +22,11 @@ function Switch({
       )}
       {...props}
     >
-      <SwitchPrimitive.Thumb
+      <SwitchThumb
         data-slot="switch-thumb"
         className="pointer-events-none block rounded-full bg-body shadow-control ring-0 transition-transform group-data-[size=default]/switch:h-4 group-data-[size=default]/switch:w-6 group-data-[size=sm]/switch:h-3 group-data-[size=sm]/switch:w-4 data-checked:translate-x-[calc(100%-8px)] data-checked:bg-switch-checked data-unchecked:translate-x-0 data-unchecked:bg-switch-unchecked"
       />
-    </SwitchPrimitive.Root>
+    </SwitchPrimitive>
   )
 }
 

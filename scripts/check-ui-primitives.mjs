@@ -11,8 +11,8 @@ async function filesAt(directory) {
 
 const files = ["apps/ui/package.json", "pnpm-lock.yaml", ...(await filesAt("apps/ui/src")), ...(await filesAt("apps/ui/ui"))];
 for (const file of files.filter(file => /\.(?:json|yaml|tsx?|css)$/.test(file))) {
-  if (/radix/i.test(await readFile(file, "utf8"))) throw new Error(`Radix reference in active UI: ${file}`);
+  if (/(?:@base-ui\/|radix)/i.test(await readFile(file, "utf8"))) throw new Error(`Retired primitive reference in active UI: ${file}`);
 }
 const config = JSON.parse(await readFile("apps/ui/components.json", "utf8"));
-if (config.style !== "base-luma" || config.tailwind.css !== "ui/styles.css" || config.aliases.ui !== "@ui/components" || config.aliases.utils !== "@ui/lib/utils") throw new Error("shadcn must generate the current Luma components and theme.");
-console.log("UI primitives passed: Base UI only; no Radix in source, dependencies or lockfile.");
+if (config.style !== "ui-sdk-luma" || config.tailwind.css !== "ui/styles.css" || config.aliases.ui !== "@ui/components" || config.aliases.utils !== "@ui/lib/utils") throw new Error("shadcn must generate the current Luma components and theme.");
+console.log("UI primitives passed: UI SDK; no Base UI or Radix in source, dependencies or lockfile.");

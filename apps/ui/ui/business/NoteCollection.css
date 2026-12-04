@@ -24,6 +24,7 @@
   border-radius: 0;
   scroll-padding-inline: var(--spacing-1);
 }
+.ui-note-recent-tags[role=tablist] > * { --color-tab-active: var(--color-neutral); }
 @media (forced-colors: none) {
   .ui-note-recent-tags:is([data-overflow-start], [data-overflow-end]) {
     --recent-tags-fade-width: calc(var(--spacing-1) * 6);

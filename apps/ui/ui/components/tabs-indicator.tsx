@@ -1,6 +1,6 @@
-import { Tabs } from "@base-ui/react/tabs";
+import { TabsIndicator as TabsIndicatorPrimitive } from "@ui-sdk/react/tabs";
 import "./tabs-indicator.css";
 
 export default function TabsIndicator() {
-  return <Tabs.Indicator data-slot="tabs-indicator" aria-hidden="true" />;
+  return <TabsIndicatorPrimitive data-slot="tabs-indicator" aria-hidden="true" />;
 }

@@ -1,6 +1,27 @@
 import { Component, lazy, useEffect, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
+import type { retryModuleSources } from "../../retry-module-entries";
 import { localWebEntryMissing } from "../web/local-web-entry-missing";
 import { Button } from "./button";
+
+export function retryableImport<T>(name: keyof typeof retryModuleSources, load: () => Promise<T>): () => Promise<T> {
+  let failures = 0;
+  let current: Promise<T> | undefined;
+  return () => {
+    if (current) return current;
+    const entry = failures && typeof document !== "undefined"
+      ? document.head.querySelector<HTMLMetaElement>(`meta[name="memocard-module-${name}"]`)?.content : undefined;
+    // WebKit can reuse a failed preload even when React creates a fresh lazy component.
+    const retryURL = entry && new URL(entry, document.baseURI);
+    if (retryURL) retryURL.searchParams.set("module-retry", String(failures));
+    const request = retryURL ? import(/* @vite-ignore */ retryURL.href) as Promise<T> : load();
+    current = request.catch(error => {
+      failures++;
+      current = undefined;
+      throw error;
+    });
+    return current;
+  };
+}
 
 function LoadRecovery({ title, retry }: { title: string; retry: () => void }) {
   const [needsRefresh, setNeedsRefresh] = useState(false);

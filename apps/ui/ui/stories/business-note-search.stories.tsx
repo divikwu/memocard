@@ -197,7 +197,7 @@ export const MobilePreservedSessionRegression: Story = {
     await waitFor(() => expect(search.getByRole("listbox")).toHaveAttribute("aria-busy", "false"));
     await userEvent.click(search.getByRole("button", { name: "加载更多结果" }));
     await search.findByRole("option", { name: "计划复盘" });
-    // Base UI restores the removed paging control's focus to the Popup again next frame.
+    // Allow the popup to restore focus after the paging control is removed.
     await waitFor(() => expect(body.getByRole("dialog", { name: "搜索笔记" })).toHaveFocus());
     await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
     await userEvent.click(input);

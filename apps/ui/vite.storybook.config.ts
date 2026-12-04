@@ -1,12 +1,13 @@
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
 const uiRoot = fileURLToPath(new URL(".", import.meta.url));
 
 export default defineConfig({
+  test: { setupFiles: [fileURLToPath(new URL("./test-support/dom-platform.ts", import.meta.url))] },
   root: fileURLToPath(new URL("./ui", import.meta.url)),
   cacheDir: fileURLToPath(new URL("./node_modules/.vite-ui", import.meta.url)),
   resolve: { alias: { "@ui": path.join(uiRoot, "ui"), "@": path.join(uiRoot, "src") } },

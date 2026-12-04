@@ -610,9 +610,9 @@
       ]
     },
     {
-      "utility": "m-(--drawer-inset,0px)",
-      "step": null,
-      "value": "var(--drawer-inset,0px)",
+      "utility": "m-2",
+      "step": "2",
+      "value": "2",
       "consumers": [
         "apps/ui/ui/components/drawer.tsx"
       ]
@@ -933,7 +933,7 @@
         "apps/ui/ui/business/TagsLoading.tsx",
         "apps/ui/ui/business/TagsPage.tsx",
         "apps/ui/ui/components/sidebar.tsx",
-        "apps/ui/ui/web/WebAppView.tsx"
+        "apps/ui/ui/web/NoteAppearanceMenu.tsx"
       ]
     },
     {

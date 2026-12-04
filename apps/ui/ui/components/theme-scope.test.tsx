@@ -25,7 +25,7 @@ it("updates stable portal roots without rebuilding dialogs or nested popovers", 
   const user = userEvent.setup(); const view = render(<Fixture />);
   const dialog = await screen.findByRole("dialog", { name: "作用域对话框" });
   expect(dialog.getAttribute("data-ui-theme")).toBe("light");
-  const portal = dialog.closest('[data-slot="dialog-portal"]')!;
+  const portal = dialog.closest("[data-appearance-scope]")!;
   expect(portal.getAttribute("data-interface-theme")).toBe("paper");
   expect(portal.getAttribute("data-web-palette")).toBe("blue");
   await user.click(screen.getByRole("button", { name: "嵌套浮层" }));
@@ -34,7 +34,7 @@ it("updates stable portal roots without rebuilding dialogs or nested popovers", 
   view.rerender(<Fixture mode="dark" />);
   expect(screen.getByRole("dialog", { name: "作用域对话框" })).toBe(dialog);
   expect(screen.getByRole("dialog", { name: "嵌套内容" })).toBe(popover);
-  expect(dialog.closest('[data-slot="dialog-portal"]')).toBe(portal);
+  expect(dialog.closest("[data-appearance-scope]")).toBe(portal);
   expect(popover.closest("[data-appearance-scope]")).toBe(scope);
   expect(scope.getAttribute("data-ui-theme")).toBe("dark");
   expect(dialog.getAttribute("data-ui-theme")).toBe("dark");

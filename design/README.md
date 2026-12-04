@@ -59,7 +59,7 @@
 
 ## 上游来源
 
-- [Base UI](https://base-ui.com/react/overview/quick-start)
+- [UI SDK](https://ui-sdk.dev)
 - [Tailwind CSS](https://tailwindcss.com/docs/theme)
 - [DTCG 2025.10](https://www.designtokens.org/tr/2025.10/format/)
 - [Style Dictionary](https://styledictionary.com/reference/hooks/formats/)

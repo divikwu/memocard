@@ -43,17 +43,17 @@ export function RichImageTools({ editor, getPos, alt, onEditCaption }: { editor:
         } else onEditCaption();
       }}>
       <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon" aria-label={`图片布局 ${alt}`} data-ui-tooltip="图片布局" />}><richIcons.MoreHorizontal aria-hidden="true" /></DropdownMenuTrigger>
-      <DropdownMenuContent side="bottom" align="end" sideOffset={6} className="ui-rich-ui rich-block-menu" aria-label="图片布局" finalFocus={() => !captionAction.current}>
-        {row && <DropdownMenuItem onClick={() => { captionAction.current = true; }}><HugeiconsIcon icon={SubtitleIcon} strokeWidth={2} aria-hidden="true" />{hasCaption || legacyCaption ? "编辑图注" : "添加图注"}</DropdownMenuItem>}
-        <DropdownMenuItem disabled={!join(previous, "right")} onClick={() => applyImageTransaction(editor, join(previous, "right"))}>{columns}与上一行并排</DropdownMenuItem>
-        <DropdownMenuItem disabled={!join(next, "left")} onClick={() => applyImageTransaction(editor, join(next, "left"))}>{columns}与下一行并排</DropdownMenuItem>
+      <DropdownMenuContent side="bottom" align="end" sideOffset={6} className="ui-rich-ui rich-block-menu" aria-label="图片布局" finalFocus={captionAction.current ? "none" : "trigger"}>
+        {row && <DropdownMenuItem onSelect={() => { captionAction.current = true; }}><HugeiconsIcon icon={SubtitleIcon} strokeWidth={2} aria-hidden="true" />{hasCaption || legacyCaption ? "编辑图注" : "添加图注"}</DropdownMenuItem>}
+        <DropdownMenuItem disabled={!join(previous, "right")} onSelect={() => applyImageTransaction(editor, join(previous, "right"))}>{columns}与上一行并排</DropdownMenuItem>
+        <DropdownMenuItem disabled={!join(next, "left")} onSelect={() => applyImageTransaction(editor, join(next, "left"))}>{columns}与下一行并排</DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem disabled={!grouped || index <= 0} onClick={() => move(-1)}><HugeiconsIcon icon={ArrowLeft01Icon} aria-hidden="true" strokeWidth={2} />向左移动</DropdownMenuItem>
-        <DropdownMenuItem disabled={!grouped || !row || index >= row.images.length - 1} onClick={() => move(1)}><HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" strokeWidth={2} />向右移动</DropdownMenuItem>
-        <DropdownMenuItem disabled={!grouped} onClick={() => { if (row) setImageWidths(editor, row.pos, row.images.map(() => 1)); }}>{columns}等宽排列</DropdownMenuItem>
+        <DropdownMenuItem disabled={!grouped || index <= 0} onSelect={() => move(-1)}><HugeiconsIcon icon={ArrowLeft01Icon} aria-hidden="true" strokeWidth={2} />向左移动</DropdownMenuItem>
+        <DropdownMenuItem disabled={!grouped || !row || index >= row.images.length - 1} onSelect={() => move(1)}><HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" strokeWidth={2} />向右移动</DropdownMenuItem>
+        <DropdownMenuItem disabled={!grouped} onSelect={() => { if (row) setImageWidths(editor, row.pos, row.images.map(() => 1)); }}>{columns}等宽排列</DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem disabled={!grouped} onClick={() => { if (pos != null) splitImageRow(editor, pos, true); }}>{rows}移到独立一行</DropdownMenuItem>
-        <DropdownMenuItem disabled={!grouped} onClick={() => { if (pos != null) splitImageRow(editor, pos); }}>{rows}全部拆为单行</DropdownMenuItem>
+        <DropdownMenuItem disabled={!grouped} onSelect={() => { if (pos != null) splitImageRow(editor, pos, true); }}>{rows}移到独立一行</DropdownMenuItem>
+        <DropdownMenuItem disabled={!grouped} onSelect={() => { if (pos != null) splitImageRow(editor, pos); }}>{rows}全部拆为单行</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   </ActionGroup>;

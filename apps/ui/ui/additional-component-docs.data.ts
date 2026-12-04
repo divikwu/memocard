@@ -5,7 +5,7 @@ type AdditionalComponentDoc = Omit<ComponentDoc, "key"> & { key: AdditionalCompo
 
 export const additionalComponentDocs: Record<AdditionalComponentKey, AdditionalComponentDoc> = {
   accordion: {
-    key: "accordion", name: "Accordion", description: "将一组说明组织为可展开的面板。Base UI 管理展开状态、触发器与内容关联，Luma 封装提供边框、图标和过渡。",
+    key: "accordion", name: "Accordion", description: "将一组说明组织为可展开的面板。UI SDK 管理展开状态、触发器与内容关联，Luma 封装提供边框、图标和过渡。",
     anatomy: ["Accordion：维护展开项的值数组。", "AccordionItem：用唯一 value 标识一个面板。", "AccordionTrigger / AccordionContent：面板标题按钮与对应内容。"],
     practices: ["标题应在收起时也能说明内容。分组外框与内部横线使用 border-divider：浅色 black / 8%，深色 white / 10%。", "比较多个面板时使用 multiple；简短的必要说明可直接显示。", "每项使用稳定且唯一的 value。"],
     props: [
@@ -16,7 +16,7 @@ export const additionalComponentDocs: Record<AdditionalComponentKey, AdditionalC
       { name: "orientation", type: '"horizontal" | "vertical"', defaultValue: "vertical", description: "Accordion 属性：决定方向键导航方向；当前布局用于纵向内容。" },
       { name: "AccordionItem.value", type: "unknown", description: "子项属性：面板的稳定标识。" },
     ],
-    accessibility: [{ title: "键盘", description: "Tab 聚焦标题，Enter 或空格展开；方向键在标题间移动。" }, { title: "标题与内容", description: "Base UI 维护 aria-expanded 和面板关联；标题按钮内避免嵌套其它可交互元素。" }],
+    accessibility: [{ title: "键盘", description: "Tab 聚焦标题，Enter 或空格展开；方向键在标题间移动。" }, { title: "标题与内容", description: "UI SDK 维护 aria-expanded 和面板关联；标题按钮内避免嵌套其它可交互元素。" }],
     code: `import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@ui/components/accordion";
 
 <Accordion defaultValue={["theme"]}>
@@ -117,18 +117,18 @@ const data = [{ day: "周一", notes: 4 }, { day: "周二", notes: 7 }];
 </ChartContainer>`,
   },
   checkbox: {
-    key: "checkbox", name: "Checkbox", description: "在独立的开关状态之间选择，或表示一组选项的部分选中状态。Base UI 管理选中、混合状态及表单输入。",
+    key: "checkbox", name: "Checkbox", description: "在独立的开关状态之间选择，或表示一组选项的部分选中状态。UI SDK 管理选中、混合状态及表单输入。",
     anatomy: ["Checkbox：可聚焦的选择控件。", "Indicator：封装内的选择标记。", "Label：与唯一 id 关联的可见名称。"],
     practices: ["多个选项可以独立选择时使用复选框。", "部分选中状态应根据子项状态计算；点击后更新为明确的选中状态。", "禁用原因用文字解释，避免依赖灰色外观。"],
     props: [
-      { name: "checked / defaultChecked", type: "boolean", description: "Base UI 属性：受控或初始选中状态。" },
-      { name: "onCheckedChange", type: "(checked: boolean, eventDetails) => void", description: "Base UI 属性：选中状态变更。" },
-      { name: "indeterminate", type: "boolean", defaultValue: "false", description: "Base UI 属性：表示部分选中，与 checked 分开维护。" },
-      { name: "disabled / readOnly", type: "boolean", defaultValue: "false", description: "Base UI 属性：禁用或只读。" },
+      { name: "checked / defaultChecked", type: "boolean", description: "UI SDK 属性：受控或初始选中状态。" },
+      { name: "onCheckedChange", type: "(checked: boolean, eventDetails) => void", description: "UI SDK 属性：选中状态变更。" },
+      { name: "indeterminate", type: "boolean", defaultValue: "false", description: "UI SDK 属性：表示部分选中，与 checked 分开维护。" },
+      { name: "disabled / readOnly", type: "boolean", defaultValue: "false", description: "UI SDK 属性：禁用或只读。" },
       { name: "name / value", type: "string", description: "表单属性：提交字段名与选中时的值。" },
       { name: "id", type: "string", description: "用于关联 Label 的唯一标识；重复示例建议用 useId。" },
     ],
-    accessibility: [{ title: "名称", description: "通过 Label 的 htmlFor 关联控件 id；点击标签也应切换复选框。" }, { title: "键盘与状态", description: "Tab 聚焦，空格切换；Base UI 维护 checked / mixed 的可访问状态。" }],
+    accessibility: [{ title: "名称", description: "通过 Label 的 htmlFor 关联控件 id；点击标签也应切换复选框。" }, { title: "键盘与状态", description: "Tab 聚焦，空格切换；UI SDK 维护 checked / mixed 的可访问状态。" }],
     code: `import { useId } from "react";
 import { Checkbox } from "@ui/components/checkbox";
 import { Label } from "@ui/components/label";
@@ -142,20 +142,20 @@ function CheckboxField() {
 }`,
   },
   combobox: {
-    key: "combobox", name: "Combobox", description: "将可搜索输入与选项列表组合。Base UI 处理过滤、活动选项、选择和键盘操作，Luma 封装提供输入组与弹层样式。",
+    key: "combobox", name: "Combobox", description: "将可搜索输入与选项列表组合。UI SDK 处理过滤、活动选项、选择和键盘操作，Luma 封装提供输入组与弹层样式。",
     anatomy: ["Combobox：数据项与选择状态。", "ComboboxInput：可编辑输入、下拉触发器与可选清除按钮。", "ComboboxContent / List / Item / Empty：弹层、候选项和无结果状态。"],
     practices: ["为字段提供可见名称和能理解的选项文字。", "弹层需要和完整输入组等宽时，用 useComboboxAnchor 绑定输入组外层，并传给 ComboboxContent.anchor，使尺寸和定位跟随容器。", "少量且无需搜索的选项可使用 Select。", "输入清空、无结果和已选择状态都应有明确反馈。"],
     props: [
-      { name: "Combobox.items", type: "readonly Value[]", description: "Base UI 属性：候选项数据；对象项需要配置对应的字符串转换方式。" },
-      { name: "Combobox.value / defaultValue", type: "Value | null（单选）/ readonly Value[]（多选）", description: "Base UI 属性：受控值或初始选择；多选在根组件设置 multiple，使用值数组。" },
-      { name: "Combobox.onValueChange", type: "(value, eventDetails) => void", description: "Base UI 属性：选择或清除时的变更回调。" },
+      { name: "Combobox.items", type: "readonly Value[]", description: "UI SDK 属性：候选项数据；对象项需要配置对应的字符串转换方式。" },
+      { name: "Combobox.value / defaultValue", type: "Value | null（单选）/ readonly Value[]（多选）", description: "UI SDK 属性：受控值或初始选择；多选在根组件设置 multiple，使用值数组。" },
+      { name: "Combobox.onValueChange", type: "(value, eventDetails) => void", description: "UI SDK 属性：选择或清除时的变更回调。" },
       { name: "ComboboxInput.showTrigger / showClear", type: "boolean", defaultValue: "true / false", description: "封装属性：显示展开按钮或清除按钮。" },
       { name: "ComboboxInput.triggerAriaLabel / clearAriaLabel", type: "string", defaultValue: "切换选项 / 清除选择", description: "封装属性：覆盖内建图标按钮的可访问名称，用于本地化或补充任务上下文。" },
       { name: "ComboboxChip.removeAriaLabel", type: "string", defaultValue: "移除 [文字] / 移除选项", description: "封装属性：覆盖多选标签的移除按钮名称。简单文字自动加入名称；复杂节点建议显式命名。" },
       { name: "ComboboxInput.disabled", type: "boolean", defaultValue: "false", description: "禁用输入、展开和清除交互。" },
       { name: "ComboboxContent.side / align", type: '"top" | "bottom" | "left" | "right" / "start" | "center" | "end"', defaultValue: "bottom / start", description: "弹层相对输入框的位置。" },
     ],
-    accessibility: [{ title: "输入名称", description: "Label 的 htmlFor 关联输入 id，同时为 Label 提供独立 id 并由 ComboboxInput 的 aria-labelledby 显式引用，使弹层展开后仍保留名称关联；placeholder 仅提供示例。内建按钮默认使用中文名称，跨语言场景通过 triggerAriaLabel、clearAriaLabel 和多选标签的 removeAriaLabel 覆盖。" }, { title: "键盘", description: "输入筛选，方向键浏览，Enter 选择，Escape 关闭；保留 Base UI 的活动项与列表关联。" }],
+    accessibility: [{ title: "输入名称", description: "Label 的 htmlFor 关联输入 id，同时为 Label 提供独立 id 并由 ComboboxInput 的 aria-labelledby 显式引用，使弹层展开后仍保留名称关联；placeholder 仅提供示例。内建按钮默认使用中文名称，跨语言场景通过 triggerAriaLabel、clearAriaLabel 和多选标签的 removeAriaLabel 覆盖。" }, { title: "键盘", description: "输入筛选，方向键浏览，Enter 选择，Escape 关闭；保留 UI SDK 的活动项与列表关联。" }],
     code: `import { useId } from "react";
 import { Label } from "@ui/components/label";
 import { Combobox, ComboboxInput, ComboboxContent, ComboboxList, ComboboxItem, ComboboxEmpty } from "@ui/components/combobox";
@@ -319,17 +319,17 @@ function StatusField() {
 }`,
   },
   progress: {
-    key: "progress", name: "Progress", description: "呈现任务完成比例或无法估计的等待状态。Base UI 提供进度语义，封装自动生成 Track 与 Indicator，可组合标签和数值。",
+    key: "progress", name: "Progress", description: "呈现任务完成比例或无法估计的等待状态。UI SDK 提供进度语义，封装自动生成 Track 与 Indicator，可组合标签和数值。",
     anatomy: ["Progress：当前值与范围。", "ProgressLabel / ProgressValue：任务名称与可见数值。", "Track / Indicator：由 Progress 默认渲染的进度轨道。"],
     practices: ["已知进度使用准确数值；无法估计时传 null。", "为任务提供名称，并在完成或失败时显示文字反馈。", "进度条显示状态，取消与重试使用相邻按钮。"],
     props: [
-      { name: "value", type: "number | null", description: "Base UI 必需属性：当前值；null 表示不确定进度。" },
-      { name: "min", type: "number", defaultValue: "0", description: "Base UI 属性：范围最小值。" },
-      { name: "max", type: "number", defaultValue: "100", description: "Base UI 属性：范围最大值。" },
-      { name: "format", type: "Intl.NumberFormatOptions", description: "Base UI 属性：格式化可见数值和辅助技术读取的数值。" },
+      { name: "value", type: "number | null", description: "UI SDK 必需属性：当前值；null 表示不确定进度。" },
+      { name: "min", type: "number", defaultValue: "0", description: "UI SDK 属性：范围最小值。" },
+      { name: "max", type: "number", defaultValue: "100", description: "UI SDK 属性：范围最大值。" },
+      { name: "format", type: "Intl.NumberFormatOptions", description: "UI SDK 属性：格式化可见数值和辅助技术读取的数值。" },
       { name: "children", type: "ReactNode", description: "可组合 ProgressLabel 和 ProgressValue；封装会附加轨道，无需重复添加。" },
     ],
-    accessibility: [{ title: "名称与数值", description: "使用 ProgressLabel 或 aria-label 说明任务；Base UI 维护进度值与范围语义。" }, { title: "完成反馈", description: "任务完成或失败时提供可读状态；避免每次微小进度更新都触发额外 live 播报。" }],
+    accessibility: [{ title: "名称与数值", description: "使用 ProgressLabel 或 aria-label 说明任务；UI SDK 维护进度值与范围语义。" }, { title: "完成反馈", description: "任务完成或失败时提供可读状态；避免每次微小进度更新都触发额外 live 播报。" }],
     code: `import { Progress, ProgressLabel, ProgressValue } from "@ui/components/progress";
 
 <Progress value={60}>
@@ -338,14 +338,14 @@ function StatusField() {
 </Progress>`,
   },
   "radio-group": {
-    key: "radio-group", name: "Radio Group", description: "从一组互斥选项中选择一个值。Base UI 管理组内键盘导航、选中状态及表单字段。",
+    key: "radio-group", name: "Radio Group", description: "从一组互斥选项中选择一个值。UI SDK 管理组内键盘导航、选中状态及表单字段。",
     anatomy: ["RadioGroup：选择值、字段名与组名称。", "RadioGroupItem：具有唯一 value 的单选项。", "Label：每个选项的可见名称。"],
     practices: ["选项应相互排斥，并采用可比较的措辞。", "将相关选项放在同一组并提供组名称。", "不要在用户选择后立即触发意外导航或提交。"],
     props: [
-      { name: "RadioGroup.value / defaultValue", type: "Value", description: "Base UI 属性：受控值或初始选择。" },
-      { name: "RadioGroup.onValueChange", type: "(value: Value, eventDetails) => void", description: "Base UI 属性：选中项变更回调。" },
-      { name: "RadioGroup.name", type: "string", description: "Base UI 属性：表单字段名。" },
-      { name: "RadioGroup.disabled / readOnly / required", type: "boolean", defaultValue: "false", description: "Base UI 属性：整组禁用、只读或必填。" },
+      { name: "RadioGroup.value / defaultValue", type: "Value", description: "UI SDK 属性：受控值或初始选择。" },
+      { name: "RadioGroup.onValueChange", type: "(value: Value, eventDetails) => void", description: "UI SDK 属性：选中项变更回调。" },
+      { name: "RadioGroup.name", type: "string", description: "UI SDK 属性：表单字段名。" },
+      { name: "RadioGroup.disabled / readOnly / required", type: "boolean", defaultValue: "false", description: "UI SDK 属性：整组禁用、只读或必填。" },
       { name: "RadioGroupItem.value", type: "Value", description: "必需的单选项值，组内唯一。" },
       { name: "RadioGroupItem.disabled", type: "boolean", defaultValue: "false", description: "禁用单个选项。" },
     ],
@@ -365,11 +365,11 @@ function DensityField() {
 }`,
   },
   separator: {
-    key: "separator", name: "Separator", description: "在相关内容组之间建立视觉与语义分隔。Base UI Separator 提供方向与分隔语义，Luma 封装提供细线样式。",
+    key: "separator", name: "Separator", description: "在相关内容组之间建立视觉与语义分隔。UI SDK Separator 提供方向与分隔语义，Luma 封装提供细线样式。",
     anatomy: ["Separator：分隔节点。", "orientation：水平或垂直方向。", "className：长度与局部布局。"],
     practices: ["仅在内容分组确实需要时使用。默认颜色使用 bg-divider（--color-divider）：浅色 black / 8%，深色 white / 10%。", "垂直分隔需要有明确高度的容器。", "仅为装饰的线条可使用 aria-hidden。"],
     props: [
-      { name: "orientation", type: '"horizontal" | "vertical"', defaultValue: "horizontal", description: "Base UI 属性：线条方向与 aria-orientation。" },
+      { name: "orientation", type: '"horizontal" | "vertical"', defaultValue: "horizontal", description: "UI SDK 属性：线条方向与 aria-orientation。" },
       { name: "className", type: "string | ((state) => string | undefined)", description: "自定义尺寸和局部布局；回调的 state.orientation 为 horizontal 或 vertical，结果与基础样式合并。" },
       { name: "aria-hidden", type: "boolean", description: "原生 ARIA 属性：纯装饰分隔使用 true。" },
     ],
@@ -429,19 +429,19 @@ function DensityField() {
 </div>`,
   },
   slider: {
-    key: "slider", name: "Slider", description: "在连续范围或固定步长之间调整数值。Base UI 处理拖动、键盘和数值语义，封装根据值的数量生成滑块。",
+    key: "slider", name: "Slider", description: "在连续范围或固定步长之间调整数值。UI SDK 处理拖动、键盘和数值语义，封装根据值的数量生成滑块。",
     anatomy: ["Slider：数值、范围和交互状态。", "Control / Track / Indicator：拖动区域、轨道与填充。", "Thumb：根据 value 或 defaultValue 数量自动生成。"],
     practices: ["提供可见名称、当前数值和能理解的单位。", "使用符合任务的步长，避免要求拖动到难以达到的精确值。", "本页演示单滑块；当前封装的多个滑块共享名称，范围选择前需补充可区分的逐项标签。"],
     props: [
-      { name: "value / defaultValue", type: "number | readonly number[]", description: "Base UI 属性：受控值或初始值；数组可生成多个滑块。" },
-      { name: "onValueChange", type: "(value, eventDetails) => void", description: "Base UI 属性：拖动或键盘调整时的值变更。" },
-      { name: "min / max", type: "number", defaultValue: "0 / 100", description: "Base UI 属性：可用数值范围。" },
-      { name: "step", type: "number", defaultValue: "1", description: "Base UI 属性：每次调整的数值增量。" },
-      { name: "orientation", type: '"horizontal" | "vertical"', defaultValue: "horizontal", description: "Base UI 属性：滑动方向。" },
-      { name: "disabled", type: "boolean", defaultValue: "false", description: "Base UI 属性：禁用调整。" },
+      { name: "value / defaultValue", type: "number | readonly number[]", description: "UI SDK 属性：受控值或初始值；数组可生成多个滑块。" },
+      { name: "onValueChange", type: "(value, eventDetails) => void", description: "UI SDK 属性：拖动或键盘调整时的值变更。" },
+      { name: "min / max", type: "number", defaultValue: "0 / 100", description: "UI SDK 属性：可用数值范围。" },
+      { name: "step", type: "number", defaultValue: "1", description: "UI SDK 属性：每次调整的数值增量。" },
+      { name: "orientation", type: '"horizontal" | "vertical"', defaultValue: "horizontal", description: "UI SDK 属性：滑动方向。" },
+      { name: "disabled", type: "boolean", defaultValue: "false", description: "UI SDK 属性：禁用调整。" },
       { name: "aria-label / aria-labelledby", type: "string", description: "为滑块提供名称；本封装传递 Root 的名称关联给滑块。" },
     ],
-    accessibility: [{ title: "键盘", description: "滑块可用 Tab 聚焦、方向键调整；Home 与 End 选择范围边界。" }, { title: "名称与数值", description: "为滑块提供名称；需要单位时用 Base UI 的 format 设置数值格式，并保留可见数值。" }],
+    accessibility: [{ title: "键盘", description: "滑块可用 Tab 聚焦、方向键调整；Home 与 End 选择范围边界。" }, { title: "名称与数值", description: "为滑块提供名称；需要单位时用 UI SDK 的 format 设置数值格式，并保留可见数值。" }],
     code: `import { useId } from "react";
 import { Slider } from "@ui/components/slider";
 
@@ -491,35 +491,35 @@ function VolumeField() {
 </Table>`,
   },
   toggle: {
-    key: "toggle", name: "Toggle", description: "控制一个可持续开启或关闭的模式，例如文字格式。Base UI 管理按下状态，Luma 封装提供普通与边框视觉。",
+    key: "toggle", name: "Toggle", description: "控制一个可持续开启或关闭的模式，例如文字格式。UI SDK 管理按下状态，Luma 封装提供普通与边框视觉。",
     anatomy: ["Toggle：可聚焦的切换按钮。", "pressed：持续生效的按下状态。", "children：文字或具有独立名称的图标。"],
     practices: ["用于保持状态的操作；一次性命令使用 Button。", "outline 使用 border-border：浅色 black / 8%，深色 white / 10%；选中时使用 bg-muted 区分，描边颜色保持一致。", "切换前后保持稳定的名称，让按下状态表达是否开启。", "仅图标的按钮提供 aria-label。"],
     props: [
-      { name: "pressed / defaultPressed", type: "boolean", description: "Base UI 属性：受控或初始按下状态。" },
-      { name: "onPressedChange", type: "(pressed: boolean, eventDetails) => void", description: "Base UI 属性：切换状态回调。" },
+      { name: "pressed / defaultPressed", type: "boolean", description: "UI SDK 属性：受控或初始按下状态。" },
+      { name: "onPressedChange", type: "(pressed: boolean, eventDetails) => void", description: "UI SDK 属性：切换状态回调。" },
       { name: "variant", type: '"default" | "outline"', defaultValue: "default", description: "封装属性：视觉变体。" },
       { name: "size", type: '"default" | "sm" | "lg"', defaultValue: "default", description: "封装属性：控件尺寸。" },
-      { name: "disabled", type: "boolean", defaultValue: "false", description: "Base UI 属性：禁用交互。" },
+      { name: "disabled", type: "boolean", defaultValue: "false", description: "UI SDK 属性：禁用交互。" },
     ],
-    accessibility: [{ title: "状态", description: "Base UI 通过 aria-pressed 表达状态；不要另行覆盖为冲突的角色或状态。" }, { title: "键盘与名称", description: "Tab 聚焦，Enter 或空格切换；按钮的可访问名称应保持稳定。" }],
+    accessibility: [{ title: "状态", description: "UI SDK 通过 aria-pressed 表达状态；不要另行覆盖为冲突的角色或状态。" }, { title: "键盘与名称", description: "Tab 聚焦，Enter 或空格切换；按钮的可访问名称应保持稳定。" }],
     code: `import { Toggle } from "@ui/components/toggle";
 
 <Toggle variant="outline" aria-label="加粗">加粗</Toggle>`,
   },
   "toggle-group": {
-    key: "toggle-group", name: "Toggle Group", description: "将相关的持续状态按钮组合为单选或多选集合。Base UI 管理方向键导航，Luma 封装统一组内尺寸、变体和间距。",
+    key: "toggle-group", name: "Toggle Group", description: "将相关的持续状态按钮组合为单选或多选集合。UI SDK 管理方向键导航，Luma 封装统一组内尺寸、变体和间距。",
     anatomy: ["ToggleGroup：选择值数组、导航方向和组名称。", "ToggleGroupItem：具有唯一 value 的切换按钮。", "variant / size / spacing：由组传给各项的视觉配置。"],
     practices: ["互斥模式使用单选，可同时生效的格式使用 multiple。", "组内 outline 按钮与 Toggle 共用 border-border，选中项通过 bg-muted 区分，不加强描边。", "单选模式同样使用值数组，而不是字符串。", "为整个组和每个图标按钮提供清楚的名称。"],
     props: [
-      { name: "value / defaultValue", type: "readonly string[]", description: "Base UI 属性：受控值或初始值；单选也使用数组。" },
-      { name: "onValueChange", type: "(value: string[], eventDetails) => void", description: "Base UI 属性：选择集合变更。" },
-      { name: "multiple", type: "boolean", defaultValue: "false", description: "Base UI 属性：允许多项同时开启。" },
-      { name: "orientation", type: '"horizontal" | "vertical"', defaultValue: "horizontal", description: "封装与 Base UI 属性：布局和键盘导航方向。" },
+      { name: "value / defaultValue", type: "readonly string[]", description: "UI SDK 属性：受控值或初始值；单选也使用数组。" },
+      { name: "onValueChange", type: "(value: string[], eventDetails) => void", description: "UI SDK 属性：选择集合变更。" },
+      { name: "multiple", type: "boolean", defaultValue: "false", description: "UI SDK 属性：允许多项同时开启。" },
+      { name: "orientation", type: '"horizontal" | "vertical"', defaultValue: "horizontal", description: "封装与 UI SDK 属性：布局和键盘导航方向。" },
       { name: "variant / size", type: '"default" | "outline" / "default" | "sm" | "lg"', defaultValue: "default / default", description: "组内按钮的统一视觉配置。" },
       { name: "spacing", type: "number", defaultValue: "2", description: "封装属性：Tailwind 间距倍数；0 将边框按钮连接在一起。" },
       { name: "ToggleGroupItem.value / disabled", type: "string / boolean", description: "子项属性：唯一值与是否禁用。" },
     ],
-    accessibility: [{ title: "键盘", description: "Tab 进入或离开按钮组，方向键在可用项间移动；保留 Base UI 的焦点管理。" }, { title: "状态与名称", description: "每项用 aria-pressed 表达开启状态；用 aria-label 或可见文字命名组和按钮。" }],
+    accessibility: [{ title: "键盘", description: "Tab 进入或离开按钮组，方向键在可用项间移动；保留 UI SDK 的焦点管理。" }, { title: "状态与名称", description: "每项用 aria-pressed 表达开启状态；用 aria-label 或可见文字命名组和按钮。" }],
     code: `import { ToggleGroup, ToggleGroupItem } from "@ui/components/toggle-group";
 
 <ToggleGroup multiple defaultValue={["bold"]} variant="outline" aria-label="文本格式">

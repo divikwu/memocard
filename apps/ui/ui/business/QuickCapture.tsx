@@ -53,7 +53,7 @@ export function QuickCapture(props: QuickCaptureProps & { draftLabel?: string })
       })}</div>}
       <InputGroupAddon align="block-end" className="ui-capture-footer">
         <Popover open={tagPickerOpen} onOpenChange={setTagPickerOpen}><PopoverTrigger render={<InputGroupButton size="sm" className="ui-capture-tool" disabled={blocked} aria-label="选择标签" />}><Icon name="tag" /><span>标签</span></PopoverTrigger>
-          <PopoverContent align="start" className="ui-capture-tag-picker" aria-label="选择标签" finalFocus={textarea}>
+          <PopoverContent align="start" className="ui-capture-tag-picker" aria-label="选择标签" finalFocus={() => textarea.current}>
             <Input aria-label="搜索或新建标签" placeholder="搜索或新建标签" value={tagQuery} disabled={blocked} onChange={event => setTagQuery(event.target.value)} />
             <div ref={setTagOptions} className="ui-capture-tag-options">
               {matches.map(tag => <div key={tag} className="ui-capture-tag-row">
@@ -81,7 +81,7 @@ export function QuickCapture(props: QuickCaptureProps & { draftLabel?: string })
   const entry = <SheetTrigger render={<Button type="button" variant={mobileActions ? "ghost" : "outline"} className="ui-capture-entry mobile-capture-entry" disabled={blocked} aria-label="打开快速记录" />}><Icon name="add" /><span className="min-w-0 truncate">{capture.text.trim() || (hasCapture(capture) ? "继续未完成的记录…" : "记下此刻的想法…")}</span></SheetTrigger>;
   return <Sheet open={expanded && active} onOpenChange={(open, details) => { if (working.current) details.cancel(); else { if (open) continuing.current = false; setExpanded(open); } }}>
     {mobileActions ? <ActionGroup size="lg" className="ui-capture-entry-group w-full">{entry}</ActionGroup> : entry}
-    <SheetContent side="bottom" className="ui-capture-sheet" style={sheetViewport ?? undefined} initialFocus={textarea} finalFocus={() => continuing.current ? false : true} showCloseButton={false} swipeToClose swipeDisabled={busy}>
+    <SheetContent side="bottom" className="ui-capture-sheet" style={sheetViewport ?? undefined} initialFocus={() => textarea.current} finalFocus={continuing.current ? "none" : "trigger"} showCloseButton={false} swipeToClose swipeDisabled={busy}>
       <SheetHeader className="flex-row items-center justify-between p-0"><div><SheetTitle>快速记录</SheetTitle><SheetDescription className="sr-only">记录文字、标签或图片；草稿在本机保护。</SheetDescription></div><SheetCloseButton disabled={busy} aria-label="收起快速记录" /></SheetHeader>
       {form}
     </SheetContent>
@@ -114,5 +114,5 @@ function CaptureSuggestions({ editor, names: providedNames, host }: { editor: Ed
     else if (item.top < bounds.top) panel.scrollTop -= bounds.top - item.top;
   }, [index, active]);
   if (!anchor) return null;
-  return <Popover open><PopoverContent ref={list} anchor={anchor} align="start" collisionPadding={8} initialFocus={false} finalFocus={false} id={listId} role="listbox" aria-label="标签建议" className="ui-capture-suggestions">{options.length ? options.map((name, item) => <Button key={name} role="option" tabIndex={-1} id={`${listId}-${item}`} aria-selected={item === index} type="button" size="sm" variant="ghost" className={item === index ? "bg-muted" : ""} onMouseDown={event => event.preventDefault()} onClick={() => choose(name)}><span>#{name}</span>{!names.includes(name) && <span className="text-xs text-secondary">新标签</span>}</Button>) : <p className="text-xs text-secondary">输入标签名称，空格结束</p>}</PopoverContent></Popover>;
+  return <Popover open><PopoverContent ref={list} anchor={anchor} align="start" collisionPadding={8} initialFocus="none" finalFocus="none" id={listId} role="listbox" aria-label="标签建议" className="ui-capture-suggestions">{options.length ? options.map((name, item) => <Button key={name} role="option" tabIndex={-1} id={`${listId}-${item}`} aria-selected={item === index} type="button" size="sm" variant="ghost" className={item === index ? "bg-muted" : ""} onMouseDown={event => event.preventDefault()} onClick={() => choose(name)}><span>#{name}</span>{!names.includes(name) && <span className="text-xs text-secondary">新标签</span>}</Button>) : <p className="text-xs text-secondary">输入标签名称，空格结束</p>}</PopoverContent></Popover>;
 }

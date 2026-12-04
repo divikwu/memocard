@@ -34,6 +34,7 @@ async function webHost(t, vault = null) {
 </head><body>MemoCard</body></html>`);
   await writeFile(join(resources, 'bundle.js'), 'window.memocardTest = true;');
   await mkdir(join(resources, 'assets'));
+  await writeFile(join(resources, 'assets/menu-12345678.js'), 'export default 1;');
   for (const suffix of ['woff', 'woff2']) {
     await writeFile(join(resources, `assets/test-font-12345678.${suffix}`), staticFontBytes);
   }
@@ -155,6 +156,23 @@ test('serves production files with Web marker, matching CSP and no fallback or s
   }
   for (const path of ['/../private.js', '/%2e%2e/private.js', '//bundle.js']) {
     assert.equal((await call(host.config, { method: 'GET', path, body: null })).status, 400);
+  }
+});
+
+test('serves module retries only for hashed JS assets with a positive attempt number', async t => {
+  const { config } = await webHost(t);
+  const get = path => call(config, { method: 'GET', path, body: null });
+  const module = '/assets/menu-12345678.js';
+  const original = await get(module);
+  const retry = await get(module + '?module-retry=2');
+  assert.equal(retry.status, 200);
+  assert.deepEqual(retry.body, original.body);
+  assert.equal(retry.headers['content-type'], original.headers['content-type']);
+  assert.equal(retry.headers['cache-control'], original.headers['cache-control']);
+  for (const path of [module + '?font-retry=1', module + '?module-retry=0', module + '?module-retry=01',
+    module + '?module-retry=1&other=1', '/assets/menu.js?module-retry=1', '/assets/menu-12345678.css?module-retry=1',
+    '/assets/test-font-12345678.woff2?module-retry=1', '/api/bridge?module-retry=1']) {
+    assert.equal((await get(path)).status, 400, path);
   }
 });
 

@@ -1,6 +1,6 @@
 import { useEditorState, type Editor } from '@tiptap/react';
 import { TextSelection, type PluginKey } from '@tiptap/pm/state';
-import { Button } from '@base-ui/react/button';
+import { Button } from '@ui-sdk/react/button';
 import type { RichIcon } from './rich-editor-core';
 import { richSectionEnd } from './rich-blocks';
 

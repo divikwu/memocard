@@ -63,6 +63,6 @@ export function ComponentDocsTemplate({ name, description, hero, overview, prope
       <TabsContent value="properties" className="ui-docs-panel" keepMounted>{properties}</TabsContent>
       <TabsContent value="accessibility" className="ui-docs-panel">{accessibility}</TabsContent>
     </Tabs>
-    <footer className="ui-docs-footer">shadcn Luma · Base UI · Astryx 语义 token · Tailwind 基础色板 · 默认 8px 圆角基准</footer>
+    <footer className="ui-docs-footer">shadcn Luma · UI SDK · Astryx 语义 token · Tailwind 基础色板 · 默认 8px 圆角基准</footer>
   </main>;
 }

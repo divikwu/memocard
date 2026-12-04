@@ -1,31 +1,24 @@
 // Adapted from shadcn/ui base-luma (MIT); see design/licenses/shadcn-ui.txt and design/themes/ui-luma.sources.json.
 "use client"
 
-import { ThemeScope, themeScopeForElement, useThemeScopeProps, type ThemeScopeValue } from "./theme-scope"
-import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
-import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react"
+import { ThemeScope, themeScopeForElement, themeScopeStyle, useThemeScopeProps, type ThemeScopeValue } from "./theme-scope"
+import { Tooltip as TooltipPrimitive, TooltipContent as TooltipContentPrimitive, TooltipTrigger as TooltipTriggerPrimitive } from "@ui-sdk/react/tooltip"
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { cnState } from "../lib/utils"
 import { useInputModality } from "../input-modality"
 
-function TooltipProvider({
-  delay = 0,
-  ...props
-}: TooltipPrimitive.Provider.Props) {
-  return (
-    <TooltipPrimitive.Provider
-      data-slot="tooltip-provider"
-      delay={delay}
-      {...props}
-    />
-  )
+const TooltipDelay = createContext(0)
+
+function TooltipProvider({ delay = 0, children }: { delay?: number; children?: ReactNode }) {
+  return <TooltipDelay.Provider value={delay}>{children}</TooltipDelay.Provider>
 }
 
-function Tooltip({ ...props }: TooltipPrimitive.Root.Props) {
-  return <TooltipPrimitive.Root data-slot="tooltip" {...props} />
+function Tooltip({ ...props }: React.ComponentProps<typeof TooltipPrimitive>) {
+  return <TooltipPrimitive container={globalThis.document?.body} delay={useContext(TooltipDelay)} data-slot="tooltip" {...props} />
 }
 
-function TooltipTrigger({ ...props }: TooltipPrimitive.Trigger.Props) {
-  return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} />
+function TooltipTrigger({ ...props }: React.ComponentProps<typeof TooltipTriggerPrimitive>) {
+  return <TooltipTriggerPrimitive data-slot="tooltip-trigger" {...props} />
 }
 
 function TooltipContent({
@@ -37,35 +30,27 @@ function TooltipContent({
   anchor,
   children,
   ...props
-}: TooltipPrimitive.Popup.Props &
-  Pick<
-    TooltipPrimitive.Positioner.Props,
-    "align" | "alignOffset" | "side" | "sideOffset" | "anchor"
-  >) {
+}: React.ComponentProps<typeof TooltipContentPrimitive>) {
   const scope = useThemeScopeProps()
   return (
-    <TooltipPrimitive.Portal {...scope}>
-      <TooltipPrimitive.Positioner
-        align={align}
-        alignOffset={alignOffset}
-        side={side}
-        sideOffset={sideOffset}
-        anchor={anchor}
-        className="isolate z-50"
+    <TooltipContentPrimitive
+      container={globalThis.document?.body}
+      {...scope}
+      align={align}
+      alignOffset={alignOffset}
+      side={side}
+      sideOffset={sideOffset}
+      anchor={anchor}
+      data-slot="tooltip-content"
+      role="tooltip"
+      className={cnState(className, scope.className, "isolate z-50",
+        "duration-fast ease-standard z-50 inline-flex w-fit max-w-xs origin-(--transform-origin) items-center gap-1.5 rounded-full bg-inverted px-3 py-1 text-sm text-tooltip-text data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 **:data-[slot=kbd]:relative **:data-[slot=kbd]:isolate **:data-[slot=kbd]:z-50 **:data-[slot=kbd]:rounded-lg data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:zoom-in-95 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fill-mode-forwards data-closed:fade-out-0 data-closed:zoom-out-95"
+      )}
+      {...props}
+      style={themeScopeStyle(scope.style, props.style)}
       >
-        <TooltipPrimitive.Popup
-          data-slot="tooltip-content"
-          role="tooltip"
-          className={cnState(
-            className,
-            "duration-fast ease-standard z-50 inline-flex w-fit max-w-xs origin-(--transform-origin) items-center gap-1.5 rounded-full bg-inverted px-3 py-1 text-sm text-tooltip-text data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 **:data-[slot=kbd]:relative **:data-[slot=kbd]:isolate **:data-[slot=kbd]:z-50 **:data-[slot=kbd]:rounded-lg data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:zoom-in-95 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
-          )}
-          {...props}
-        >
-          {children}
-        </TooltipPrimitive.Popup>
-      </TooltipPrimitive.Positioner>
-    </TooltipPrimitive.Portal>
+      {children}
+      </TooltipContentPrimitive>
   )
 }
 
@@ -154,7 +139,7 @@ function TooltipHintController() {
     }
   }, [id, setOpen])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open || !hint) return
     const { anchor, target } = hint
     const previous = target.getAttribute("aria-describedby")
@@ -171,9 +156,9 @@ function TooltipHintController() {
     }
   }, [hint, id, open, setOpen])
 
-  // Keep the anchor, text and scope until Base UI finishes the closing animation.
+  // Keep the anchor, text and scope until UI SDK finishes the closing animation.
   return <ThemeScope value={hint?.scope ?? {}}><Tooltip open={open} onOpenChange={setOpen} onOpenChangeComplete={completedOpen => { if (!completedOpen && !openRef.current) setHint(null) }}>
-    <TooltipContent id={id} anchor={hint?.anchor} side={hint?.side} className="break-all">{hint?.text}</TooltipContent>
+    {hint && <TooltipContent id={id} anchor={hint.anchor} side={hint.side} className="break-all">{hint.text}</TooltipContent>}
   </Tooltip></ThemeScope>
 }
 

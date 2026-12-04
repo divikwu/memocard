@@ -8,12 +8,12 @@ import { tagKey } from "../../src/inline-tags";
 import { useTagPreferences } from "../../src/hooks/use-tag-preferences";
 import { pendingTagAppearance, subscribeTagAppearance } from "../../src/tag-settings";
 import { EmptyIllustration } from "../business/EmptyIllustration";
-import { HomeMascot } from "../business/HomeMascot";
+
 import { Button } from "../components/button";
 import { CreateButton } from "../business/CreateButton";
 import { ActionGroup, MobileActionGroupProvider } from "../components/action-group";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "../components/breadcrumb";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../components/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/dropdown-menu";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../components/empty";
 import { useThemeScopeProps } from "../components/theme-scope";
 import { Skeleton } from "../components/skeleton";
@@ -32,12 +32,11 @@ import MoreHorizontalIcon from "@hugeicons/core-free-icons/MoreHorizontalIcon";
 import PinIcon from "@hugeicons/core-free-icons/PinIcon";
 import RefreshIcon from "@hugeicons/core-free-icons/RefreshIcon";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
-import TextFontIcon from "@hugeicons/core-free-icons/TextFontIcon";
 import { WebTypographyProvider } from "./WebTypographyProvider";
 import { localWebEntryMissing } from "./local-web-entry-missing";
 import { ReopenLocalWeb } from "./ReopenLocalWeb";
 import { useNoteAppearance } from "./note-appearance";
-import { recoverableLazy } from "../components/recoverable-lazy";
+import { recoverableLazy, retryableImport } from "../components/recoverable-lazy";
 import { WorkspaceFrame, LayoutDetailNavigation, LayoutNavigationControls } from "./WorkspaceFrame";
 import { useWorkspaceAppearance } from "./appearance/AppearanceRuntime";
 import { HomeCaptureLoading, SettingsLoading } from "./WorkspaceLoading";
@@ -71,6 +70,7 @@ const EditorLoadErrorToast = recoverableLazy(() => import("./EditorLoadErrorToas
   </>}>如果重试后仍无法打开，请刷新当前页面。</PageNotice>);
 const Editor = recoverableLazy(() => import("../business/Editor").then(module => ({ default: module.Editor })), "笔记编辑器",
   (_props, retry) => <Suspense fallback={null}><EditorLoadErrorToast retry={retry} /></Suspense>);
+const HomeMascot = recoverableLazy(() => import("../business/HomeMascot").then(module => ({ default: module.HomeMascot })), "首页吉祥物", () => null);
 const NoteSearchDialog = recoverableLazy(() => import("../business/NoteSearchDialog").then(module => ({ default: module.NoteSearchDialog })), "搜索");
 const TrashPage = recoverableLazy(() => import("../business/TrashPage").then(module => ({ default: module.TrashPage })), "回收站");
 const MobileTagActions = recoverableLazy(() => import("../business/MobileTagActions").then(module => ({ default: module.MobileTagActions })), "移动视图选项");
@@ -80,8 +80,16 @@ const TagAppearanceNotice = recoverableLazy(() => import("../business/tag-naviga
 const NoteDeleteDialog = recoverableLazy(() => import("../business/NoteDeleteDialog").then(module => ({ default: module.NoteDeleteDialog })), "删除确认");
 const Drafts = lazyWorkspaceFeature("草稿列表", async () => (await import("./WebDraftsDialog")).WebDraftsDialog);
 const DraftReminderToast = recoverableLazy(() => import("./DraftReminderToast"), "草稿提醒", () => null);
-const NoteAppearanceMenu = recoverableLazy(() => import("./NoteAppearanceMenu").then(module => ({ default: module.NoteAppearanceMenu })), "笔记外观",
-  (_props, retry) => <DropdownMenuItem closeOnClick={false} onClick={retry}>重试加载笔记外观</DropdownMenuItem>);
+const loadNoteAppearance = retryableImport("note-appearance", () => import("./NoteAppearanceMenu"));
+const NoteAppearanceMenu = recoverableLazy(() => loadNoteAppearance().then(module => ({ default: module.NoteAppearanceMenu })), "笔记外观",
+  (_props, retry) => <>
+    <DropdownMenuItem closeOnSelect={false} onSelect={event => {
+      // The retry item unmounts while the submenu loads. Keep arrow keys inside the menu.
+      if (event.target instanceof Element) event.target.closest<HTMLElement>('[role="menu"]')?.focus();
+      retry();
+    }}>重试加载笔记外观</DropdownMenuItem>
+    <DropdownMenuItem onSelect={() => window.location.reload()}>刷新页面</DropdownMenuItem>
+  </>);
 
 export const preloadWebEditor = () => import("../business/Editor");
 export const renderWebApp = (state: AppViewState) => <WebTypographyProvider><WebAppView state={state} /></WebTypographyProvider>;
@@ -220,7 +228,7 @@ function TagCollectionHeading({ tag, state: s }: { tag: string; state: AppViewSt
   const leading = <TagIcon value={icon} />;
   return <>
     {s.canCreate || anchor
-      ? <Button variant="ghost" size="icon" className={iconClass} data-tag={tagId} aria-label={`编辑标签图标 ${tag}`} aria-haspopup="dialog" aria-expanded={Boolean(anchor)} disabled={!s.canCreate || s.working} onClick={event => setAnchor(event.currentTarget)}>{leading}</Button>
+      ? <Button variant="ghost" size="icon" className={iconClass} data-tag={tagId} aria-label={`编辑标签图标 ${tag}`} aria-haspopup="dialog" aria-expanded={Boolean(anchor)} disabled={!s.canCreate || s.working} onClick={event => { if (event.currentTarget instanceof HTMLButtonElement) setAnchor(event.currentTarget); }}>{leading}</Button>
       : <span className={iconClass} data-tag={tagId} aria-hidden="true">{leading}</span>}
     <h1 className="capitalize" aria-label={s.title}>{tag}</h1>
     {anchor && <Suspense fallback={null}>
@@ -281,19 +289,16 @@ export function WebAppView({ state: s }: { state: AppViewState }) {
           </div>
           <HeaderActions aria-label={mobileActions ? "页面操作组" : undefined} className="web-header-actions">
             {s.editor && s.capabilities.has("setNotePinned") && <TooltipProvider><Tooltip><TooltipTrigger render={<span className="web-pin-tooltip-trigger" tabIndex={s.pinDisabled ? 0 : undefined} />}><Button variant="ghost" size="icon" className={`web-header-icon${s.pinned ? " text-accent" : ""}`} aria-label={s.pinned ? "取消固定" : "固定到主页"} aria-description={!s.editor.initial.baseHash ? "保存笔记后可固定到主页" : undefined} aria-pressed={s.pinned} disabled={s.pinDisabled} onClick={s.onTogglePin}><HugeiconsIcon icon={PinIcon} fill={s.pinned ? "currentColor" : "none"} aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{!s.editor.initial.baseHash ? "保存笔记后可固定到主页" : s.pinned ? "取消固定" : "固定到主页"}</TooltipContent></Tooltip></TooltipProvider>}
-            {(s.isMobile || s.detailView && (showNoteAppearance || Boolean(s.onRequestDelete))) && <DropdownMenu><DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="web-header-icon" aria-label="页面操作" />}><HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true" /></DropdownMenuTrigger><DropdownMenuContent align="end" className="w-56" finalFocus={() => { if (menuDelete.current) { menuDelete.current = false; s.onRequestDelete?.(); return false; } return true; }}>
-              {s.isMobile && <><DropdownMenuItem disabled={!s.canCreate} onClick={() => void s.onNew()}><AddIcon aria-hidden="true" />新建笔记</DropdownMenuItem><DropdownMenuItem disabled={!s.canRefresh} onClick={s.onRefresh}><HugeiconsIcon icon={RefreshIcon} className={s.loading ? "animate-spin motion-reduce:animate-none" : undefined} aria-hidden="true" />刷新笔记库</DropdownMenuItem></>}
+            {(s.isMobile || s.detailView && (showNoteAppearance || Boolean(s.onRequestDelete))) && <DropdownMenu onOpenChangeComplete={open => { if (!open && menuDelete.current) { menuDelete.current = false; s.onRequestDelete?.(); } }}><DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="web-header-icon" aria-label="页面操作" />}><HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true" /></DropdownMenuTrigger><DropdownMenuContent align="end" className="w-56">
+              {s.isMobile && <><DropdownMenuItem disabled={!s.canCreate} onSelect={() => void s.onNew()}><AddIcon aria-hidden="true" />新建笔记</DropdownMenuItem><DropdownMenuItem disabled={!s.canRefresh} onSelect={s.onRefresh}><HugeiconsIcon icon={RefreshIcon} className={s.loading ? "animate-spin motion-reduce:animate-none" : undefined} aria-hidden="true" />刷新笔记库</DropdownMenuItem></>}
               {showNoteAppearance && <>
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger><HugeiconsIcon icon={TextFontIcon} strokeWidth={2} aria-hidden="true" />外观和布局</DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent aria-label="外观和布局" side={s.isMobile ? "bottom" : "left"} align={s.isMobile ? "end" : "start"} sideOffset={4} className="w-72 max-w-[calc(100dvw-1.5rem)] p-2">
-                    <Suspense fallback={<p className="px-2 py-2.5 text-xs text-secondary" role="status">正在读取笔记外观…</p>}><NoteAppearanceMenu appearance={noteAppearance} /></Suspense>
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
+                <Suspense fallback={<p className="px-2 py-2.5 text-xs text-secondary" role="status">正在读取笔记外观…</p>}>
+                  <NoteAppearanceMenu appearance={noteAppearance} mobile={s.isMobile} />
+                </Suspense>
                 {s.onRequestDelete && <DropdownMenuSeparator />}
               </>}
-              {s.onRequestDelete && <DropdownMenuItem variant="destructive" disabled={!s.canDeleteNote} onClick={() => { menuDelete.current = true; }}><DeleteIcon aria-hidden="true" />移入回收站</DropdownMenuItem>}
-              {s.isMobile && <>{s.drafts.records.length > 0 && <DropdownMenuItem onClick={() => s.drafts.onOpenChange(true)}>保留草稿（{s.drafts.records.length}）</DropdownMenuItem>}<DropdownMenuSeparator /><DropdownMenuItem onClick={() => void s.onNavigate("settings")}><SettingsIcon aria-hidden="true" />设置</DropdownMenuItem></>}
+              {s.onRequestDelete && <DropdownMenuItem variant="destructive" disabled={!s.canDeleteNote} onSelect={() => { menuDelete.current = true; }}><DeleteIcon aria-hidden="true" />移入回收站</DropdownMenuItem>}
+              {s.isMobile && <>{s.drafts.records.length > 0 && <DropdownMenuItem onSelect={() => s.drafts.onOpenChange(true)}>保留草稿（{s.drafts.records.length}）</DropdownMenuItem>}<DropdownMenuSeparator /><DropdownMenuItem onSelect={() => void s.onNavigate("settings")}><SettingsIcon aria-hidden="true" />设置</DropdownMenuItem></>}
             </DropdownMenuContent></DropdownMenu>}
           </HeaderActions>
         </header>}
@@ -310,7 +315,7 @@ export function WebAppView({ state: s }: { state: AppViewState }) {
           {s.drafts.issues.length > 0 && <Notice title="部分草稿无法读取">{s.drafts.issues.map((issue, i) => <p className="break-words not-last:mb-2" key={i}>{issue.message}{issue.path && <code className="block break-all">{issue.path}</code>}</p>)}</Notice>}
           <DraftReminder state={s} />
           {s.listTimeout === "refresh" && <Notice title="刷新超时" error action={<Button variant="outline" size="sm" disabled={s.refreshingPages || s.switchingVault} onClick={s.onRefreshBackground}>重试</Button>}>继续显示上次读取的内容。</Notice>}
-          {!s.detailView && s.view !== "settings" && s.view !== "trash" && !showTagHeading && !showNoteHeading && (s.view === "home" ? <div className="web-home-mascot"><h1 className="sr-only">{s.title}</h1><HomeMascot /></div> : <div className={s.isMobile ? "sr-only" : "web-collection-heading"}>{collectionHeading}</div>)}
+          {!s.detailView && s.view !== "settings" && s.view !== "trash" && !showTagHeading && !showNoteHeading && (s.view === "home" ? <div className="web-home-mascot"><h1 className="sr-only">{s.title}</h1><Suspense fallback={null}><HomeMascot /></Suspense></div> : <div className={s.isMobile ? "sr-only" : "web-collection-heading"}>{collectionHeading}</div>)}
           <WorkspaceContent state={s} heading={showNoteHeading || showTagHeading ? collectionHeading : undefined} />
         </div></div>
         {s.isMobile && !s.nativeChrome && <footer className="web-mobile-record" hidden={s.detailView || (s.view !== "home" && s.view !== "notes") || s.search.open} aria-label="快捷记录">{mobileActions ? <ActionGroup size="lg">{searchControl}</ActionGroup> : searchControl}<div>{s.capture ? <Suspense fallback={<Button disabled className="w-full">记下此刻的想法…</Button>}><QuickCapture key={`${s.capture.draftScope ?? s.capture.vaultId}:${s.capture.vaultBinding ?? ""}`} {...s.capture} /></Suspense> : <Button disabled className="w-full">连接笔记库后开始记录</Button>}</div></footer>}

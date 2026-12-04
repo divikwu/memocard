@@ -1,17 +1,17 @@
 // @vitest-environment jsdom
-import type { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
+import type { Tooltip } from "@ui-sdk/react/tooltip";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { TooltipHints } from "./tooltip";
 
-const lifecycle = vi.hoisted(() => ({ complete: undefined as TooltipPrimitive.Root.Props["onOpenChangeComplete"] }));
-vi.mock("@base-ui/react/tooltip", async importOriginal => {
-  const original = await importOriginal<typeof import("@base-ui/react/tooltip")>();
-  return { ...original, Tooltip: { ...original.Tooltip, Root: (props: TooltipPrimitive.Root.Props) => {
+const lifecycle = vi.hoisted(() => ({ complete: undefined as React.ComponentProps<typeof Tooltip>["onOpenChangeComplete"] }));
+vi.mock("@ui-sdk/react/tooltip", async importOriginal => {
+  const original = await importOriginal<typeof import("@ui-sdk/react/tooltip")>();
+  return { ...original, Tooltip: (props: React.ComponentProps<typeof Tooltip>) => {
     lifecycle.complete = props.onOpenChangeComplete;
-    return <original.Tooltip.Root {...props} />;
-  } } };
+    return <original.Tooltip {...props} />;
+  } };
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
