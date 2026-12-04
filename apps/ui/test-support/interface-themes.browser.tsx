@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "vitest";
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { commands, page, userEvent } from "vitest/browser";
+import { waitForAnimations } from "./browser-animations";
 import type { TagPreferenceState } from "@memocard/contracts";
 import { App, type AppViewState } from "../src/App";
 import { WebAppearanceProvider, WebPaletteStyles } from "../ui/web/WebAppearance";
@@ -239,13 +240,13 @@ test("minimal tag groups support keyboard sorting, narrow columns and tag search
     search.focus();
     await userEvent.hover(create);
     const menu = await body.findByRole("menu", { name: "新建" });
-    await Promise.all(create.getAnimations().map(animation => animation.finished));
+    await waitForAnimations(create);
     expect(search).toHaveFocus();
     const hoverFill = getComputedStyle(create).backgroundImage;
     expect(hoverFill).not.toBe(restingFill);
     const labelAction = within(menu).getByRole("menuitem", { name: "新建标签" });
     await userEvent.hover(labelAction);
-    await Promise.all(create.getAnimations().map(animation => animation.finished));
+    await waitForAnimations(create);
     expect(getComputedStyle(create).backgroundImage).toBe(hoverFill);
     await userEvent.click(labelAction);
     const labelDraft = await canvas.findByRole("textbox", { name: "标签名称" });
