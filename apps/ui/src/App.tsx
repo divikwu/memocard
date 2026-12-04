@@ -21,6 +21,14 @@ import { recentNoteTags } from "./recent-note-tags";
 
 type View = "home" | "notes" | "tags" | "settings" | "trash";
 type TagCount = { name: string; count: number };
+function pushPage(hash: string) {
+  const previous = window.location.hash || '#/home';
+  if (hash === previous) return;
+  const history = window.history;
+  const position = history.state?.memocardPosition ?? 0;
+  if (history.state?.memocardPosition == null) history.replaceState({ ...history.state, memocardPosition: position }, '');
+  history.pushState({ memocardPosition: position + 1, memocardPrevious: previous }, '', hash);
+}
 const getView = (): View => window.location.hash === "#/trash" ? "trash" : window.location.hash === "#/settings" ? "settings" : window.location.hash === "#/tags" ? "tags" : window.location.hash.startsWith("#/notes") ? "notes" : "home";
 function getNoteRouteId(hash: string) {
   const encoded = /^#\/notes\/([^/]+)$/.exec(hash)?.[1];
@@ -99,8 +107,10 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
   const quickCaptureHandle = useRef<QuickCaptureHandle | null>(null);
   const quickCaptureMemory = useRef<QuickCaptureMemory | null>(null);
   const editorHash = useRef('');
+  const editorPosition = useRef<number | undefined>(undefined);
   const routeHandler = useRef<() => void>(() => {});
   const routeLoading = useRef('');
+  const flushingHistory = useRef(false);
   const attemptedRoute = useRef('');
   const [pendingNoteId, setPendingNoteId] = useState(() => getNoteRouteId(window.location.hash));
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -169,14 +179,14 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
   const editingRef = useRef<Draft | null>(null);
   const openingLink = useRef<string | null>(null);
   const selectingVault = useRef(false);
-  const leaveEditor = useCallback(async () => {
+  const leaveEditor = useCallback(async (returnToList = false) => {
     if (editingRef.current && (!editorHandle.current || !(await editorHandle.current.flush()))) return false;
     editorGeneration.current++;
     editingRef.current = null; setEditing(null);
     setPendingNoteId(null); setWorking(false);
     editorHash.current = '';
     attemptedRoute.current = '';
-    window.history.replaceState(null, '', `#/${returnView.current}`);
+    if (returnToList) window.history.replaceState(window.history.state, '', `#/${returnView.current}`);
     return true;
   }, []);
   const restoreListPosition = useCallback(() => {
@@ -354,7 +364,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
 
   async function selectVault(create: boolean) {
     if (quickCaptureHandle.current?.isBusy()) return;
-    if (selectingVault.current || ((editingRef.current || editorHash.current) && !(await leaveEditor()))) return;
+    if (selectingVault.current || ((editingRef.current || editorHash.current) && !(await leaveEditor(true)))) return;
     setSelectionNotice("");
     selectingVault.current = true; pinEpoch.current++;
     setSwitchingVault(true);
@@ -385,7 +395,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
 
   const activateVault = useCallback(async (vaultId: string) => {
     if (quickCaptureHandle.current?.isBusy()) return;
-    if (selectingVault.current || vaultId === status?.vaultId || ((editingRef.current || editorHash.current) && !(await leaveEditor()))) return;
+    if (selectingVault.current || vaultId === status?.vaultId || ((editingRef.current || editorHash.current) && !(await leaveEditor(true)))) return;
     selectingVault.current = true; pinEpoch.current++;
     setSwitchingVault(true); setWorking(true); setError("");
     generation.current++; editorGeneration.current++;
@@ -431,15 +441,21 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
     requestAnimationFrame(() => { if (scrollContainer.current) scrollContainer.current.scrollTop = 0; });
     const hash = `#/notes/${draft.baseHash ? draft.id : 'new'}`;
     editorHash.current = hash;
-    if (window.location.hash !== hash) window.history.pushState(null, '', hash);
+    if (draft.baseHash && window.location.hash === '#/notes/new' && window.history.state?.memocardDraft === draft.id) {
+      window.history.replaceState(window.history.state, '', hash);
+    } else pushPage(hash);
+    if (!draft.baseHash) {
+      window.history.replaceState({ ...window.history.state, memocardDraft: draft.id, memocardVault: status?.vaultId }, '');
+    }
+    editorPosition.current = window.history.state?.memocardPosition;
     setView(returnView.current);
     editingRef.current = draft;
     setEditing({ ...draft, note });
     setPendingNoteId(null);
     setWorking(false);
-  }, [view]);
+  }, [view, status?.vaultId]);
 
-  const openNote = useCallback(async (id: string, fromLink = false, draft?: Draft) => {
+  const openNote = useCallback(async (id: string, fromLink = false, draft?: Draft, unsavedPage?: Draft) => {
     if (selectingVault.current) return;
     const wasDetail = Boolean(editingRef.current || editorHash.current);
     if (editingRef.current) {
@@ -450,9 +466,9 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
     openingLink.current = fromLink ? id : null;
     const currentRequest = ++editorGeneration.current;
     if (!wasDetail) { returnView.current = view === 'settings' || view === 'trash' || view === 'tags' ? 'notes' : view; returnScroll.current = scrollContainer.current?.scrollTop ?? 0; rememberReturnFocus(searchOpen ? searchReturnFocus.current : document.activeElement as HTMLElement); }
-    const hash = `#/notes/${id}`;
+    const hash = unsavedPage ? '#/notes/new' : `#/notes/${id}`;
     editorHash.current = hash; attemptedRoute.current = hash;
-    if (window.location.hash !== hash) window.history.pushState(null, '', hash);
+    pushPage(hash);
     setPendingNoteId(id); setView(returnView.current); setMenuOpen(false);
     requestAnimationFrame(() => { if (scrollContainer.current) scrollContainer.current.scrollTop = 0; });
     const candidates = drafts.filter(item => item.id === id && !item.unscoped);
@@ -468,6 +484,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
     } catch (cause) {
       if (currentRequest !== editorGeneration.current) return;
       if (pending) showEditor({ ...pending, updatedAt: pending.updatedAt ?? new Date().toISOString() });
+      else if (unsavedPage && bridgeErrorCode(cause) === 'NOTE_NOT_FOUND') showEditor(unsavedPage);
       else setError(cause);
     } finally {
       if (currentRequest === editorGeneration.current) { setWorking(false); openingLink.current = null; }
@@ -482,17 +499,24 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
   }, [openNote]);
 
   function finishEditing(_saved?:Note, deleted = false) {
+    const destination = `#/${returnView.current}`;
+    const previous = window.history.state?.memocardPrevious;
+    if (quickFilters.length) loadedPages.current = 1;
+    void refresh(true);
+    if (!deleted && !pendingOpenNote && previous === destination && window.location.hash === editorHash.current) {
+      window.history.back();
+      return;
+    }
     editorGeneration.current++;
     editingRef.current = null;
     setEditing(null);
     setPendingNoteId(null);
     editorHash.current = '';
     attemptedRoute.current = '';
-    window.history.replaceState(null, '', `#/${returnView.current}`);
+    if (deleted || !previous) window.history.replaceState(window.history.state, '', destination);
+    else pushPage(destination);
     setView(returnView.current);
     restoreListPosition();
-    if (quickFilters.length) loadedPages.current = 1;
-    void refresh(true);
     if (deleted) setPendingOpenNote(null);
     if (pendingOpenNote && !deleted) {
       const id = pendingOpenNote;
@@ -588,14 +612,22 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
   const connectionState = !detailView && view !== "settings" && !loading && visibleItems.length === 0 && (localWebReconnectRequired || needsPermission || (Boolean(selectionNotice) && !status?.connected));
   const listTimeoutVisible = !detailView && view !== "settings" && view !== "tags" && status?.connected && !localWebReconnectRequired && !needsPermission && listTimeout;
   const title = editing ? (editing.title?.trim() || "新内容") : openingNote ? openingTitle || (error ? "笔记" : "正在打开笔记") : view === "settings" ? "设置" : view === "trash" ? "回收站" : view === "tags" ? "标签" : view === "home" ? "主页" : activeTags.length > 1 ? "筛选笔记" : tag ? `# ${tag}` : "所有笔记";
+  const blankDraft = (id: string): Draft => ({
+    id, title: '', body: '', tags: [], ...(tag ? { inheritedTags: [tag] } : {}), baseHash: null,
+    relativePath: `${rootNotes ? '' : 'notes/'}${id}.md`, ...(isBrowserVault ? { vaultBinding: environment?.vaultBinding } : {}),
+  });
+  function newPageFromHistory() {
+    const state = window.history.state;
+    return window.location.hash === '#/notes/new' && state?.memocardVault === status?.vaultId && typeof state?.memocardDraft === 'string'
+      ? blankDraft(state.memocardDraft) : undefined;
+  }
   const newNote = async () => {
     if (!canCreate || selectingVault.current || ((editingRef.current || editorHash.current) && !(await leaveEditor()))) return;
     setError('');
     editorGeneration.current++;
     if (openingLink.current) setPendingOpenNote(openingLink.current);
     openingLink.current = null;
-    const id = createId();
-    showEditor({ id, title: '', body: '', tags: [], ...(tag ? { inheritedTags: [tag] } : {}), baseHash: null, relativePath: `${rootNotes ? '' : 'notes/'}${id}.md`, ...(isBrowserVault ? { vaultBinding: environment?.vaultBinding } : {}) });
+    showEditor(blankDraft(createId()));
     requestAnimationFrame(() => { if (scrollContainer.current) scrollContainer.current.scrollTop = 0; });
   };
 
@@ -669,7 +701,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
       if (tagsChanged) setActiveTags(nextTags);
       if (filtersChanged) setQuickFilters(nextFilters);
     }
-    window.location.hash = `#/${nextView}`;
+    pushPage(`#/${nextView}`);
     setMenuOpen(false);
     if (returningFromDetail && nextView === returnView.current) restoreListPosition();
   };
@@ -707,26 +739,40 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
 
   useEffect(() => {
     routeHandler.current = () => {
-      const requested = window.location.hash || '#/home';
-      if (requested === editorHash.current || routeLoading.current === requested) return;
+      let requested = window.location.hash || '#/home';
+      if (flushingHistory.current || requested === editorHash.current || routeLoading.current === requested) return;
       if (requested === '#/notes/new' && !canCreate) return;
       routeLoading.current = requested;
-      attemptedRoute.current = requested;
-      const noteId = getNoteRouteId(requested);
-      setPendingNoteId(noteId);
       void (async () => {
-        if (!(await leaveEditor())) { setPendingNoteId(null); window.history.replaceState(null, '', editorHash.current); return; }
+        flushingHistory.current = true;
+        let left: boolean;
+        try { left = await leaveEditor(); } finally { flushingHistory.current = false; }
+        // The browser can traverse more entries while an edit is being saved.
+        routeLoading.current = requested = window.location.hash || '#/home';
+        if (!left) {
+          const position = window.history.state?.memocardPosition;
+          if (position != null && editorPosition.current != null && position !== editorPosition.current) {
+            window.history.go(editorPosition.current - position);
+          } else if (window.location.hash !== editorHash.current) {
+            window.history.replaceState(window.history.state, '', editorHash.current);
+          }
+          return;
+        }
+        attemptedRoute.current = requested;
+        const noteId = getNoteRouteId(requested);
+        setPendingNoteId(noteId);
         openingLink.current = null;
-        window.history.replaceState(null, '', requested);
         if (noteId && status?.connected) {
-          if (requested === '#/notes/new') await newNote();
+          const draft = newPageFromHistory();
+          if (draft) await openNote(draft.id, false, undefined, draft);
+          else if (requested === '#/notes/new') await newNote();
           else await openNote(noteId);
         } else {
           setView(getView()); setMenuOpen(false);
           if (getView() === 'home') { setCaptureOpened(true); setActiveTags([]); setQuickFilters([]); }
           if (requested === '#/notes' || requested === '#/home' || requested === '#/trash') restoreListPosition();
         }
-      })().finally(() => { routeLoading.current = ''; });
+      })().finally(() => { if (routeLoading.current === requested) routeLoading.current = ''; });
     };
     if (!editingRef.current && routeReady && status?.connected && attemptedRoute.current !== window.location.hash && /^#\/notes\//.test(window.location.hash)) routeHandler.current();
   });
@@ -774,8 +820,11 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
       // Save responses omit list-only preview properties. Keep the last cover until the list refreshes.
       setNotes(current => current.map(item => item.id === note.id ? {...note, cardPreview: note.cardPreview ?? item.cardPreview} : item));
       setEditing(current => current ? { ...current, id: note.id, baseHash: note.contentHash, note } : current);
-      editorHash.current = `#/notes/${note.id}`;
-      window.history.replaceState(null, '', editorHash.current);
+      const hash = `#/notes/${note.id}`;
+      if (window.location.hash === editorHash.current && window.location.hash !== hash) {
+        window.history.replaceState(window.history.state, '', hash);
+      }
+      editorHash.current = hash;
       // Keep the session and undo history mounted after the first commit.
       if (editingRef.current) editingRef.current = { ...editingRef.current, id: note.id, baseHash: note.contentHash };
     },
@@ -845,7 +894,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
     canDeleteNote: canWrite && !pinWorking && !working, searchMounted: Boolean(searchOpen || (isMobile && searchNoteReturn.current && searchNoteReturn.current === status?.vaultId)), onTogglePin: () => void togglePinned(),
     onNavigate: navigate, onBack: backFromDetail,
     onNew: newNote, onSearch: searchNotes, onRefresh: refreshCurrentView, onRefreshBackground: () => void refresh(true),
-    onRetryDetail: () => { routeNoteRequest.current = null; if (pendingNoteId) void openNote(pendingNoteId); },
+    onRetryDetail: () => { routeNoteRequest.current = null; if (pendingNoteId) void openNote(pendingNoteId, false, undefined, newPageFromHistory()); },
     drafts: { open: recoveryOpen, onOpenChange: changeRecoveryOpen, records: drafts, issues: draftIssues, busy: reminderWorking,
       error: recoveryError, onRefresh: refreshDrafts, onResume: resumeDraft, onDismiss: dismissDraftReminder,
       onDelete: draft => { setRecoveryError(null); if (status?.vaultId) setDraftToDelete({draft, vaultId: status.vaultId, vaultBinding: draft.vaultBinding ?? environment?.vaultBinding}); },

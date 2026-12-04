@@ -491,42 +491,186 @@ test('recovers from a failed layout download in the production UI', { timeout: 2
   } finally { gate.resolve(); await browser.close(); }
 });
 
+async function serveLinkedNote(page, authentication = Promise.resolve(), saveNote) {
+  const html = (await readFile(`${uiRoot}dist/index.html`, 'utf8')).replace('<head>', '<head><meta name="memocard-local-web" content="1">');
+  const id = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const vaultId = '11111111-2222-4333-8444-555555555555';
+  const coverage = { complete: true, indexed: 1, pending: 0, issues: 0 };
+  const capabilities = ['getStatus', 'getEnvironment', 'getNote', 'getDrafts', 'listTags', 'queryNotes'];
+  if (saveNote) capabilities.push('saveNote');
+  const note = { id, title: 'Linked note', body: 'Opened from its source URL', tags: [], relativePath: 'Linked note.md',
+    contentHash: 'fixture-hash', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z',
+    sourceUrl: `memocard://note/${id}?vault=${vaultId}` };
+  const replies = {
+    getStatus: { connected: true, vaultId, vaultName: 'QA vault', capabilities, coverage },
+    getEnvironment: { platform: 'mac', storage: 'local-web', capabilities },
+    getNote: note,
+    getDrafts: { drafts: [] },
+    queryNotes: { notes: [note], nextCursor: null, coverage },
+    listTags: { tags: [] },
+  };
+  const operations = [];
+  await page.route(baseURL + '/', route => route.fulfill({ contentType: 'text/html', body: html }));
+  await page.route(baseURL + '/api/session', async route => {
+    await authentication;
+    await route.fulfill({ json: { ok: true } });
+  });
+  await page.route(baseURL + '/api/bridge', async route => {
+    const { operation, params } = route.request().postDataJSON();
+    operations.push(operation);
+    if (operation === 'saveNote' && saveNote) return route.fulfill({ json: await saveNote(note, params) });
+    assert.ok(Object.hasOwn(replies, operation), operation);
+    if (operation === 'getNote') assert.equal(params.id, id);
+    return route.fulfill({ json: { ok: true, data: replies[operation] } });
+  });
+  return { note, operations, url: baseURL + '/#/connect?token=fixture-token&note=' + id };
+}
+
+for (const engine of [chromium, webkit]) {
+  test(`quick capture tag picker stays transparent at the end of its exit in ${engine.name()}`, {timeout: 15_000}, async () => {
+    const browser = await engine.launch();
+    try {
+      const page = await browser.newPage({viewport: {width: 1200, height: 800}, reducedMotion: 'no-preference'});
+      page.setDefaultTimeout(5000);
+      await serveLinkedNote(page, undefined, () => assert.fail('Unexpected note write'));
+      await page.goto(baseURL + '/#/home');
+      const trigger = page.getByRole('button', {name: '选择标签', exact: true});
+      const picker = page.getByRole('dialog', {name: '选择标签', exact: true});
+      await trigger.click();
+      await picker.evaluate(async element => {
+        await Promise.all(element.getAnimations().map(animation => animation.finished));
+        element.addEventListener('animationend', event => {
+          if (event.target === element && element.hasAttribute('data-closed')) {
+            window.tagPickerExitOpacity = Number(getComputedStyle(element).opacity);
+          }
+        });
+      });
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => window.tagPickerExitOpacity !== undefined);
+      assert.equal(await page.evaluate(() => window.tagPickerExitOpacity), 0);
+      await picker.waitFor({state: 'detached'});
+    } finally { await browser.close(); }
+  });
+
+  test(`preserves page history for native back and forward in ${engine.name()}`, {timeout: 30_000}, async () => {
+    const browser = await engine.launch();
+    try {
+      const page = await browser.newPage({viewport: {width: 1200, height: 800}});
+      page.setDefaultTimeout(5000);
+      let failSave = true;
+      let pauseSave;
+      const { note } = await serveLinkedNote(page, undefined, async (current, params) => {
+        if (pauseSave) await pauseSave.promise;
+        if (failSave) return {ok: false, error: {code: 'WRITE_ERROR', message: '测试写入失败'}};
+        Object.assign(current, {body: params.body, contentHash: 'saved-hash'});
+        return {ok: true, data: current};
+      });
+      await page.addInitScript(() => localStorage.setItem('memocard-web-appearance-v1', JSON.stringify({interfaceTheme: 'minimal'})));
+      await page.goto(baseURL + '/#/home');
+      const navigation = page.getByRole('navigation', {name: '顶部导航'});
+      const noteRow = page.getByRole('button', {name: '打开 ' + note.title, exact: true});
+      const editor = page.getByRole('textbox', {name: '笔记内容'});
+      async function replaceBody(text) {
+        await editor.press('ControlOrMeta+a');
+        await page.keyboard.insertText(text);
+        assert.equal(await editor.innerText(), text);
+      }
+      await navigation.getByRole('button', {name: '笔记', exact: true}).click();
+      await noteRow.waitFor();
+      await navigation.getByRole('button', {name: '标签', exact: true}).click();
+      await page.getByRole('heading', {name: '标签', exact: true}).waitFor();
+      await page.goBack();
+      await page.getByRole('heading', {name: '所有笔记', exact: true}).waitFor();
+      assert.equal(new URL(page.url()).hash, '#/notes');
+      await page.goBack();
+      await page.locator('.web-page-content[data-view=home]').waitFor();
+      await page.goForward();
+      await noteRow.click();
+      await editor.waitFor();
+      const updated = 'Edited before swiping back';
+      const detailURL = page.url();
+      pauseSave = Promise.withResolvers();
+      const failedWrite = page.waitForRequest(request => request.url().endsWith('/api/bridge') && request.postDataJSON()?.operation === 'saveNote');
+      await replaceBody(updated);
+      try {
+        await page.goBack();
+        await failedWrite;
+        await page.goBack();
+      } finally { pauseSave.resolve(); }
+      await page.waitForURL(detailURL);
+      assert.equal(await editor.innerText(), updated);
+      failSave = false;
+      await page.goBack();
+      await page.getByRole('heading', {name: '所有笔记', exact: true}).waitFor();
+      assert.equal(note.body, updated);
+      await page.goForward();
+      await editor.waitFor();
+      assert.equal(await editor.innerText(), updated);
+      assert.equal(new URL(page.url()).hash, '#/notes/' + note.id);
+      assert.deepEqual(await page.locator('.web-app-scroll').evaluate(el => {
+        const style = getComputedStyle(el);
+        return [style.overscrollBehaviorX, style.overscrollBehaviorY];
+      }), ['auto', 'contain']);
+      await returnToNotes(page);
+      await page.goForward();
+      await editor.waitFor();
+      assert.equal(await editor.innerText(), updated);
+      pauseSave = Promise.withResolvers();
+      const saving = page.waitForRequest(request => request.url().endsWith('/api/bridge') && request.postDataJSON()?.operation === 'saveNote');
+      await replaceBody('Two quick swipes');
+      try {
+        await page.goBack();
+        await saving;
+        await page.goBack();
+      } finally { pauseSave.resolve(); }
+      await page.locator('.web-page-content[data-view=home]').waitFor();
+      assert.equal(note.body, 'Two quick swipes');
+    } finally { await browser.close(); }
+  });
+
+  test(`retries note appearance in place and restores keyboard navigation in ${engine.name()}`, {timeout: 30_000}, async () => {
+    const browser = await engine.launch();
+    try {
+      const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+      const fixture = await serveLinkedNote(page);
+      const url = baseURL + '/' + manifest['ui/web/NoteAppearanceMenu.tsx'].file;
+      const retries = [];
+      await page.route(request => request.origin + request.pathname === url, route => {
+        const attempt = new URL(route.request().url()).searchParams.get('module-retry');
+        if (attempt) retries.push(attempt);
+        return attempt === '2' ? route.continue() : route.fulfill({status: 503, headers: {'cache-control': 'no-store'}, body: ''});
+      });
+      await page.goto(fixture.url);
+      await page.getByRole('textbox', {name: '笔记内容'}).waitFor();
+      await page.getByRole('button', {name: '页面操作'}).press('ArrowDown');
+      const retry = page.getByRole('menuitem', {name: '重试加载笔记外观'});
+      await retry.waitFor();
+      const firstRetry = page.waitForResponse(url + '?module-retry=1');
+      await retry.press('Enter');
+      assert.equal((await firstRetry).status(), 503);
+      await retry.waitFor();
+      await retry.press('Enter');
+      await page.getByRole('menuitem', {name: '外观和布局'}).waitFor();
+      await page.keyboard.press('Home');
+      await page.waitForFunction(() => document.activeElement?.textContent === '外观和布局');
+      await page.keyboard.press('ArrowRight');
+      const first = page.getByRole('menu', {name: '外观和布局'}).getByRole('menuitemradio').first();
+      await first.waitFor();
+      assert.deepEqual(retries, ['1', '2']);
+      assert.equal(new URL(page.url()).hash, '#/notes/' + fixture.note.id);
+      assert.equal(await first.evaluate(item => item === document.activeElement), true);
+    } finally { await browser.close(); }
+  });
+}
+
 test('a local Web note link removes its credential and opens the note after authentication', { timeout: 20_000 }, async () => {
   const browser = await chromium.launch();
   const authentication = Promise.withResolvers();
   try {
     const page = await browser.newPage();
-    const html = (await readFile(`${uiRoot}dist/index.html`, 'utf8')).replace('<head>', '<head><meta name="memocard-local-web" content="1">');
-    const id = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
-    const vaultId = '11111111-2222-4333-8444-555555555555';
-    const coverage = { complete: true, indexed: 1, pending: 0, issues: 0 };
-    const capabilities = ['getStatus', 'getEnvironment', 'getNote', 'getDrafts', 'listTags', 'queryNotes'];
-    const note = { id, title: 'Linked note', body: 'Opened from its source URL', tags: [], relativePath: 'Linked note.md',
-      contentHash: 'fixture-hash', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z',
-      sourceUrl: `memocard://note/${id}?vault=${vaultId}` };
-    const replies = {
-      getStatus: { connected: true, vaultId, vaultName: 'QA vault', capabilities, coverage },
-      getEnvironment: { platform: 'mac', storage: 'local-web', capabilities },
-      getNote: note,
-      getDrafts: { drafts: [] },
-      queryNotes: { notes: [note], nextCursor: null, coverage },
-      listTags: { tags: [] },
-    };
-    const operations = [];
-    await page.route(baseURL + '/', route => route.fulfill({ contentType: 'text/html', body: html }));
-    await page.route(baseURL + '/api/session', async route => {
-      await authentication.promise;
-      await route.fulfill({ json: { ok: true } });
-    });
-    await page.route(baseURL + '/api/bridge', route => {
-      const { operation, params } = route.request().postDataJSON();
-      operations.push(operation);
-      assert.ok(Object.hasOwn(replies, operation), operation);
-      if (operation === 'getNote') assert.equal(params.id, id);
-      return route.fulfill({ json: { ok: true, data: replies[operation] } });
-    });
+    const { note, operations, url } = await serveLinkedNote(page, authentication.promise);
     const session = page.waitForRequest(baseURL + '/api/session');
-    await page.goto(baseURL + '/#/connect?token=fixture-token&note=' + id, { waitUntil: 'domcontentloaded' });
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
     assert.deepEqual((await session).postDataJSON(), { token: 'fixture-token' });
     assert.equal(new URL(page.url()).hash, '#/home');
     assert.deepEqual(operations, []);
@@ -534,7 +678,7 @@ test('a local Web note link removes its credential and opens the note after auth
     const editor = page.getByRole('textbox', { name: '笔记内容', exact: true });
     await editor.waitFor();
     assert.equal(await editor.textContent(), note.body);
-    assert.equal(new URL(page.url()).hash, '#/notes/' + id);
+    assert.equal(new URL(page.url()).hash, '#/notes/' + note.id);
   } finally { authentication.resolve(); await browser.close(); }
 });
 

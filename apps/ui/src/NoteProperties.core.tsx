@@ -2,8 +2,8 @@ import { contentTypePropertyKey } from '@memocard/contracts';
 import type { ComponentType, ComponentProps, SVGProps } from "react";
 import { Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject, type PointerEvent } from 'react';
 import type { Note, NoteProperties as Properties, NoteProperty, PropertyChange, PropertyType, PropertyLabels, PropertyIcons, PropertyVisibility } from '@memocard/contracts';
-import type { Checkbox as CheckboxPrimitive } from '@base-ui/react/checkbox';
-import { AlertDialog } from '@base-ui/react/alert-dialog';
+import type { CheckboxIndicator } from '@ui-sdk/react/checkbox';
+import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from '@ui-sdk/react/alert-dialog';
 import { request, errorMessage } from './bridge';
 import { isBrowserVault, isLocalWeb } from './client-mode';
 import { localWebReconnected } from './web-connection';
@@ -21,9 +21,10 @@ import type { SlidePropertyRow } from './PropertySortMotion';
 
 const propertyEditClass = 'note-property-edit min-w-0 w-full justify-start whitespace-normal text-left font-normal';
 const choicePopupProps = {
-  align: 'center',
+  align: 'start',
+  alignOffset: -2, // Align the 8px header inset with the property's 6px inset.
   className: 'note-property-popup note-tag-popup',
-  sideOffset: ({anchor,positioner}) => -anchor.height - Math.max(0,(positioner.width - anchor.width) * .5),
+  sideOffset: 0,
 } satisfies ComponentProps<View['PopoverContent']>;
 
 type PropertyDrag = {
@@ -54,9 +55,9 @@ function resetDrag(drag:PropertyDrag) {
 
 type View = {
   PropertySortMotion: ComponentType<{ slide: RefObject<SlidePropertyRow | null> }>;
-  ConfirmationPortal?: ComponentType<ComponentProps<typeof AlertDialog.Portal>>;
-  ConfirmationPopup?: ComponentType<ComponentProps<typeof AlertDialog.Popup>>;
-  Checkbox: { Root: ComponentType<CheckboxPrimitive.Root.Props>; Indicator: ComponentType<CheckboxPrimitive.Indicator.Props> };
+  ConfirmationBackdrop?: ComponentType<ComponentProps<typeof AlertDialogBackdrop>>;
+  ConfirmationPopup?: ComponentType<Omit<ComponentProps<typeof AlertDialogContent>, "children"> & { children?: React.ReactNode }>;
+  Checkbox: { Root: ComponentType<React.ComponentProps<typeof import("@ui/components/checkbox").Checkbox>>; Indicator: ComponentType<React.ComponentProps<typeof CheckboxIndicator>> };
   CalendarDays: ComponentType<Omit<SVGProps<SVGSVGElement>, "strokeWidth"> & { size?: number; strokeWidth?: number }>;
   LoaderCircle: ComponentType<Omit<SVGProps<SVGSVGElement>, "strokeWidth"> & { size?: number; strokeWidth?: number }>;
   Check: ComponentType<Omit<SVGProps<SVGSVGElement>, "strokeWidth"> & { size?: number; strokeWidth?: number }>;
@@ -86,12 +87,12 @@ type View = {
   NameEditor: ComponentType<ComponentProps<typeof import("@ui/business/property-editors")["NameEditor"]>>;
   Textarea: ComponentType<ComponentProps<typeof import("@ui/components/textarea")["Textarea"]>>;
   TagPill: ComponentType<Omit<ComponentProps<typeof import("@ui/business/property-editors")["TagPill"]>, "variant" | "render">>;
-  Collapsible: ComponentType<ComponentProps<typeof import("@base-ui/react/collapsible")["Collapsible"]["Root"]>>;
-  CollapsibleContent: ComponentType<ComponentProps<typeof import("@base-ui/react/collapsible")["Collapsible"]["Panel"]>>;
-  CollapsibleTrigger: ComponentType<ComponentProps<typeof import("@base-ui/react/collapsible")["Collapsible"]["Trigger"]>>;
-  Popover: ComponentType<ComponentProps<typeof import("@ui/components/popover")["Popover"]>>;
-  PopoverTrigger: ComponentType<ComponentProps<typeof import("@ui/components/popover")["PopoverTrigger"]>>;
-  PopoverContent: ComponentType<ComponentProps<typeof import("@ui/components/popover")["PopoverContent"]>>;
+  Collapsible: ComponentType<ComponentProps<typeof import("@ui-sdk/react/collapsible")["Collapsible"]>>;
+  CollapsibleContent: ComponentType<ComponentProps<typeof import("@ui-sdk/react/collapsible")["CollapsiblePanel"]>>;
+  CollapsibleTrigger: ComponentType<ComponentProps<typeof import("@ui-sdk/react/collapsible")["CollapsibleTrigger"]>>;
+  Popover: ComponentType<ComponentProps<typeof import("@ui/business/property-popover").PropertyPopover>>;
+  PopoverTrigger: ComponentType<ComponentProps<typeof import("@ui/business/property-popover").PropertyPopoverTrigger>>;
+  PopoverContent: ComponentType<ComponentProps<typeof import("@ui/business/property-popover").PropertyPopoverContent>>;
   DropdownMenu: ComponentType<ComponentProps<typeof import("@ui/components/dropdown-menu")["DropdownMenu"]>>;
   DropdownMenuTrigger: ComponentType<Omit<ComponentProps<typeof import("@ui/components/dropdown-menu")["DropdownMenuTrigger"]>, "ref">>;
   DropdownMenuContent: ComponentType<Omit<ComponentProps<typeof import("@ui/components/dropdown-menu")["DropdownMenuContent"]>, "ref">>;
@@ -114,8 +115,8 @@ type View = {
 };
 
 export function createNoteProperties(view: View) {
-  const ConfirmationPopup = view.ConfirmationPopup ?? AlertDialog.Popup;
-  const ConfirmationPortal = view.ConfirmationPortal ?? AlertDialog.Portal;
+  const ConfirmationPopup = view.ConfirmationPopup ?? AlertDialogContent;
+  const ConfirmationBackdrop = view.ConfirmationBackdrop ?? AlertDialogBackdrop;
   const { Checkbox, CalendarDays, LoaderCircle, Check, ChevronDown, ChevronUp, Clock, FileText, Plus, Text, SquareCheck, Pencil, Trash2, Copy, CircleChevronDown, ListChecks, SlidersHorizontal, Image, Hash, Tag, GripVertical, Button, PageNotice, Input, Skeleton, NameEditor, PropertyIconGlyph, PropertyIconPicker, Textarea, TagPill, Collapsible, CollapsibleContent, CollapsibleTrigger, Popover, PopoverTrigger, PopoverContent, DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, ChoicePropertyEditor, ChoicePill, DatePropertyPicker, ImagePropertyEditor, TagPropertyEditor } = view;
 function SelectionLoading({ values, label }: { values:ReactNode; label:string }) {
   return <div className="note-tag-editor" aria-busy="true">
@@ -636,9 +637,9 @@ function NoteProperties({ note, scopeKey = note?.id ?? 'new', savedProperties, s
       <DropdownMenuSubTrigger disabled={presentation.saving}><SlidersHorizontal />属性可见性</DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="note-property-menu" aria-label={`${label(key)}的属性可见性`}>
         <DropdownMenuRadioGroup value={propertyVisibility(presentation.layout,key)} onValueChange={mode => saveVisibility(key,mode as PropertyVisibility)}>
-          <DropdownMenuRadioItem value="always" closeOnClick>始终显示</DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="hide-empty" closeOnClick>为空时隐藏</DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="hidden" closeOnClick>始终隐藏</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="always" onReselect={() => saveVisibility(key,"always")} closeOnSelect>始终显示</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="hide-empty" onReselect={() => saveVisibility(key,"hide-empty")} closeOnSelect>为空时隐藏</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="hidden" onReselect={() => saveVisibility(key,"hidden")} closeOnSelect>始终隐藏</DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
       </DropdownMenuSubContent>
     </DropdownMenuSub></>;
@@ -650,13 +651,11 @@ function NoteProperties({ note, scopeKey = note?.id ?? 'new', savedProperties, s
     const iconKey = key === 'system:filename' ? note?.contentHash && `note:${note.id.toLowerCase()}` : key;
     const menu = canEdit && (!property || valueEditable || presentation.writable);
     const glyph = <PropertyIconGlyph value={iconKey ? currentIcons?.data?.icons[iconKey] : undefined} fallback={<Icon />} />;
-    return <dt className="min-w-0"><div className="note-property-name-cell">{grip(key)}{menu ? <DropdownMenu onOpenChange={(open, details) => {
-      if (open && details.trigger instanceof HTMLButtonElement) propertyTrigger.current = details.trigger;
-    }}><DropdownMenuTrigger render={<Button variant="ghost" className="note-property-label note-property-name text-secondary" onFocus={event => { propertyTrigger.current = event.currentTarget; }} disabled={busy || loading || !labelData || (!definitionEditable && !presentation.writable)} aria-label={`属性菜单 ${name}`} />}>{glyph}<span className="truncate" data-ui-tooltip={name} data-ui-tooltip-overflow data-ui-tooltip-side="left">{name}</span></DropdownMenuTrigger><DropdownMenuContent align="start" className="note-property-menu" finalFocus={() => {
-      if (renaming || removing || editing || typeChange) return false;
-      return hiddenKeys.has(key) && !open ? panelTrigger.current ?? false : true;
-    }} aria-label={`管理属性 ${name}`}>
-      {definitionEditable && <DropdownMenuItem onClick={() => renameLabel(key,Icon,iconVaultId && iconKey || undefined)}><Pencil />重命名</DropdownMenuItem>}
+    return <dt className="min-w-0"><div className="note-property-name-cell">{grip(key)}{menu ? <DropdownMenu modal={false} onOpenChange={(open, details) => {
+      const trigger = details.event?.target instanceof Element ? details.event.target.closest('button') : null;
+      if (open && trigger) propertyTrigger.current = trigger;
+    }}><DropdownMenuTrigger render={<Button variant="ghost" className="note-property-label note-property-name text-secondary" onFocus={event => { propertyTrigger.current = event.currentTarget; }} disabled={busy || loading || !labelData || (!definitionEditable && !presentation.writable)} aria-label={`属性菜单 ${name}`} />}>{glyph}<span className="truncate" data-ui-tooltip={name} data-ui-tooltip-overflow data-ui-tooltip-side="left">{name}</span></DropdownMenuTrigger><DropdownMenuContent align="start" className="note-property-menu" finalFocus={renaming || removing || editing || typeChange ? "none" : () => hiddenKeys.has(key) && !open ? panelTrigger.current : propertyTrigger.current} aria-label={`管理属性 ${name}`}>
+      {definitionEditable && <DropdownMenuItem onSelect={() => renameLabel(key,Icon,iconVaultId && iconKey || undefined)}><Pencil />重命名</DropdownMenuItem>}
       {controls}{arrangementMenu(key)}
     </DropdownMenuContent></DropdownMenu> : <span className="note-property-label text-secondary">{glyph}<span className="truncate" data-ui-tooltip={name} data-ui-tooltip-overflow data-ui-tooltip-side="left">{name}</span></span>}</div></dt>;
   }
@@ -727,7 +726,7 @@ function NoteProperties({ note, scopeKey = note?.id ?? 'new', savedProperties, s
   }
   rowNodes.set('system:contentType', <>
     {nameCell('system:contentType', CircleChevronDown, note?.contentTypeOverride &&
-      <DropdownMenuItem disabled={!typeWritable} onClick={() => saveContentType({name:contentTypePropertyKey,remove:true})}>恢复自动判断</DropdownMenuItem>)}
+      <DropdownMenuItem disabled={!typeWritable} onSelect={() => saveContentType({name:contentTypePropertyKey,remove:true})}>恢复自动判断</DropdownMenuItem>)}
     <dd className="min-w-0">{choicePopover(
       {name:contentTypePropertyKey,type:'select',editable:true,value:typeLabel,options:[{name:'文字',color:'default'},{name:'图片',color:'default'}]},
       '编辑内容类型', selectedType ? <span className="note-property-tags"><ChoicePill name={typeLabel} /></span> : <Skeleton className="h-4 w-8" aria-label="正在判断内容类型" />,
@@ -739,7 +738,19 @@ function NoteProperties({ note, scopeKey = note?.id ?? 'new', savedProperties, s
       }, true
     )}</dd>
   </>);
-  rowNodes.set('system:tags', <>{systemName('system:tags')}<dd className="min-w-0">{canEdit && data?.tagProperty?.editable ? <Popover open={editing === 'tags'} onOpenChange={(value,details) => { if (busy) { details.cancel(); return; } if (value) locatingTag.current = false; setEditing(value ? 'tags' : null); setAdding(false); setError(''); }}><PopoverTrigger render={<Button variant="ghost" className="note-property-edit note-property-tags w-full justify-start whitespace-normal text-left font-normal" disabled={busy || loading} aria-label="编辑标签" />}>{tagBadges}</PopoverTrigger><PopoverContent {...choicePopupProps} aria-label="编辑标签" finalFocus={() => !locatingTag.current}><Suspense fallback={<SelectionLoading values={tagBadges} label="正在读取标签…" />}><TagPropertyEditor vaultBinding={vaultBinding} onChangeTag={onChangeTag} tags={propertyTags} bodyTags={tags} busy={busy || loading} error={error} onSave={value => apply({name:'tags',type:'list',value}, true)} onLocateTag={onLocateTag ? tag => { locatingTag.current = true; setEditing(null); onLocateTag(tag); } : undefined} /></Suspense></PopoverContent></Popover> : <div className="note-property-value note-property-tags">{tagBadges}{data?.tagProperty?.type === 'unsupported' && <span className="text-secondary">属性标签 {display(data.tagProperty.value)} · 只读</span>}</div>}</dd></>);
+  rowNodes.set('system:tags', <>{systemName('system:tags')}<dd className="min-w-0">{canEdit && data?.tagProperty?.editable ? <Popover open={editing === 'tags'} onOpenChange={(value,details) => { if (busy) { details.cancel(); return; } if (value) locatingTag.current = false; setEditing(value ? 'tags' : null); setAdding(false); setError(''); }}>
+    <PopoverTrigger render={<Button variant="ghost" className="note-property-edit note-property-tags w-full justify-start whitespace-normal text-left font-normal" disabled={busy || loading} aria-label="编辑标签" />}>{tagBadges}</PopoverTrigger>
+    <PopoverContent {...choicePopupProps} aria-label="编辑标签" finalFocus={locatingTag.current ? "none" : "trigger"}>
+      <Suspense fallback={<SelectionLoading label="正在读取标签…" values={<>
+        {mergedTags.map(tag => <span key={tag} className="note-tag-selected-item"><span className="note-tag-chip note-tag-pill" data-tag={encodeURIComponent(tag)}>
+          {tag}{propertyTags.includes(tag) && <span aria-hidden="true" className="note-tag-remove" />}
+        </span></span>)}
+        <span aria-hidden="true" className="note-tag-search" />
+      </>} />}>
+        <TagPropertyEditor vaultBinding={vaultBinding} onChangeTag={onChangeTag} tags={propertyTags} bodyTags={tags} busy={busy || loading} error={error} onSave={value => apply({name:'tags',type:'list',value}, true)} onLocateTag={onLocateTag ? tag => { locatingTag.current = true; setEditing(null); onLocateTag(tag); } : undefined} />
+      </Suspense>
+    </PopoverContent>
+  </Popover> : <div className="note-property-value note-property-tags">{tagBadges}{data?.tagProperty?.type === 'unsupported' && <span className="text-secondary">属性标签 {display(data.tagProperty.value)} · 只读</span>}</div>}</dd></>);
   rowNodes.set('system:updatedAt', <>{systemName('system:updatedAt')}<dd className="note-property-value tabular-nums">{updated ? <time dateTime={note?.updatedAt}>{updated}</time> : note ? '未提供' : '尚未保存'}</dd></>);
   rowNodes.set('system:createdAt', <>{systemName('system:createdAt')}<dd className="note-property-value tabular-nums">{noteTime(note?.createdAt) ?? '未提供'}</dd></>);
   rowNodes.set('system:filename', <>{systemName('system:filename')}<dd className="note-property-value tabular-nums">{note ? (relativePath ?? note.relativePath)?.split('/').pop() : '尚未保存'}</dd></>);
@@ -761,15 +772,15 @@ function NoteProperties({ note, scopeKey = note?.id ?? 'new', savedProperties, s
                 <DropdownMenuSubTrigger><SlidersHorizontal />类型<span className="flex-1 text-right text-xs text-secondary">{propertyTypes[property.type === 'list' ? 'multiSelect' : property.type].label}</span></DropdownMenuSubTrigger>
                 <DropdownMenuSubContent className="note-property-menu" aria-label={`属性类型 ${name}`}>
                   <DropdownMenuRadioGroup value={property.type} onValueChange={type => switchType(property, type as PropertyType)}>
-                    {editableTypes.map(type => { const {Icon:TypeIcon,label} = propertyTypes[type]; return <DropdownMenuRadioItem key={type} value={type} closeOnClick disabled={busy || loading}><TypeIcon />{label}</DropdownMenuRadioItem>; })}
+                    {editableTypes.map(type => { const {Icon:TypeIcon,label} = propertyTypes[type]; return <DropdownMenuRadioItem key={type} value={type} closeOnSelect disabled={busy || loading}><TypeIcon />{label}</DropdownMenuRadioItem>; })}
                   </DropdownMenuRadioGroup>
                 </DropdownMenuSubContent>
               </DropdownMenuSub>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={() => { setError(''); duplicate(property); }}><Copy />创建属性副本</DropdownMenuItem>
-              <DropdownMenuItem className="note-property-delete" onClick={() => { setError(''); setRemoving(property); }}><Trash2 />删除属性</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => { setError(''); duplicate(property); }}><Copy />创建属性副本</DropdownMenuItem>
+              <DropdownMenuItem className="note-property-delete" onSelect={() => { setError(''); setRemoving(property); }}><Trash2 />删除属性</DropdownMenuItem>
             </> : undefined,property)}
-            <dd className="min-w-0">{property.type === 'image' ? <Suspense fallback={<span role="status" aria-label="正在读取图片" className="note-property-image-trigger flex items-center"><Skeleton className="h-6 w-12" /></span>}><ImagePropertyEditor key={`${scopeKey}:${vaultBinding}:${property.name}`} name={name} value={typeof property.value === 'string' ? property.value : ''} noteId={note?.id} notePath={relativePath ?? note?.relativePath ?? 'notes/note.md'} vaultBinding={vaultBinding} editable={editable} busy={busy || loading} onInteractionChange={active => setImageInteractions(current => { const key = `property:${property.name}`; if (current.has(key) === active) return current; const next = new Set(current); if (active) next.add(key); else next.delete(key); return next; })} onSave={value => apply({name:property.name,type:'image',value})} /></Suspense> : property.type === 'checkbox' && property.editable ? <div className="note-property-value note-property-checkbox-value"><Checkbox.Root render={<button type="button" />} nativeButton checked={property.value === true} onCheckedChange={checked => { void toggleCheckbox(property.name,checked); }} disabled={!editable || busy || loading} aria-label={`切换属性 ${name}`} className="note-property-checkbox"><Checkbox.Indicator className="note-property-checkbox-indicator"><Check aria-hidden="true" strokeWidth={2.5} /></Checkbox.Indicator></Checkbox.Root></div> : editable ? choice ? choicePopover(property, `编辑属性 ${name}`, value, editing === property.name, open => setEditing(open ? property.name : null), busy || loading, apply) : property.type === 'text' || property.type === 'number' ? <><Button variant="ghost" className={`${propertyEditClass}${editing === property.name ? ' invisible' : ''}`} aria-hidden={editing === property.name || undefined} tabIndex={editing === property.name ? -1 : undefined} disabled={busy || loading} aria-label={`编辑属性 ${name}`} onClick={event => { inlineCell.current = event.currentTarget.parentElement; setEditing(property.name); setAdding(false); setError(''); }}>{value}</Button>{editing === property.name && <PropertyForm inPlace property={property} onCloseIntent={keyboard => { keyboardFocus.current = keyboard ? property.name : null; blurClosing.current = keyboard ? null : property.name; if (!keyboard) focusAfterLayout.current = null; }} error={error} busy={busy || loading} onSave={apply} onCancel={() => { setEditing(null); setError(''); }} />}</> : <Popover open={editing === property.name} onOpenChange={(value,details) => {
+            <dd className="min-w-0">{property.type === 'image' ? <Suspense fallback={<span role="status" aria-label="正在读取图片" className="note-property-image-trigger flex items-center"><Skeleton className="h-6 w-12" /></span>}><ImagePropertyEditor key={`${scopeKey}:${vaultBinding}:${property.name}`} name={name} value={typeof property.value === 'string' ? property.value : ''} noteId={note?.id} notePath={relativePath ?? note?.relativePath ?? 'notes/note.md'} vaultBinding={vaultBinding} editable={editable} busy={busy || loading} onInteractionChange={active => setImageInteractions(current => { const key = `property:${property.name}`; if (current.has(key) === active) return current; const next = new Set(current); if (active) next.add(key); else next.delete(key); return next; })} onSave={value => apply({name:property.name,type:'image',value})} /></Suspense> : property.type === 'checkbox' && property.editable ? <div className="note-property-value note-property-checkbox-value"><Checkbox.Root render={<button type="button" />} checked={property.value === true} onCheckedChange={checked => { void toggleCheckbox(property.name,checked); }} disabled={!editable || busy || loading} aria-label={`切换属性 ${name}`} className="note-property-checkbox"><Checkbox.Indicator className="note-property-checkbox-indicator"><Check aria-hidden="true" strokeWidth={2.5} /></Checkbox.Indicator></Checkbox.Root></div> : editable ? choice ? choicePopover(property, `编辑属性 ${name}`, value, editing === property.name, open => setEditing(open ? property.name : null), busy || loading, apply) : property.type === 'text' || property.type === 'number' ? <><Button variant="ghost" className={`${propertyEditClass}${editing === property.name ? ' invisible' : ''}`} aria-hidden={editing === property.name || undefined} tabIndex={editing === property.name ? -1 : undefined} disabled={busy || loading} aria-label={`编辑属性 ${name}`} onClick={event => { inlineCell.current = event.currentTarget.parentElement; setEditing(property.name); setAdding(false); setError(''); }}>{value}</Button>{editing === property.name && <PropertyForm inPlace property={property} onCloseIntent={keyboard => { keyboardFocus.current = keyboard ? property.name : null; blurClosing.current = keyboard ? null : property.name; if (!keyboard) focusAfterLayout.current = null; }} error={error} busy={busy || loading} onSave={apply} onCancel={() => { setEditing(null); setError(''); }} />}</> : <Popover open={editing === property.name} onOpenChange={(value,details) => {
               if (value) { setEditing(property.name); setAdding(false); setError(''); }
               else if (busy) details.cancel();
               else if (details.reason !== 'escape-key') { details.cancel(); formRef.current?.requestSubmit(); }
@@ -820,16 +831,16 @@ function NoteProperties({ note, scopeKey = note?.id ?? 'new', savedProperties, s
           requestAnimationFrame(() => iconPickerTrigger.current?.focus());
         }} />}
     </NameEditor>}
-    <AlertDialog.Root open={Boolean(typeChange)} onOpenChange={value => { if (!changingType && !value) { setTypeChange(null); setError(''); } }}>
-      <ConfirmationPortal><AlertDialog.Backdrop className="note-property-backdrop bg-overlay backdrop-blur-sm" /><ConfirmationPopup className="note-property-confirm surface-floating shadow-high"><AlertDialog.Title className="break-words font-semibold">更改「{typeChange ? label(`property:${typeChange.property.name}`) : ''}」的类型？</AlertDialog.Title><AlertDialog.Description className="mt-2 break-words text-sm text-secondary">库内所有同名属性将改为「{typeChange ? propertyTypes[typeChange.type === 'list' ? 'multiSelect' : typeChange.type].label : ''}」。转换会丢值时不会修改笔记。</AlertDialog.Description>{error && <p role="alert" className="mt-2 break-words text-sm text-error">{error}</p>}<div className="note-property-confirm-actions"><AlertDialog.Close render={<Button variant="outline" size="sm" disabled={busy || changingType} />}>取消</AlertDialog.Close><Button variant="outline" size="sm" disabled={busy || changingType} onClick={() => {
+    <AlertDialog open={Boolean(typeChange)} onOpenChange={value => { if (!changingType && !value) { setTypeChange(null); setError(''); } }}>
+      <ConfirmationBackdrop className="note-property-backdrop bg-overlay backdrop-blur-sm" /><ConfirmationPopup className="note-property-confirm surface-floating shadow-high"><AlertDialogTitle className="break-words font-semibold">更改「{typeChange ? label(`property:${typeChange.property.name}`) : ''}」的类型？</AlertDialogTitle><AlertDialogDescription className="mt-2 break-words text-sm text-secondary">库内所有同名属性将改为「{typeChange ? propertyTypes[typeChange.type === 'list' ? 'multiSelect' : typeChange.type].label : ''}」。转换会丢值时不会修改笔记。</AlertDialogDescription>{error && <p role="alert" className="mt-2 break-words text-sm text-error">{error}</p>}<div className="note-property-confirm-actions"><AlertDialogClose render={<Button variant="outline" size="sm" disabled={busy || changingType} />}>取消</AlertDialogClose><Button variant="outline" size="sm" disabled={busy || changingType} onClick={() => {
         if (!typeChange || changingType) return;
         setChangingType(true);
         void apply({...propertyTypeChange(typeChange.property,typeChange.type),definition:true}).then(() => setTypeChange(null)).catch(() => undefined).finally(() => setChangingType(false));
-      }}>确认更改</Button></div></ConfirmationPopup></ConfirmationPortal>
-    </AlertDialog.Root>
-    <AlertDialog.Root open={Boolean(removing)} onOpenChange={value => { if (!busy && !value) setRemoving(null); }}>
-      <ConfirmationPortal><AlertDialog.Backdrop className="note-property-backdrop bg-overlay backdrop-blur-sm" /><ConfirmationPopup className="note-property-confirm surface-floating shadow-high"><AlertDialog.Title className="break-words font-semibold">删除属性「{removing ? label(`property:${removing.name}`) : ''}」？</AlertDialog.Title><AlertDialog.Description className="mt-2 break-words text-sm text-secondary">将从所有笔记中删除此属性及已填写的值，此操作无法撤销。</AlertDialog.Description>{error && <p role="alert" className="mt-2 break-words text-sm text-error">{error}</p>}<div className="note-property-confirm-actions"><AlertDialog.Close render={<Button variant="outline" size="sm" disabled={busy} />}>取消</AlertDialog.Close><Button variant="outline" size="sm" className="text-error" disabled={busy} onClick={() => { if (removing) void apply({name:removing.name,remove:true}).catch(() => undefined); }}>确认删除</Button></div></ConfirmationPopup></ConfirmationPortal>
-    </AlertDialog.Root>
+      }}>确认更改</Button></div></ConfirmationPopup>
+    </AlertDialog>
+    <AlertDialog open={Boolean(removing)} onOpenChange={value => { if (!busy && !value) setRemoving(null); }}>
+      <ConfirmationBackdrop className="note-property-backdrop bg-overlay backdrop-blur-sm" /><ConfirmationPopup className="note-property-confirm surface-floating shadow-high"><AlertDialogTitle className="break-words font-semibold">删除属性「{removing ? label(`property:${removing.name}`) : ''}」？</AlertDialogTitle><AlertDialogDescription className="mt-2 break-words text-sm text-secondary">将从所有笔记中删除此属性及已填写的值，此操作无法撤销。</AlertDialogDescription>{error && <p role="alert" className="mt-2 break-words text-sm text-error">{error}</p>}<div className="note-property-confirm-actions"><AlertDialogClose render={<Button variant="outline" size="sm" disabled={busy} />}>取消</AlertDialogClose><Button variant="outline" size="sm" className="text-error" disabled={busy} onClick={() => { if (removing) void apply({name:removing.name,remove:true}).catch(() => undefined); }}>确认删除</Button></div></ConfirmationPopup>
+    </AlertDialog>
   </Collapsible>
     {!bodyPending && children}
   </>;

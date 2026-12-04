@@ -1187,6 +1187,34 @@ it('restores the editor address and input when navigation cannot save', async ()
   expect(readEditorText()).toBe('必须保留');
 });
 
+it('reopens the same new note after its first save finishes during browser back', async () => {
+  const original = bridge.request.getMockImplementation()!;
+  let finishSave!: () => void;
+  const saving = new Promise<void>(resolve => { finishSave = resolve; });
+  let saved: Note | undefined;
+  bridge.request.mockImplementation(async (operation, params) => {
+    if (operation === 'saveNote') {
+      await saving;
+      return saved = {...note, id: params!.id as string, body: params!.body as string};
+    }
+    if (operation === 'getNote' && saved && params?.id === saved.id) return saved;
+    return original(operation, params);
+  });
+  render(<App />);
+  await screen.findByText(note.body);
+  await createNote();
+  await screen.findByRole('textbox', {name: '笔记内容'});
+  replaceEditorText('新建后横扫返回');
+  act(() => window.history.back());
+  await waitFor(() => expect(bridge.request).toHaveBeenCalledWith('saveNote', expect.objectContaining({body: '新建后横扫返回'})));
+  await act(async () => finishSave());
+  await screen.findByRole('list', {name: '笔记列表'});
+  act(() => window.history.forward());
+  await screen.findByRole('textbox', {name: '笔记内容'});
+  await waitFor(() => expect(readEditorText()).toBe('新建后横扫返回'));
+  expect(window.location.hash).toBe(`#/notes/${saved!.id}`);
+});
+
 it("dismisses unfiled recovery for this visit without deleting it", async () => {
   setMobileViewport();
   pendingDrafts = [{ id: "unfiled", body: "待恢复内容", tags: [], baseHash: null }];

@@ -1,10 +1,10 @@
 import type { ComponentType, ComponentProps, SVGProps } from "react";
 import { useEffect, useRef, useState } from 'react';
 import type { NoteProperty, PropertyChange } from '@memocard/contracts';
-import { Combobox } from '@base-ui/react/combobox';
+import { ComboboxChip, ComboboxChipRemove, ComboboxChips, ComboboxInput, ComboboxItem } from '@ui-sdk/react/combobox';
 import { useIsMobile } from "./hooks/use-mobile";
 import { MobileEmptyState } from "@ui/business/MobileEmptyState";
-import PropertyOptionList from './PropertyOptionList';
+import PropertyOptionList, { InlineCombobox } from './PropertyOptionList';
 import { ChoicePill } from './ChoicePill';
 
 type View = {
@@ -56,8 +56,8 @@ function ChoicePropertyEditor({property, busy, error, fixedOptions = false, onSa
     finally { saving.current = false; setPending(false); }
   }
   return <div className="note-tag-editor" data-empty={candidates.length === 0 && !name ? '' : undefined} aria-busy={pending}>
-    <Combobox.Root multiple inline open autoHighlight items={candidates} filter={null} value={selected} inputValue={query} readOnly={disabled}
-      onInputValueChange={(value,details) => { if (details.reason === 'input-change') setQuery(value); else details.cancel(); }}
+    <InlineCombobox multiple open autoHighlight items={candidates} filter={false} value={selected} query={query} readOnly={disabled}
+      onQueryChange={(value,details) => { if (details.reason === 'input-change') setQuery(value); else details.cancel(); }}
       onValueChange={(next,details) => {
         if (disabled || saving.current || (details.event instanceof KeyboardEvent && (details.event.isComposing || details.event.repeat))) { details.cancel(); return; }
         const added = next.find(value => !selected.includes(value));
@@ -66,21 +66,21 @@ function ChoicePropertyEditor({property, busy, error, fixedOptions = false, onSa
         const nextOptions = added === create ? [...options,{name:added,color:'default' as const}] : options;
         void save(selection,nextOptions);
       }}>
-      <Combobox.Chips className="note-tag-input" aria-label="已选选项">
+      <ComboboxChips className="note-tag-input" aria-label="已选选项">
         <div className="note-tag-header"><div className="note-tag-selected" onClick={event => { if (event.target === event.currentTarget) input.current?.focus(); }}>
-        {selected.map((value,index) => <Combobox.Chip key={`${index}:${value}`} className={`note-tag-chip note-tag-pill note-tag-color-${options.find(option => option.name === value)?.color ?? 'default'}`}>
-          <span>{value}</span>{!fixedOptions && <Combobox.ChipRemove className="note-tag-remove" disabled={disabled} aria-label={`移除选项 ${value}`}><X className="size-3" /></Combobox.ChipRemove>}
-        </Combobox.Chip>)}
-        <Combobox.Input ref={input} autoFocus aria-label={fixedOptions ? "搜索选项" : "搜索或创建选项"} placeholder={selected.length ? '' : fixedOptions ? '搜索选项…' : '搜索或创建选项…'} className="note-tag-search" onKeyDownCapture={event => { if (event.key === 'Enter' && event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); } }} />
+        {selected.map((value,index) => <ComboboxChip value={value} key={`${index}:${value}`} className={`note-tag-chip note-tag-pill note-tag-color-${options.find(option => option.name === value)?.color ?? 'default'}`}>
+          <span>{value}</span>{!fixedOptions && <ComboboxChipRemove className="note-tag-remove" disabled={disabled} aria-label={`移除选项 ${value}`}><X className="size-3" /></ComboboxChipRemove>}
+        </ComboboxChip>)}
+        <ComboboxInput ref={input} autoFocus aria-label={fixedOptions ? "搜索选项" : "搜索或创建选项"} placeholder={selected.length ? '' : fixedOptions ? '搜索选项…' : '搜索或创建选项…'} className="note-tag-search" onKeyDownCapture={event => { if (event.key === 'Enter' && event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); } }} />
         </div></div>
-      </Combobox.Chips>
+      </ComboboxChips>
       <div className="note-tag-body">
       <p className="note-tag-hint text-xs text-secondary">{fixedOptions ? '选择一个选项' : multiple ? '选择或创建多个选项' : '选择或创建一个选项'}</p>
-      <PropertyOptionList label="可选选项" count={candidates.length} multiple={multiple}>
-        {(value:string,index:number) => <div key={value} className="note-tag-option-row">
-          <Combobox.Item index={index} value={value} disabled={disabled} className="note-tag-option" aria-label={value === create ? `创建选项 ${value}` : `选项 ${value}`}>
+      <PropertyOptionList values={candidates} label="可选选项" count={candidates.length} multiple={multiple}>
+        {(value:string) => <div key={value} className="note-tag-option-row">
+          <ComboboxItem value={value} disabled={disabled} className="note-tag-option" aria-label={value === create ? `创建选项 ${value}` : `选项 ${value}`}>
             {value === create && <span className="text-secondary">创建</span>}<ChoicePill name={value} options={options} />
-          </Combobox.Item>
+          </ComboboxItem>
           {!fixedOptions && value !== create && <PropertyOptionMenu name={value} kind="选项" color={options.find(option => option.name === value)?.color ?? 'default'} disabled={disabled} normalizeName={normalizeOptionName}
             onChangeName={async (from,to) => {
               if (to !== null && options.some(option => option.name === to && option.name !== from)) throw new Error('同名选项已存在。');
@@ -99,7 +99,7 @@ function ChoicePropertyEditor({property, busy, error, fixedOptions = false, onSa
         : !candidates.length && name && <p className="note-tag-hint text-xs text-secondary">{fixedOptions ? '没有匹配的选项。' : '没有匹配的选项，名称最多 100 个字。'}</p>}
     {error && <p role="alert" className="px-3 pb-2 text-sm text-error">{error}</p>}
       </div>
-    </Combobox.Root>
+    </InlineCombobox>
   </div>;
 }
 

@@ -98,7 +98,7 @@
 :where(.ui-rich-ui, .ui-rich-ui *):is(.rich-block-menu[role="menu"]) { border-radius: var(--radius-popover); overflow-y: auto; width: min(260px, calc(100vw - 24px)); max-height: var(--available-height); padding: 4px; animation: none; }
 :where(.ui-rich-ui, .ui-rich-ui *):is(.rich-insert-menu [role="menuitem"], .rich-block-menu :is([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"])) { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: var(--spacing-1) 8px; border-radius: var(--radius-element); cursor: default; outline: none; }
 :where(.ui-rich-ui, .ui-rich-ui *):is(.rich-block-menu :is([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"])) { min-height: var(--size-element-sm); border-radius: var(--radius-element); }
-:where(.ui-rich-ui, .ui-rich-ui *):is(.rich-block-menu :is([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"])[data-highlighted], .rich-block-menu [role="menuitem"][data-popup-open]) { background: var(--color-overlay-hover); color: var(--color-text-primary); }
+:where(.ui-rich-ui, .ui-rich-ui *):is(.rich-block-menu :is([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"])[data-highlighted], .rich-block-menu [role="menuitem"][aria-expanded=true]) { background: var(--color-overlay-hover); color: var(--color-text-primary); }
 :where(.ui-rich-ui, .ui-rich-ui *):is(.rich-block-menu [data-variant="destructive"], .rich-block-menu [data-variant="destructive"][data-highlighted]) { color: var(--color-icon-red); }
 :where(.ui-rich-ui, .ui-rich-ui *):is(.rich-block-menu [role="separator"]) { margin: 6px 8px; }
 :where(.ui-rich-ui, .ui-rich-ui *):is(.rich-insert-menu [role="menuitem"] > svg, .rich-block-menu svg) { width: 16px; height: 16px; flex-shrink: 0; }
@@ -134,7 +134,8 @@
 :where(.ui-rich-ui, .ui-rich-ui *):is(.rich-image) { position: relative; min-width: 0; width: fit-content; max-width: 100%; }
 :where(.ui-rich-ui) :is(.rich-editor-content > .react-renderer, .rich-editor-content figure > .react-renderer) > .rich-image { width: 100%; margin-block: 0; }
 :where(.ui-rich-ui, .ui-rich-ui *):is(.rich-image-tools) { position: absolute; top: 4px; right: 4px; z-index: 2; opacity: 0; }
-:where(.ui-rich-ui, .ui-rich-ui *):is(.rich-image-tools:has(:focus-visible), .rich-image-tools[data-open]) { opacity: 1; }
+.ui-rich-ui .rich-image-tools[data-open],
+:root[data-ui-input-modality="keyboard"] .ui-rich-ui .rich-image-tools:focus-within { opacity: 1; }
 :where(.ui-rich-ui, .ui-rich-ui *):is(.rich-image-row) { position: relative; margin-block-start: var(--typeset-flow); }
 :where(.ui-rich-ui, .ui-rich-ui *):is(.rich-image-column-controls) { position: absolute; inset: 0; pointer-events: none; }
 :where(.ui-rich-ui, .ui-rich-ui *):is(.rich-image-column-resize) { position: absolute; top: 0; height: 0; pointer-events: auto; cursor: col-resize; touch-action: none; background: transparent; }
@@ -251,7 +252,7 @@
 .ui-rich-ui .rich-table-tools { box-shadow: var(--shadow-floating), var(--surface-edge-floating); color: var(--color-text-primary); }
 .ui-rich-ui .rich-table-tools[hidden] { display: none; }
 .ui-rich-ui .rich-table-tools button { display: inline-flex; align-items: center; justify-content: center; gap: var(--spacing-1); min-height: var(--size-element-md); padding: var(--spacing-1) calc(var(--spacing-1) * 2); border-radius: var(--radius-element); cursor: pointer; white-space: nowrap; }
-.ui-rich-ui .rich-table-tools button:hover, .ui-rich-ui .rich-table-tools button[data-popup-open] { background: var(--color-overlay-hover); }
+.ui-rich-ui .rich-table-tools button:hover, .ui-rich-ui .rich-table-tools button[aria-expanded=true] { background: var(--color-overlay-hover); }
 .ui-rich-ui .rich-table-tools button:focus-visible { outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color); outline-offset: var(--focus-outline-offset); }
 .ui-rich-ui .rich-table-tools svg { width: 14px; height: 14px; flex-shrink: 0; }
 .ui-rich-ui .rich-table-tools button > svg:last-child { width: 12px; height: 12px; color: var(--color-icon-secondary); }

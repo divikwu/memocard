@@ -1,7 +1,7 @@
 import { useIsMobile } from "../../src/hooks/use-mobile";
 import { MobileEmptyState } from "./MobileEmptyState";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Collapsible } from "@base-ui/react/collapsible";
+import { Collapsible, CollapsiblePanel } from "@ui-sdk/react/collapsible";
 import { defaultRangeExtractor, observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import { HugeiconsIcon } from "@hugeicons/react";
 import Airplane01Icon from "@hugeicons/core-free-icons/Airplane01Icon";
@@ -140,7 +140,7 @@ export function TagEditor({ path, icon, anchor, mobile, onClose, onSave, onDelet
   title?: string;
   appearanceOnly?: boolean;
   busy?: boolean;
-  finalFocus?: () => HTMLElement | false;
+  finalFocus?: () => HTMLElement | null;
   initialPickerOpen?: boolean;
   anchorIsTrigger?: boolean;
   groupAppearance?: { icon: React.ReactNode; color?: TagColor; onChangeColor: (color: TagColor) => Promise<void> };
@@ -174,7 +174,7 @@ export function TagEditor({ path, icon, anchor, mobile, onClose, onSave, onDelet
   const returnFocus = () => {
     if (anchor.isConnected) return anchor;
     const buttons = [...navigation.current?.querySelectorAll<HTMLButtonElement>("button") ?? []];
-    return buttons.find(button => button.getAttribute("aria-label") === savedPath.current) ?? buttons[0] ?? false;
+    return buttons.find(button => button.getAttribute("aria-label") === savedPath.current) ?? buttons[0] ?? null;
   };
   const rename = async (name: string) => {
     await onSave(name);
@@ -215,9 +215,9 @@ export function TagEditor({ path, icon, anchor, mobile, onClose, onSave, onDelet
       <TagIcon value={icon} fallback={groupAppearance?.icon} />
     </Button>}
   >
-    {disabled => <Collapsible.Root open={pickerOpen} className="tag-icon-disclosure">
+    {disabled => <Collapsible open={pickerOpen} className="tag-icon-disclosure">
         {iconError && <p role="alert" className="mt-2 px-1 text-sm text-error">{iconError}</p>}
-        <Collapsible.Panel id={pickerId} render={<section />} aria-label={groupAppearance ? "群组图标选项" : "标签图标选项"} aria-hidden={!pickerOpen || undefined} inert={disabled || !pickerOpen} className="tag-icon-disclosure-panel">
+        <CollapsiblePanel id={pickerId} render={<section />} aria-label={groupAppearance ? "群组图标选项" : "标签图标选项"} aria-hidden={!pickerOpen || undefined} inert={disabled || !pickerOpen} className="tag-icon-disclosure-panel">
           <div className="note-property-icon-picker">
             <Tabs value={pickerTab} onValueChange={value => { setPickerTab(value); setPickerQuery(""); }} className="tag-icon-tabs">
               <div className="flex items-center justify-between gap-1">
@@ -234,7 +234,7 @@ export function TagEditor({ path, icon, anchor, mobile, onClose, onSave, onDelet
               </div>
             </Tabs>
           </div>
-        </Collapsible.Panel>
-      </Collapsible.Root>}
+        </CollapsiblePanel>
+      </Collapsible>}
   </NameEditor>;
 }

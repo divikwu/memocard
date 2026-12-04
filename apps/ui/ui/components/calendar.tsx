@@ -210,6 +210,7 @@ function CalendarDayButton({
   day,
   modifiers,
   locale,
+  onClick,
   ...props
 }: React.ComponentProps<typeof DayButton> & { locale?: Partial<Locale> }) {
   const defaultClassNames = getDefaultClassNames()
@@ -222,6 +223,7 @@ function CalendarDayButton({
   return (
     <Button
       ref={ref}
+      onClick={onClick && (event => onClick(event as React.MouseEvent<HTMLButtonElement>))}
       variant="ghost"
       size="icon"
       data-day={day.date.toLocaleDateString(locale?.code)}

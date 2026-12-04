@@ -29,7 +29,7 @@ beforeEach(() => {
   document.elementFromPoint = () => null;
   Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
   Range.prototype.getBoundingClientRect = () => new DOMRect();
-  Object.defineProperty(document, "fonts", { configurable: true, value: { load: vi.fn(async () => [{}]), [Symbol.iterator]: function* () {} } });
+  Object.defineProperty(document, "fonts", { configurable: true, value: Object.assign(new EventTarget(), { load: vi.fn(async () => [{}]), [Symbol.iterator]: function* () {} }) });
   vi.stubGlobal("innerWidth", 390);
   vi.stubGlobal("matchMedia", vi.fn((query: string) => ({ get matches() { return query.includes("max-width") || systemDark; }, media: query, addEventListener: (_name: string, callback: () => void) => { if (query.includes("prefers-color-scheme")) appearanceListeners.add(callback); }, removeEventListener: (_name: string, callback: () => void) => { appearanceListeners.delete(callback); } })));
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });

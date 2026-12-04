@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 export default function ReloadConflictDialog({ onCancel, onConfirm }: { onCancel: () => void; onConfirm: () => void }) {
   const cancel = useRef<HTMLButtonElement>(null);
   return <Dialog open onOpenChange={open => { if (!open) onCancel(); }}>
-    <DialogContent initialFocus={cancel}>
+    <DialogContent initialFocus={() => cancel.current}>
       <DialogHeader>
         <DialogTitle>重新加载笔记？</DialogTitle>
         <DialogDescription>当前未保存的修改将被文件中的内容替换。</DialogDescription>

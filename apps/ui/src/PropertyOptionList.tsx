@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Combobox } from '@base-ui/react/combobox';
+import { combobox } from '@ui-sdk/core/combobox';
+import { createParts } from '@ui-sdk/react/primitive';
+import { ComboboxList } from '@ui-sdk/react/combobox';
 
-export default function PropertyOptionList({ label, count, multiple = true, children }: { label:string; count:number; multiple?:boolean; children:(value:string,index:number)=>ReactNode }) {
+export const InlineCombobox = createParts(combobox, { input: "input", list: "div", item: "div" }).Root;
+
+export default function PropertyOptionList({ label, count, values, multiple = true, children }: { label:string; count:number; values:string[]; multiple?:boolean; children:(value:string,index:number)=>ReactNode }) {
   const list = useRef<HTMLDivElement>(null);
   const [canScrollDown, setCanScrollDown] = useState(false);
   useEffect(() => {
@@ -15,6 +19,6 @@ export default function PropertyOptionList({ label, count, multiple = true, chil
     return () => { element.removeEventListener('scroll', update); observer.disconnect(); };
   }, [count]);
   return <div className="note-tag-options-wrap" data-overflow={canScrollDown}>
-    <Combobox.List ref={list} className="note-tag-options" aria-multiselectable={multiple} aria-label={label}>{children}</Combobox.List>
+    <ComboboxList ref={list} className="note-tag-options" aria-multiselectable={multiple} aria-label={label}>{values.map(children)}</ComboboxList>
   </div>;
 }

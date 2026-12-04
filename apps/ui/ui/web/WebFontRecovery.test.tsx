@@ -40,11 +40,11 @@ it("reports a failed Chinese font and recovers through the real loader without c
     }
     return Promise.resolve([{} as FontFace]);
   });
-  Object.defineProperty(document, "fonts", { configurable: true, value: {
+  Object.defineProperty(document, "fonts", { configurable: true, value: Object.assign(new EventTarget(), {
     load,
     ready: Promise.resolve(),
     *[Symbol.iterator]() {},
-  } });
+  }) });
   const state = {
     status: { connected: true, vaultName: "测试笔记库", coverage: { indexed: 3, pending: 0, issues: 0, indexedAt: "2026-10-23T02:00:00Z" } },
     sidebar: { canChooseVault: true, canCreateVault: true, onSelectVault: vi.fn() },

@@ -1,10 +1,11 @@
 import type { ComponentType, ComponentProps, SVGProps } from "react";
-import PropertyOptionList from './PropertyOptionList';
+import PropertyOptionList, { InlineCombobox } from './PropertyOptionList';
 import { PropertyOptionsLoading } from './PropertyOptionsLoading';
 import { PropertyOptionsFailure } from './PropertyOptionsFailure';
-import VirtualTagOptions, { type TagVirtualizer } from './VirtualTagOptions';
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Combobox } from '@base-ui/react/combobox';
+import type { TagVirtualizer } from './VirtualTagOptions';
+import { Suspense, memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { recoverableLazy, retryableImport } from '@ui/components/recoverable-lazy';
+import { createComboboxController, ComboboxChip, ComboboxChipRemove, ComboboxChips, ComboboxInput, ComboboxItem } from '@ui-sdk/react/combobox';
 import { cn } from '@ui/lib/utils';
 import { request, errorMessage } from './bridge';
 import { normalizePropertyTag, tagKey } from './inline-tags';
@@ -39,13 +40,15 @@ export function createTagPropertyEditor(view: View) {
   const { TagOptionLabel, TagOptionSettings, X, Button, Skeleton, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } = view;
   const TagOption = memo(function TagOption({tag,icon,vaultId,index,count,creating,disabled,onChangeTag}: {tag:string;icon?:string;vaultId:string | null;index:number;count:number;creating:boolean;disabled:boolean;onChangeTag?: (from:string,to:string | null)=>Promise<void>}) {
     return <div className="note-tag-option-row">
-      <Combobox.Item index={index} value={tag} disabled={disabled} data-tag={encodeURIComponent(tag)} className="note-tag-option" aria-setsize={count} aria-posinset={index+1} aria-label={creating ? `新建标签 ${tag}` : `属性标签 ${tag}`}>
+      <ComboboxItem value={tag} disabled={disabled} data-tag={encodeURIComponent(tag)} className="note-tag-option" aria-setsize={count} aria-posinset={index+1} aria-label={creating ? `新建标签 ${tag}` : `属性标签 ${tag}`}>
         {creating && <span>新建</span>}
         <TagOptionLabel tag={tag} icon={icon} />
-      </Combobox.Item>
+      </ComboboxItem>
       {!creating && <TagOptionSettings tag={tag} vaultId={vaultId} disabled={disabled} className="note-tag-color-trigger shrink-0" onChangeTag={onChangeTag} />}
     </div>;
   });
+const VirtualTagOptions = recoverableLazy(retryableImport('tag-options', () => import('./VirtualTagOptions')), '标签列表');
+
 function TagPropertyEditor({ tags: propertyValues, bodyTags: bodyValues = [], vaultBinding, busy, error, onSave, onLocateTag, onChangeTag }: { tags:string[]; bodyTags?:string[]; vaultBinding?:string; busy:boolean; error:string; onSave:(tags:string[])=>Promise<void>; onLocateTag?:(tag:string)=>void; onChangeTag?:(from:string,to:string | null)=>Promise<void> }) {
   const vaultId = useTagColorVault();
   const { preferences } = useTagPreferences(vaultId);
@@ -71,6 +74,7 @@ function TagPropertyEditor({ tags: propertyValues, bodyTags: bodyValues = [], va
   const saving = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const virtualizer = useRef<TagVirtualizer>(null);
+  const [controller] = useState(() => createComboboxController<string, true>());
   useEffect(() => {
     let active = true;
     if (vaultBinding && cachedTags?.binding === vaultBinding && cachedTags.expires > Date.now()) {
@@ -95,6 +99,11 @@ function TagPropertyEditor({ tags: propertyValues, bodyTags: bodyValues = [], va
   const create = options && normalized && !normalized.includes("/") && !known.has(normalized) ? normalized : null;
   const candidates = create ? [create, ...matches] : matches;
   const virtualized = candidates.length > 100;
+  const firstMatch = candidates[0];
+  // In a windowed list, registration order can differ from visible result order.
+  useEffect(() => {
+    if (query && virtualized && firstMatch) controller.highlight(firstMatch);
+  }, [query, virtualized, firstMatch, controller]);
   const bodyOnly = [...new Set(bodyTags)].filter(tag => !selected.includes(tag));
   const disabled = busy || pending;
   async function save(next:string[]) {
@@ -120,26 +129,40 @@ function TagPropertyEditor({ tags: propertyValues, bodyTags: bodyValues = [], va
   const renderOption = (tag:string,index:number) => <TagOption key={tag} tag={tag} icon={preferences.icons[tag]} vaultId={vaultId} index={index} count={candidates.length} creating={tag === create} disabled={disabled} onChangeTag={onChangeTag ? changeTag : undefined} />;
   // Keep the active settings panel mounted while its tag list refreshes.
   const optionList = virtualized
-    ? <VirtualTagOptions items={candidates} virtualizerRef={virtualizer}>{renderOption}</VirtualTagOptions>
-    : <PropertyOptionList label="可选属性标签" count={candidates.length}>{renderOption}</PropertyOptionList>;
+    ? <Suspense fallback={<PropertyOptionsLoading label="正在加载标签…" Skeleton={Skeleton} />}><VirtualTagOptions items={candidates} virtualizerRef={virtualizer}>{renderOption}</VirtualTagOptions></Suspense>
+    : <PropertyOptionList values={candidates} label="可选属性标签" count={candidates.length}>{renderOption}</PropertyOptionList>;
   return <TooltipProvider delay={300}><div className="note-tag-editor" aria-busy={pending || loading}>
-    <Combobox.Root multiple inline open autoHighlight virtualized={virtualized} items={candidates} filter={null} value={selected} inputValue={query} readOnly={disabled}
-      onItemHighlighted={(_, {index,reason}) => { if (virtualized && index >= 0 && reason !== 'pointer') queueMicrotask(() => virtualizer.current?.scrollToIndex(index,{align:'auto'})); }}
-      onInputValueChange={(value, details) => { if (details.reason === 'input-change') setQuery(value); else details.cancel(); }}
+    <InlineCombobox controller={controller} multiple open autoHighlight items={candidates} filter={false} value={selected} query={query} readOnly={disabled}
+      onHighlight={(_, {index,event}) => { if (virtualized && index >= 0 && !(event instanceof PointerEvent)) queueMicrotask(() => virtualizer.current?.scrollToIndex(index,{align:'auto'})); }}
+      onQueryChange={(value, details) => {
+        if (details.reason !== 'input-change') { details.cancel(); return; }
+        setQuery(value);
+        virtualizer.current?.scrollToIndex(0, {align:'start'});
+      }}
       onValueChange={(next, details) => { if (disabled || saving.current || (details.event instanceof KeyboardEvent && (details.event.isComposing || details.event.repeat))) details.cancel(); else void save(next); }}>
-      <Combobox.Chips className="note-tag-input" role="toolbar" aria-label="已选标签">
+      <ComboboxChips className="note-tag-input" role="toolbar" aria-label="已选标签">
         <div className="note-tag-header"><div className="note-tag-selected" onClick={event => { if (event.target === event.currentTarget) input.current?.focus(); }}>
           {selected.map(tag => {
             const shared = bodyTags.includes(tag) && onLocateTag;
             const sourceId = `${tooltipId}-source-${encodeURIComponent(tag)}`;
             const removeId = `${tooltipId}-remove-${encodeURIComponent(tag)}`;
             const source = bodyTags.includes(tag) ? '属性和正文均有' : '属性标签，可移除';
-            return <span key={tag} className="note-tag-selected-item"><Combobox.Chip data-tag={encodeURIComponent(tag)} className="note-tag-chip note-tag-pill" aria-description={source}>{shared ? tagLink(tag, true) : <Tooltip><TooltipTrigger aria-describedby={sourceId} render={<span />}>{tag}</TooltipTrigger><TooltipContent id={sourceId} role="tooltip" className="animate-none">{source}</TooltipContent></Tooltip>}<Tooltip><TooltipTrigger aria-describedby={removeId} render={<Combobox.ChipRemove className="note-tag-remove" aria-label={`移除属性标签 ${tag}`} disabled={disabled} />}><X className="size-3" /></TooltipTrigger><TooltipContent id={removeId} role="tooltip" className="animate-none">移除属性标签，保留正文标签</TooltipContent></Tooltip></Combobox.Chip></span>;
+            return <span key={tag} className="note-tag-selected-item"><ComboboxChip value={tag} data-tag={encodeURIComponent(tag)} className="note-tag-chip note-tag-pill" aria-description={source}>{shared ? tagLink(tag, true) : <Tooltip><TooltipTrigger aria-describedby={sourceId} render={<span />}>{tag}</TooltipTrigger><TooltipContent id={sourceId} role="tooltip" className="animate-none">{source}</TooltipContent></Tooltip>}<Tooltip><TooltipTrigger aria-describedby={removeId} render={<ComboboxChipRemove className="note-tag-remove" aria-label={`移除属性标签 ${tag}`} disabled={disabled} />}><X className="size-3" /></TooltipTrigger><TooltipContent id={removeId} role="tooltip" className="animate-none">移除属性标签，保留正文标签</TooltipContent></Tooltip></ComboboxChip></span>;
           })}
           {bodyOnly.map(tag => <span key={tag} className="note-tag-selected-item">{onLocateTag ? tagLink(tag) : <Tooltip><TooltipTrigger render={<span data-tag={encodeURIComponent(tag)} className="note-tag-chip note-tag-pill" />} aria-description="正文标签，请在正文中编辑">{tag}</TooltipTrigger><TooltipContent role="tooltip" className="animate-none">正文标签，请在正文中编辑</TooltipContent></Tooltip>}</span>)}
-          <Combobox.Input ref={input} autoFocus className="note-tag-search" aria-label="搜索或新建属性标签" aria-describedby={`${tooltipId}-search-hint`} onKeyDownCapture={event => { if (event.key === 'Enter' && event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); } }} />
+          <ComboboxInput ref={input} autoFocus className="note-tag-search" aria-label="搜索或新建属性标签" aria-describedby={`${tooltipId}-search-hint`} onKeyDownCapture={event => {
+            if (event.nativeEvent.isComposing) {
+              if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); }
+              return;
+            }
+            if (!virtualized || (event.key !== 'Home' && event.key !== 'End') || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+            event.preventDefault();
+            const index = event.key === 'Home' ? 0 : candidates.length - 1;
+            controller.highlight(candidates[index]);
+            virtualizer.current?.scrollToIndex(index, { align: 'auto' });
+          }} />
         </div></div>
-      </Combobox.Chips>
+      </ComboboxChips>
       <div className="note-tag-body">
       <p id={`${tooltipId}-search-hint`} className={suggestionError ? 'sr-only' : 'note-tag-hint text-xs text-secondary'}>选择或创建</p>
       {suggestionError && <PropertyOptionsFailure retry={<Button variant="ghost" className="note-property-retry" disabled={disabled} onClick={() => { input.current?.focus(); setRevision(value => value + 1); }} aria-label="重试加载标签">重试</Button>} />}
@@ -148,7 +171,7 @@ function TagPropertyEditor({ tags: propertyValues, bodyTags: bodyValues = [], va
     {pending && <p role="status" className="sr-only">正在保存标签…</p>}
     {error && <p role="alert" className="text-sm text-error">{error}</p>}
       </div>
-    </Combobox.Root>
+    </InlineCombobox>
   </div></TooltipProvider>;
 }
 

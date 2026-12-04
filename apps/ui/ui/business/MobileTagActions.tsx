@@ -26,19 +26,18 @@ export function MobileTagActions({ tag, title, vaultId, onRename }: MobileTagAct
   const titleButton = useRef<HTMLButtonElement>(null);
   const pinned = !!tag && preferences.pinned.includes(tag);
   return <>
-    <DropdownMenu open={open} onOpenChange={setOpen}>
+    <DropdownMenu open={open} onOpenChange={setOpen} onOpenChangeComplete={next => {
+      if (!next && openingEditor.current) { setEditing(openingEditor.current); openingEditor.current = null; }
+    }}>
       <DropdownMenuTrigger render={<Button ref={titleButton} type="button" variant="ghost" size="sm" className="min-w-0 max-w-full gap-1 pr-1 pl-3 text-base font-medium text-primary" aria-label={tag ? `标签操作 ${tag}` : `视图选项 ${title}`} />}><span aria-current="page" className="truncate">{tag ? `# ${tag}` : title}</span><HugeiconsIcon icon={ArrowDown01Icon} className="size-4 shrink-0" strokeWidth={2} aria-hidden="true" /></DropdownMenuTrigger>
-      <DropdownMenuContent side="bottom" align="center" sideOffset={8} className="ui-mobile-tag-menu" finalFocus={() => {
-        if (openingEditor.current) { setEditing(openingEditor.current); openingEditor.current = null; return false; }
-        return titleButton.current;
-      }}>
+      <DropdownMenuContent side="bottom" align="center" sideOffset={8} className="ui-mobile-tag-menu" finalFocus={() => titleButton.current}>
         <DropdownMenuRadioGroup aria-label="笔记布局" value={layout} onValueChange={next => { if (next === "cards" || next === "list") changeLayout(next); }}>
-          <DropdownMenuRadioItem value="cards" closeOnClick><HugeiconsIcon icon={GridViewIcon} strokeWidth={2} aria-hidden="true" />卡片</DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="list" closeOnClick><HugeiconsIcon icon={LeftToRightListBulletIcon} strokeWidth={2} aria-hidden="true" />列表</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="cards" closeOnSelect><HugeiconsIcon icon={GridViewIcon} strokeWidth={2} aria-hidden="true" />卡片</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="list" closeOnSelect><HugeiconsIcon icon={LeftToRightListBulletIcon} strokeWidth={2} aria-hidden="true" />列表</DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
         {tag && <><DropdownMenuSeparator />
-          <DropdownMenuItem closeOnClick={false} disabled={pinning} onClick={async () => { if (pinning) return; setPinning(true); try { if (await togglePinned(tag)) setOpen(false); } finally { setPinning(false); } }}><HugeiconsIcon icon={pinned ? PinOffIcon : PinIcon} strokeWidth={2} aria-hidden="true" />{pinned ? "取消置顶" : "置顶标签"}</DropdownMenuItem>
-          <DropdownMenuItem onClick={() => { openingEditor.current = tag; }}><HugeiconsIcon icon={Edit02Icon} strokeWidth={2} aria-hidden="true" />编辑名称／图标</DropdownMenuItem>
+          <DropdownMenuItem closeOnSelect={false} disabled={pinning} onSelect={async () => { if (pinning) return; setPinning(true); try { if (await togglePinned(tag)) setOpen(false); } finally { setPinning(false); } }}><HugeiconsIcon icon={pinned ? PinOffIcon : PinIcon} strokeWidth={2} aria-hidden="true" />{pinned ? "取消置顶" : "置顶标签"}</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => { openingEditor.current = tag; }}><HugeiconsIcon icon={Edit02Icon} strokeWidth={2} aria-hidden="true" />编辑名称／图标</DropdownMenuItem>
         </>}
         {error && <p role="alert" className="px-3 py-2 text-sm text-error">{error}</p>}
       </DropdownMenuContent>

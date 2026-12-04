@@ -108,6 +108,34 @@ it('does not truncate the available tags to the first twelve',async () => {
   await screen.findByRole('option',{name:'属性标签 标签19'});
   expect(screen.getAllByRole('option')).toHaveLength(20);
 });
+it('keeps the search and selected tags when the large tag list fails to load, and retries just the list', async () => {
+  let deliver!: (value: { tags: { name: string }[] }) => void;
+  vi.mocked(request).mockImplementationOnce(() => new Promise(resolve => { deliver = resolve; }));
+  vi.doMock('./VirtualTagOptions', () => { throw new Error('tag list offline'); });
+  try {
+    const user = userEvent.setup(), onSave = vi.fn();
+    render(<TagPropertyEditor tags={['已选']} busy={false} error="" onSave={onSave} />, { onCaughtError: () => {} });
+    const input = await screen.findByRole('combobox', { name: '搜索或新建属性标签' });
+    await user.type(input, '候选');
+    deliver({ tags: Array.from({ length: 150 }, (_, index) => ({ name: `候选${index}` })) });
+    await screen.findByRole('alert');
+    expect(screen.queryByRole('combobox')).toBe(input);
+    expect(input).toHaveProperty('value', '候选');
+    expect(screen.getByRole('button', { name: '移除属性标签 已选' })).toBeTruthy();
+    await user.type(input, '149');
+    expect(await screen.findByRole('option', { name: '属性标签 候选149' })).toBeTruthy();
+    await user.keyboard('{Backspace}{Backspace}{Backspace}');
+    const alert = await screen.findByRole('alert');
+    vi.doUnmock('./VirtualTagOptions');
+    await user.click(within(alert).getByRole('button', { name: '重试加载标签列表' }));
+    await screen.findByRole('listbox', { name: '可选属性标签' });
+    expect(screen.getByRole('combobox')).toBe(input);
+    expect(input).toHaveProperty('value', '候选');
+    expect(onSave).not.toHaveBeenCalled();
+  } finally {
+    vi.doUnmock('./VirtualTagOptions');
+  }
+});
 it('reuses suggestions on reopen and refreshes them after a vault change event',async () => {
   vi.mocked(request).mockClear();
   const props = {vaultBinding:'tag-cache-test',tags:[],busy:false,error:'',onSave:vi.fn()};
@@ -215,7 +243,7 @@ it('keeps selected tags out of search results and removes associations only thro
   expect(screen.getByRole('button',{name:'移除属性标签 work'}).title).toBe('');
   expect(screen.queryByText('已选标签')).toBeNull();
   expect(screen.getByText('选择或创建').tagName).toBe('P');
-  expect(screen.queryByRole('status')).toBeNull();
+  expect(within(input.closest<HTMLElement>('.note-tag-editor')!).queryByRole('status')).toBeNull();
   await user.type(input,'work');
   expect(screen.queryByRole('option',{name:'属性标签 work'})).toBeNull();
   await user.keyboard('{Enter}');
@@ -224,7 +252,7 @@ it('keeps selected tags out of search results and removes associations only thro
   await waitFor(()=>expect(onSave).toHaveBeenCalledWith([]));
   await user.clear(input);
   expect(screen.getByRole('option',{name:'属性标签 work'})).toBeTruthy();
-  expect(screen.queryByRole('status')).toBeNull();
+  expect(within(input.closest<HTMLElement>('.note-tag-editor')!).queryByRole('status')).toBeNull();
 });
 it('excludes current body tags from suggestions and duplicate creation while allowing other library tags',async () => {
   const user = userEvent.setup(), onSave = vi.fn().mockResolvedValue(undefined);

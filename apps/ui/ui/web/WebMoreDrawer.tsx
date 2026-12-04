@@ -15,7 +15,7 @@ export default function WebMoreDrawer({ navigation: p, open, onOpenChange, final
 }) {
   const actions = workspaceActions(p);
   return <Drawer open={open} onOpenChange={onOpenChange} swipeDirection={swipeDirection}>
-    <DrawerContent finalFocus={finalFocus}>
+    <DrawerContent finalFocus={() => finalFocus.current}>
       <DrawerHeader className="flex-row items-center justify-between gap-2 px-4 py-1 text-start md:pl-6 md:pr-3.5 md:pt-4 md:pb-0">
         <DrawerTitle className="min-w-0 text-base font-semibold md:text-xl md:font-medium">{fromTopbar ? "更多" : "切换笔记库"}</DrawerTitle>
         <DrawerClose render={<Button variant="ghost" size="icon" aria-label={fromTopbar ? "关闭更多" : "关闭笔记库面板"} />}><SidebarIcon name="close" /></DrawerClose>

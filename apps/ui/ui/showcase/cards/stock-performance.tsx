@@ -95,14 +95,14 @@ export function StockPerformance() {
                   placeholder="Search ticker..."
                 />
               </div>
-              <ComboboxContent anchor={tickerAnchor}>
+              <ComboboxContent anchor={tickerAnchor.current}>
                 <ComboboxEmpty>No tickers found.</ComboboxEmpty>
                 <ComboboxList>
-                  {(item) => (
+                  {({ items }) => items.filter((item): item is string => typeof item === "string").map(item => (
                     <ComboboxItem key={item} value={item}>
                       {item}
                     </ComboboxItem>
-                  )}
+                  ))}
                 </ComboboxList>
               </ComboboxContent>
             </Combobox>

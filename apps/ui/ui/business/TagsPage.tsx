@@ -23,7 +23,7 @@ import { Input } from "../components/input";
 import { Textarea } from "../components/textarea";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/table";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/empty";
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../components/dropdown-menu";
+import { useHoverMenu, DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../components/dropdown-menu";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/tabs";
 import { useThemeScopeProps } from "../components/theme-scope";
 import { useSlidingHover } from "../components/sliding-hover";
@@ -145,7 +145,7 @@ export function TagsPage({ tags: indexedTags, heading, vaultId, loading, connect
     <DropdownMenuSubContent aria-label={`加入群组 ${tag}`}>
       {tagGroups.length === 0 && <DropdownMenuItem disabled>还没有标签群组</DropdownMenuItem>}
       {tagGroups.map(group =>
-        <DropdownMenuCheckboxItem key={group.id} closeOnClick={false} disabled={savingMembership} checked={group.tags.includes(tag)} onCheckedChange={checked => {
+        <DropdownMenuCheckboxItem key={group.id} value={group.id} closeOnSelect={false} disabled={savingMembership} checked={group.tags.includes(tag)} onCheckedChange={checked => {
           setSavingMembership(true);
           void updateGroups(current => current.map(item => item.id !== group.id ? item : {
             ...item, tags: checked ? [...new Set([...item.tags, tag])] : item.tags.filter(name => name !== tag),
@@ -179,14 +179,14 @@ export function TagsPage({ tags: indexedTags, heading, vaultId, loading, connect
             icon={<TagIcon value={preferences.icons[tag.name]} />} />
           {connected && !disabled && <TagActionsMenu label={`标签操作 ${tag.name}`} className="ui-tag-directory-chip-menu">
             {(getAnchor, afterClose) => <>
-              {canEditGroups && <DropdownMenuItem onClick={() => afterClose(() => {
+              {canEditGroups && <DropdownMenuItem onSelect={() => afterClose(() => {
                 const anchor = getAnchor()?.closest("li")?.querySelector<HTMLButtonElement>(".ui-tag-directory-chip");
                 if (!anchor) return;
                 returnPath.current = tag.name;
                 setEditing({path: tag.name, anchor, list: label, anchorIsTrigger: false});
               })}>编辑名称/图标</DropdownMenuItem>}
               {canEditGroups && membershipMenu(tag.name)}
-              <DropdownMenuItem disabled={pinning} onClick={() => void pin(tag.name)}>
+              <DropdownMenuItem disabled={pinning} onSelect={() => void pin(tag.name)}>
                 {preferences.pinned.includes(tag.name) ? "取消置顶" : "置顶标签"}
               </DropdownMenuItem>
             </>}
@@ -240,7 +240,7 @@ export function TagsPage({ tags: indexedTags, heading, vaultId, loading, connect
         <TableCell />
         <TableCell><div className="ui-tag-directory-actions">
           {canEditGroups && <TagActionsMenu label={`群组操作 ${name}`}>
-            {(getAnchor, afterClose) => <DropdownMenuItem disabled={!!draft} onClick={() => afterClose(() => {
+            {(getAnchor, afterClose) => <DropdownMenuItem disabled={!!draft} onSelect={() => afterClose(() => {
               const anchor = getAnchor();
               if (anchor) setDraft({kind: "group", group, anchor});
             })}>编辑群组</DropdownMenuItem>}
@@ -266,11 +266,11 @@ export function TagsPage({ tags: indexedTags, heading, vaultId, loading, connect
               placeholder="添加说明…" maxLength={280} onSave={value => saveLabel(tag.name, value, false)} /> : description}
             actions={canEditGroups && <TagActionsMenu label={`标签操作 ${tag.name}`}>
               {(getAnchor, afterClose) => <>
-                <DropdownMenuItem onClick={() => afterClose(() => {
+                <DropdownMenuItem onSelect={() => afterClose(() => {
                   getAnchor()?.closest("tr")?.querySelector<HTMLButtonElement>("button[data-tag-path]")?.click();
                 })}>编辑标签名称</DropdownMenuItem>
                 {membershipMenu(tag.name)}
-                <DropdownMenuItem onClick={() => onSelect(tag.name)}>查看关联笔记</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => onSelect(tag.name)}>查看关联笔记</DropdownMenuItem>
               </>}
             </TagActionsMenu>}
           />;
@@ -291,7 +291,7 @@ export function TagsPage({ tags: indexedTags, heading, vaultId, loading, connect
       ["label", "新建标签", <TagIcon />],
       ["group", "新建群组", groupIcon],
     ] as const).map(([kind, label, icon]) => (
-      <DropdownMenuItem key={kind} onClick={() => afterClose(() => {
+      <DropdownMenuItem key={kind} onSelect={() => afterClose(() => {
         const anchor = getAnchor();
         if (!anchor) return;
         if (kind === "group") setView("groups");
@@ -309,7 +309,7 @@ export function TagsPage({ tags: indexedTags, heading, vaultId, loading, connect
     <Tabs value={view} onValueChange={changeView} className="ui-tag-directory-tabs">
       <div className="ui-tag-directory-tab-header">
         {isIOSNative ? <IOSInlineSegments title="标签视图" value={view}
-          options={[{ id: "all", title: "全部" }, { id: "groups", title: "标签群组" }]} onChange={changeView} /> : <TabsList ref={tabs} variant={classicTheme ? "default" : "pill"} activateOnFocus aria-label="标签视图"
+          options={[{ id: "all", title: "全部" }, { id: "groups", title: "标签群组" }]} onChange={changeView} /> : <TabsList ref={tabs} variant={classicTheme ? "default" : "pill"} aria-label="标签视图"
           data-transparent-inactive={!classicTheme || undefined} className={classicTheme ? "w-full" : "gap-2"}>
           <TabsTrigger value="all" className={viewTabClassName}><span className={viewTabIconStyles}><TagIcon /></span>全部</TabsTrigger>
           <TabsTrigger value="groups" className={viewTabClassName}><span className={viewTabIconStyles}>{groupIcon}</span>标签群组</TabsTrigger>
@@ -347,7 +347,7 @@ export function TagsPage({ tags: indexedTags, heading, vaultId, loading, connect
         color: editedGroup.color,
         onChangeColor: color => updateGroupDetails(editedGroup.id, {color: color === "default" ? undefined : color}),
       }}
-      onClose={() => setEditing(null)} finalFocus={() => editing.anchor.isConnected ? editing.anchor : [...directory.current?.querySelectorAll<HTMLButtonElement>("[data-tag-path]") ?? []].find(button => button.dataset.tagPath === returnPath.current) ?? fallbackFocus() ?? false}
+      onClose={() => setEditing(null)} finalFocus={() => editing.anchor.isConnected ? editing.anchor : [...directory.current?.querySelectorAll<HTMLButtonElement>("[data-tag-path]") ?? []].find(button => button.dataset.tagPath === returnPath.current) ?? fallbackFocus() ?? null}
       onSave={async (name, icon) => {
         if (editedGroup) {
           if (icon === undefined) {
@@ -366,33 +366,27 @@ export function TagsPage({ tags: indexedTags, heading, vaultId, loading, connect
 function TagActionsMenu({ label, className = "ui-tag-directory-menu", triggerProps, children }: {
   label: string;
   className?: string;
-  triggerProps?: Pick<ComponentProps<typeof DropdownMenuTrigger>, "render" | "openOnHover" | "disabled">;
+  triggerProps?: Pick<ComponentProps<typeof DropdownMenuTrigger>, "render" | "disabled"> & { openOnHover?: boolean };
   children: (getAnchor: () => HTMLButtonElement | null, afterClose: (action: () => void) => void) => ReactNode;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const pendingAction = useRef<(() => void) | null>(null);
-  const handoffFocus = useRef(false);
-  const openedByHover = useRef(false);
+  const { openOnHover = false, ...buttonProps } = triggerProps ?? {};
+  const menu = useHoverMenu(openOnHover);
   const hover = useSlidingHover();
-  // Base UI 1.9 reads initialFocus at runtime but omits it from Menu.Popup's type.
-  const hoverProps = triggerProps?.openOnHover ? {
-    ...hover, className: "ui-slide-hover", initialFocus: () => !openedByHover.current, onKeyDownCapture: hover.onPointerLeave,
+  const hoverProps = openOnHover ? {
+    ...hover, className: "ui-slide-hover", onKeyDownCapture: hover.onPointerLeave,
+    onPointerEnter: menu.enter, onPointerLeave: () => { hover.onPointerLeave(); menu.leave(); },
   } : undefined;
-  return <DropdownMenu onOpenChange={(open, event) => {
-    if (open) {
-      handoffFocus.current = false;
-      openedByHover.current = event.reason === "trigger-hover";
-    } else hover.onPointerLeave();
-  }} onOpenChangeComplete={open => {
+  return <DropdownMenu controller={menu.controller} onOpenChange={open => { if (!open) hover.onPointerLeave(); }} onOpenChangeComplete={open => {
     if (!open) {
       const action = pendingAction.current;
       pendingAction.current = null;
       action?.();
     }
   }}>
-    <DropdownMenuTrigger ref={trigger} aria-label={label} render={<TreeMoreButton className={className} />} {...triggerProps} />
-    <DropdownMenuContent align="end" aria-label={label} {...hoverProps} finalFocus={() => !handoffFocus.current}>{children(() => trigger.current, action => {
-      handoffFocus.current = true;
+    <DropdownMenuTrigger ref={trigger} aria-label={label} render={<TreeMoreButton className={className} />} {...buttonProps} {...menu.trigger} />
+    <DropdownMenuContent align="end" aria-label={label} {...hoverProps}>{children(() => trigger.current, action => {
       pendingAction.current = action;
     })}</DropdownMenuContent>
   </DropdownMenu>;
@@ -722,7 +716,7 @@ function TagDraftRows({ ref, draft, disabled, onClose, onSaveLabel, updateGroups
       <TableCell colSpan={4}>
         {group && <div className="text-end"><Button ref={deleteTrigger} type="button" variant="ghost" size="sm" className="text-error" disabled={blocked} onClick={() => setConfirmDelete(true)}>删除群组</Button>
           {confirmDelete && <Dialog open onOpenChange={open => { if (!pending.current) setConfirmDelete(open); }}>
-            <DialogContent initialFocus={cancelDelete} finalFocus={() => deleteTrigger.current ?? false}>
+            <DialogContent initialFocus={() => cancelDelete.current} finalFocus={() => deleteTrigger.current ?? null}>
               <DialogHeader><DialogTitle>删除群组「{group.name}」？</DialogTitle><DialogDescription>群组说明和分组关系将被移除，标签与笔记会保留。</DialogDescription></DialogHeader>
               {error && <p role="alert" className="text-sm text-error">{error}</p>}
               <DialogFooter><Button ref={cancelDelete} variant="outline" disabled={busy} onClick={() => setConfirmDelete(false)}>取消</Button>

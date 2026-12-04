@@ -159,6 +159,25 @@ it('opens and executes row operations entirely from the keyboard', async () => {
   expect(tables()[0].rows[2].cells[0].textContent).toBe('one');
 });
 
+it.each([
+  ['标题行', '{Enter}', 0, 1, 'TH', 'TD'],
+  ['标题列', ' ', 1, 0, 'TD', 'TH'],
+] as const)('toggles %s with the keyboard and preserves the other table', async (label, key, row, column, before, after) => {
+  const { editor, tables } = await setup();
+  const user = userEvent.setup();
+  selectCell(editor, 'one');
+  const otherTable = tables()[1].outerHTML;
+  expect(tables()[0].rows[row].cells[column].tagName).toBe(before);
+  act(() => screen.getByRole('button', { name: '表格选项' }).focus());
+  await user.keyboard('{ArrowDown}');
+  if (label === '标题列') await user.keyboard('{ArrowDown}');
+  expect(document.activeElement).toBe(await screen.findByRole('menuitemcheckbox', { name: label }));
+  await user.keyboard(key);
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  expect(tables()[0].rows[row].cells[column].tagName).toBe(after);
+  expect(tables()[1].outerHTML).toBe(otherTable);
+});
+
 it('opens table options from a cell with Shift-F10 while preserving its caret', async () => {
   const { editor, field, change } = await setup();
   selectCell(editor, 'six');

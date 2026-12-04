@@ -38,7 +38,7 @@ export function InputFocusFixture({ mode }: { mode: "light" | "dark" }) {
     <div className="ui-rich-ui rich-insert-search"><label htmlFor={id("raw")}>编辑器搜索</label><input id={id("raw")} /></div>
     <span id={id("editable-label")}>富文本输入</span><div contentEditable role="textbox" aria-labelledby={id("editable-label")} className="ui-rich-ui rich-editor-content rounded-textarea bg-control p-3" />
     <label htmlFor={id("invalid")}>无效输入</label><Input id={id("invalid")} aria-invalid="true" aria-describedby={id("error")} defaultValue="需要修正" /><p id={id("error")} className="text-sm text-error">请检查输入内容。</p>
-    <Dialog><DialogTrigger render={<Button variant="outline" />}>打开自动聚焦输入</DialogTrigger><DialogContent initialFocus={popup} className="ui-theme" data-ui-theme={mode}><DialogTitle>输入焦点弹窗</DialogTitle><DialogDescription>根据打开方式保留鼠标或键盘焦点反馈。</DialogDescription><label htmlFor={id("popup")}>弹窗输入</label><Input id={id("popup")} ref={popup} /></DialogContent></Dialog>
+    <Dialog><DialogTrigger render={<Button variant="outline" />}>打开自动聚焦输入</DialogTrigger><DialogContent initialFocus={() => popup.current} className="ui-theme" data-ui-theme={mode}><DialogTitle>输入焦点弹窗</DialogTitle><DialogDescription>根据打开方式保留鼠标或键盘焦点反馈。</DialogDescription><label htmlFor={id("popup")}>弹窗输入</label><Input id={id("popup")} ref={popup} /></DialogContent></Dialog>
     <button type="button" tabIndex={0}>原生按钮</button><a href={`#${id("link")}`} id={id("link")} tabIndex={0}>示例链接</a>
     <Checkbox aria-label="复选框" /><Switch aria-label="开关" />
     <FieldLabel><Field orientation="horizontal"><FieldContent><FieldTitle>卡片选择</FieldTitle></FieldContent><Checkbox aria-label="卡片复选框" /></Field></FieldLabel>

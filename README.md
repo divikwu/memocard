@@ -9,7 +9,7 @@
 
 iPhone 和 iPad 使用 SwiftUI、UIKit / TextKit 与共享 Swift 文件核心。iPhone 底栏提供主页、所有笔记、搜索、目的地切换和独立的「＋」快速记录入口。iPad 使用推移侧栏。卡片、列表、标签、筛选、设置、Markdown 编辑与预览、草稿和回收站均由原生界面呈现。最低部署版本为 iOS 17。各端功能差异、保存语义及模拟器验证见 [iOS 原生客户端](docs/IOS_NATIVE_CHROME.md)。
 
-Web 与 H5 界面使用 **shadcn Luma / Base UI + Tailwind CSS 4**，保留 Sidebar-10 页面骨架。`apps/ui/src/main.tsx` 是唯一生产入口，`ui` 保存当前视图与控件，`src` 保存共享业务、文件/宿主桥接和编辑器内核；Web、H5 与本机服务消费 `apps/ui/dist`。默认浅色、黑白强调色、Neutral、Noto Sans 与 8px 圆角；设置支持明暗/系统、8 种强调色、2 种中性色、字体与圆角、独立的正文风格。已有旧字体/圆角偏好兼容保留，常规新选项以当前设置页为准。迁移范围和验证限制见 [旧 UI 清理记录](design/ui-retirement-2026-10-25.md)。
+Web 与 H5 界面使用 **shadcn Luma / UI SDK + Tailwind CSS 4**，保留 Sidebar-10 页面骨架。`apps/ui/src/main.tsx` 是唯一生产入口，`ui` 保存当前视图与控件，`src` 保存共享业务、文件/宿主桥接和编辑器内核；Web、H5 与本机服务消费 `apps/ui/dist`。默认浅色、黑白强调色、Neutral、Noto Sans 与 8px 圆角；设置支持明暗/系统、8 种强调色、2 种中性色、字体与圆角、独立的正文风格。已有旧字体/圆角偏好兼容保留，常规新选项以当前设置页为准。迁移范围和验证限制见 [旧 UI 清理记录](design/ui-retirement-2026-10-25.md)。
 
 唯一执行依据：[PROJECT_PLAN.md](PROJECT_PLAN.md)。当前证据与限制：[实施状态](docs/IMPLEMENTATION_STATUS.md)。
 

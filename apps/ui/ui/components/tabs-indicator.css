@@ -21,20 +21,6 @@
 }
 [data-slot=tabs-list]:has(> [data-slot=tabs-indicator]:not([hidden])) > [data-active] { background-color: transparent; }
 [data-variant=line]:has(> [data-slot=tabs-indicator]:not([hidden])) > [data-slot=tabs-trigger]::after { display: none; }
-.ui-note-recent-tags:has(> [data-slot=tabs-indicator]:not([hidden])) > [role=tab] {
-  background-color: transparent;
-  transition-property: color;
-
-  &:not([data-active])::before {
-    content: "";
-    position: absolute;
-    z-index: -2;
-    inset: 0;
-    border-radius: inherit;
-    background: var(--color-background-control);
-    pointer-events: none;
-  }
-}
 [data-ui-theme=dark] [data-variant=pill][data-transparent-inactive] > [data-slot=tabs-trigger]:not([data-active], [aria-current=page]) {
   background: transparent;
   &::before { content: none; }

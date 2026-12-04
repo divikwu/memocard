@@ -1,8 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { relative, resolve, sep } from 'node:path';
+import { dirname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { retryModuleSources } from '../apps/ui/retry-module-entries.ts';
 
 const repository = fileURLToPath(new URL('../', import.meta.url));
 const normalize = path => path.split(sep).join('/');
@@ -29,10 +30,15 @@ export async function productionGraph(root = repository) {
         // Keep inline re-export edges conservatively; emitter elision differs from source reachability.
         if (!node.isTypeOnly) imports.add(node.moduleSpecifier.text);
       } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-        if (!node.arguments.length || !ts.isStringLiteralLike(node.arguments[0])) {
+        const target = node.arguments[0];
+        if (target && ts.isStringLiteralLike(target)) {
+          imports.add(target.text);
+        } else if (file === resolve(root, 'apps/ui/ui/components/recoverable-lazy.tsx') && target?.getText(source) === 'retryURL.href') {
+          // Production retries resolve the same source modules through the build's HTML entries.
+          for (const path of Object.values(retryModuleSources)) imports.add(relative(dirname(file), resolve(root, 'apps/ui', path)));
+        } else {
           throw new Error(`Nonliteral runtime import needs explicit inventory support: ${normalize(relative(root, file))}`);
         }
-        imports.add(node.arguments[0].text);
       }
       ts.forEachChild(node, inspect);
     }

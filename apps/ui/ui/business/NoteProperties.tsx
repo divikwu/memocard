@@ -1,4 +1,4 @@
-import { Checkbox as CheckboxPrimitive } from "@base-ui/react/checkbox";
+import { CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { lazy } from "react";
 import { Checkbox } from "../components/checkbox";
 import { createNoteProperties } from "../../src/NoteProperties.core";
@@ -12,10 +12,10 @@ import { LazyPropertyIconPicker as PropertyIconPicker } from "./LazyPropertyIcon
 import * as menus from "../components/dropdown-menu";
 import * as tooltips from "../components/tooltip";
 import { PageNotice } from "./PageNotice";
-import { PropertyConfirmationPortal, PropertyConfirmationPopup } from "./property-confirmation";
+import { PropertyConfirmationBackdrop, PropertyConfirmationPopup } from "./property-confirmation";
 import { propertyIcons, collapsibles, NameEditor, TagPill, ChoicePropertyEditor, ChoicePill, DatePropertyPicker, ImagePropertyEditor, TagPropertyEditor } from "./property-editors";
 
 const PropertySortMotion = lazy(() => import('../../src/PropertySortMotion').catch(() => ({ default: () => null })));
 
-export const NoteProperties = createNoteProperties({ PropertySortMotion, ConfirmationPortal: PropertyConfirmationPortal, ConfirmationPopup: PropertyConfirmationPopup, Checkbox: { Root: Checkbox, Indicator: CheckboxPrimitive.Indicator }, ...propertyIcons, ...collapsibles, Popover, PopoverContent, PopoverTrigger, ...menus, ...tooltips, Button, Input, Textarea, Skeleton, PageNotice, NameEditor, PropertyIconGlyph, PropertyIconPicker, TagPill, ChoicePropertyEditor, ChoicePill, DatePropertyPicker, ImagePropertyEditor, TagPropertyEditor });
+export const NoteProperties = createNoteProperties({ PropertySortMotion, ConfirmationBackdrop: PropertyConfirmationBackdrop, ConfirmationPopup: PropertyConfirmationPopup, Checkbox: { Root: Checkbox, Indicator: CheckboxIndicator }, ...propertyIcons, ...collapsibles, Popover, PopoverContent, PopoverTrigger, ...menus, ...tooltips, Button, Input, Textarea, Skeleton, PageNotice, NameEditor, PropertyIconGlyph, PropertyIconPicker, TagPill, ChoicePropertyEditor, ChoicePill, DatePropertyPicker, ImagePropertyEditor, TagPropertyEditor });
 export default NoteProperties;

@@ -30,7 +30,7 @@ export default function NoteCollectionFilterDrawer(props: NoteCollectionFiltersP
   const sectionTriggerClass = "h-12 items-center border-0 pl-0 pr-2 py-0 text-secondary hover:no-underline md:pl-2";
   const closeButton = <DrawerClose render={<Button variant="ghost" size="icon" aria-label="关闭筛选" />}><HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" strokeWidth={2} /></DrawerClose>;
   return <Drawer open={open} onOpenChange={onOpenChange} swipeDirection={isMobile ? "down" : "right"} showSwipeHandle={isMobile} onOpenChangeComplete={open => { if (!open) setQuery(""); }}>
-    <DrawerContent finalFocus={finalFocus}>
+    <DrawerContent finalFocus={() => finalFocus.current}>
       <DrawerHeader className="flex-row items-center justify-between gap-2 px-4 py-1 text-start md:pl-6 md:pr-3.5 md:pt-4 md:pb-0">
         <DrawerTitle className="min-w-0 text-base font-semibold md:text-xl md:font-medium">筛选笔记</DrawerTitle>
         <DrawerDescription className="sr-only">类型单选，标签可多选；标签满足任一项，类型与标签同时满足，选择后立即生效。</DrawerDescription>

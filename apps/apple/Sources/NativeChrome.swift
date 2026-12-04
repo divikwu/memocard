@@ -565,10 +565,8 @@ private struct IOSLibraryEditorScreen: View {
 
     var body: some View {
         let session = host.libraryEditor === route ? host.editor ?? route.session : route.session
-        return Group {
-            if let session {
-                IOSEditor(host: host, session: session).id(session.draftKey)
-            } else if let failure {
+        return IOSEditor(host: host, session: session, showsBackButton: true) {
+            if let failure {
                 VStack(spacing: 12) {
                     Text(failure).foregroundStyle(host.appearance.secondaryText)
                     Button("重试") {
@@ -588,14 +586,6 @@ private struct IOSLibraryEditorScreen: View {
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden()
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { host.run { try await host.closeEditor() } } label: {
-                        Image(systemName: "chevron.left").foregroundStyle(host.appearance.primaryIcon)
-                    }
-                    .accessibilityLabel("返回")
-                }
-            }
             .alert("操作未完成", isPresented: Binding(get: { host.problem != nil }, set: { if !$0 { host.problem = nil } })) {
                 Button("好") { host.problem = nil }
             } message: {

@@ -15,8 +15,8 @@ export default function CalloutColorOptions({ editor, pos, onClose }: { editor: 
   const node = editor.state.doc.nodeAt(pos);
   return (["textColor", "color"] as const).map(attr => <DropdownMenuGroup key={attr}>
     <DropdownMenuLabel>{attr === "color" ? "背景颜色" : "文字颜色"}</DropdownMenuLabel>
-    <DropdownMenuRadioGroup value={node?.attrs[attr] ?? "default"} onValueChange={value => { updateCallout(editor, pos, { [attr]: attr === "textColor" && value === "default" ? null : value }); onClose(); }}>
-      {calloutColors.map((value, index) => <DropdownMenuRadioItem key={value} value={value}><span className="rich-callout-swatch flex size-5 shrink-0 items-center justify-center rounded-sm border border-border text-xs" aria-hidden="true" style={swatch(value, attr)}>{attr === "textColor" ? "A" : null}</span><span>{labels[index]}{attr === "color" ? "背景" : "文字"}</span></DropdownMenuRadioItem>)}
+    <DropdownMenuRadioGroup value={attr + (node?.attrs[attr] ?? "default")} onValueChange={key => { const value = key.slice(attr.length); updateCallout(editor, pos, { [attr]: attr === "textColor" && value === "default" ? null : value }); onClose(); }}>
+      {calloutColors.map((value, index) => <DropdownMenuRadioItem key={value} value={attr + value}><span className="rich-callout-swatch flex size-5 shrink-0 items-center justify-center rounded-sm border border-border text-xs" aria-hidden="true" style={swatch(value, attr)}>{attr === "textColor" ? "A" : null}</span><span>{labels[index]}{attr === "color" ? "背景" : "文字"}</span></DropdownMenuRadioItem>)}
     </DropdownMenuRadioGroup>
   </DropdownMenuGroup>);
 }

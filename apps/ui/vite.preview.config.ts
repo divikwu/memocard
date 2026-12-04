@@ -3,6 +3,7 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { retryModuleEntries } from "./retry-module-entries";
 
 const uiRoot = fileURLToPath(new URL(".", import.meta.url));
 const previewRoot = path.join(uiRoot, "ui/preview");
@@ -30,7 +31,7 @@ export default defineConfig({
       });
     },
     transformIndexHtml: () => [{ tag: "meta", attrs: { "http-equiv": "Content-Security-Policy", content: contentPolicy }, injectTo: "head-prepend" }],
-  }, react(), tailwindcss()],
+  }, react(), tailwindcss(), retryModuleEntries()],
   server: { host: "127.0.0.1", port: 5182, strictPort: true, open: false },
   build: {
     assetsInlineLimit: 0,

@@ -3,7 +3,7 @@ import { workspaceActions, type WorkspaceNavigationProps } from "../business/nav
 import { HugeiconsIcon } from "@hugeicons/react";
 import Menu01Icon from "@hugeicons/core-free-icons/Menu01Icon";
 import { Button } from "../components/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/dropdown-menu";
+import { useHoverMenu, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/dropdown-menu";
 import Moon02Icon from "@hugeicons/core-free-icons/Moon02Icon";
 import Sun03Icon from "@hugeicons/core-free-icons/Sun03Icon";
 import { useSlidingHover } from "../components/sliding-hover";
@@ -36,9 +36,9 @@ export function WebRailNavigation(p: WorkspaceNavigationProps) {
             <DropdownMenuRadioGroup value={appearance?.value.theme} onValueChange={theme => {
               if (theme === "light" || theme === "dark" || theme === "system") appearance?.onChange({ ...appearance.value, theme });
             }}>
-              <DropdownMenuRadioItem closeOnClick value="light">浅色</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem closeOnClick value="dark">深色</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem closeOnClick value="system">跟随系统</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem closeOnSelect value="light">浅色</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem closeOnSelect value="dark">深色</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem closeOnSelect value="system">跟随系统</DropdownMenuRadioItem>
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -51,30 +51,20 @@ export function WebDetailNavigation(p: WorkspaceNavigationProps) {
   const hover = useSlidingHover();
   const trigger = useRef<HTMLButtonElement>(null);
   const openSearch = useRef(false);
-  const openedByHover = useRef(false);
+  const menu = useHoverMenu();
   const actions = workspaceActions(p);
-  // Base UI 1.9's Menu.Popup reads initialFocus at runtime but omits it from its public type.
-  const hoverFocusProps = { initialFocus: () => !openedByHover.current };
-  return <DropdownMenu onOpenChange={(open, event) => {
-    if (open) openedByHover.current = event.reason === "trigger-hover";
-    else hover.onPointerLeave();
+  return <DropdownMenu controller={menu.controller} onOpenChange={open => { if (!open) hover.onPointerLeave(); }} onOpenChangeComplete={open => {
+    if (!open && openSearch.current) { openSearch.current = false; trigger.current?.focus(); actions.search.run(); }
   }}>
-    <DropdownMenuTrigger openOnHover render={<Button ref={trigger} variant="ghost" size="icon" className="web-header-icon" aria-label="导航菜单" />}><HugeiconsIcon icon={Menu01Icon} strokeWidth={2} aria-hidden="true" /></DropdownMenuTrigger>
-    <DropdownMenuContent aria-label="导航菜单" className="ui-slide-hover" {...hoverFocusProps} {...hover}
-      onKeyDownCapture={hover.onPointerLeave}
-      finalFocus={() => {
-        if (!openSearch.current) return true;
-        openSearch.current = false;
-        trigger.current?.focus();
-        actions.search.run();
-        return false;
-      }}>
-      <DropdownMenuItem onClick={actions.home.run}><SidebarIcon name="home" />主页</DropdownMenuItem>
-      <DropdownMenuItem onClick={actions.notes.run}><SidebarIcon name="notebook" />笔记</DropdownMenuItem>
-      <DropdownMenuItem onClick={actions.tags.run}><SidebarIcon name="hash" />标签</DropdownMenuItem>
+    <DropdownMenuTrigger {...menu.trigger} render={<Button ref={trigger} variant="ghost" size="icon" className="web-header-icon" aria-label="导航菜单" />}><HugeiconsIcon icon={Menu01Icon} strokeWidth={2} aria-hidden="true" /></DropdownMenuTrigger>
+    <DropdownMenuContent aria-label="导航菜单" className="ui-slide-hover" {...hover} onPointerEnter={menu.enter} onPointerLeave={() => { hover.onPointerLeave(); menu.leave(); }}
+      onKeyDownCapture={hover.onPointerLeave}>
+      <DropdownMenuItem onSelect={actions.home.run}><SidebarIcon name="home" />主页</DropdownMenuItem>
+      <DropdownMenuItem onSelect={actions.notes.run}><SidebarIcon name="notebook" />笔记</DropdownMenuItem>
+      <DropdownMenuItem onSelect={actions.tags.run}><SidebarIcon name="hash" />标签</DropdownMenuItem>
       <DropdownMenuSeparator />
-      <DropdownMenuItem disabled={actions.newNote.disabled} onClick={actions.newNote.run}><SidebarIcon name="add" />{actions.newNote.label}</DropdownMenuItem>
-      <DropdownMenuItem disabled={actions.search.disabled} onClick={() => { openSearch.current = true; }}><SidebarIcon name="search" />{actions.search.label}</DropdownMenuItem>
+      <DropdownMenuItem disabled={actions.newNote.disabled} onSelect={actions.newNote.run}><SidebarIcon name="add" />{actions.newNote.label}</DropdownMenuItem>
+      <DropdownMenuItem disabled={actions.search.disabled} onSelect={() => { openSearch.current = true; }}><SidebarIcon name="search" />{actions.search.label}</DropdownMenuItem>
     </DropdownMenuContent>
   </DropdownMenu>;
 }

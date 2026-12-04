@@ -1,21 +1,26 @@
 // Adapted from shadcn/ui base-luma (MIT); see design/licenses/shadcn-ui.txt and design/themes/ui-luma.sources.json.
 "use client"
 
-import { Tabs as TabsPrimitive } from "@base-ui/react/tabs"
+import { renderSlot } from "./part-render"
+import { Tabs as TabsPrimitive, TabsList as TabsListPrimitive, TabsPanel, TabsTab } from "@ui-sdk/react/tabs"
+import { renderElement } from "@ui-sdk/react/primitive"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn, cnState } from "../lib/utils"
 
 function Tabs({
   className,
+  onValueChange,
   orientation = "horizontal",
   ...props
-}: TabsPrimitive.Root.Props) {
+}: Omit<React.ComponentProps<typeof TabsPrimitive>, "onValueChange"> & { onValueChange?: (value: string) => void }) {
   return (
-    <TabsPrimitive.Root
+    <TabsPrimitive
       data-slot="tabs"
-      data-orientation={orientation}
+      orientation={orientation}
+      onValueChange={onValueChange && (next => { if (next !== null) onValueChange(next) })}
       className={cnState(className, "group/tabs flex gap-2 data-horizontal:flex-col")}
       {...props}
+      render={renderSlot("div", "tabs", props)}
     />
   )
 }
@@ -40,9 +45,9 @@ function TabsList({
   className,
   variant = "default",
   ...props
-}: TabsPrimitive.List.Props & VariantProps<typeof tabsListVariants>) {
+}: React.ComponentProps<typeof TabsListPrimitive> & VariantProps<typeof tabsListVariants>) {
   return (
-    <TabsPrimitive.List
+    <TabsListPrimitive
       data-slot="tabs-list"
       data-variant={variant}
       className={cnState(className, tabsListVariants({ variant }))}
@@ -60,9 +65,10 @@ const tabsTriggerStyles = cn(
 
 const tabsPillTriggerStyles = cn(tabsTriggerStyles, "min-w-12 flex-none [--focus-outline-offset:calc(var(--focus-outline-width)*-1)] aria-[current=page]:bg-tab-active aria-[current=page]:text-primary aria-[current=page]:border-tab-active-border");
 
-function TabsTrigger({ className, ...props }: TabsPrimitive.Tab.Props) {
+function TabsTrigger({ className, render, ...props }: React.ComponentProps<typeof TabsTab>) {
   return (
-    <TabsPrimitive.Tab
+    <TabsTab
+      render={(attributes, state) => renderElement("button", { ...attributes, "data-slot": "tabs-trigger", "data-active": state.selected ? "" : undefined }, render, state)}
       data-slot="tabs-trigger"
       className={cnState(className, tabsTriggerStyles)}
       {...props}
@@ -70,12 +76,14 @@ function TabsTrigger({ className, ...props }: TabsPrimitive.Tab.Props) {
   )
 }
 
-function TabsContent({ className, ...props }: TabsPrimitive.Panel.Props) {
+function TabsContent({ className, ...props }: React.ComponentProps<typeof TabsPanel>) {
   return (
-    <TabsPrimitive.Panel
+    <TabsPanel
       data-slot="tabs-content"
+      tabIndex={0}
       className={cnState(className, "flex-1 text-sm outline-none focus-visible:focus-ring")}
       {...props}
+      render={renderSlot("div", "tabs-content", props)}
     />
   )
 }

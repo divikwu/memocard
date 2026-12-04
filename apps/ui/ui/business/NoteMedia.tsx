@@ -111,7 +111,7 @@ export function MermaidContent({ source, children, interactive = true }: { sourc
   const [mode, setMode] = useState("both");
   const grouped = useMobileActionGroup();
   if (!interactive) return <div className="ui-note-mermaid">{children}<MermaidDiagram source={source} interactive={false} /></div>;
-  const modes = <TabsList contentEditable={false} aria-label="Mermaid 显示模式" activateOnFocus>
+  const modes = <TabsList contentEditable={false} aria-label="Mermaid 显示模式">
     {mermaidModes.map(({ value, label, icon }) => <TabsTrigger key={value} value={value} aria-label={label} data-ui-tooltip={label}><HugeiconsIcon icon={icon} strokeWidth={2} aria-hidden="true" /></TabsTrigger>)}
   </TabsList>;
   return <Tabs className="ui-note-mermaid" value={mode} onValueChange={setMode}>

@@ -117,13 +117,12 @@ function OutlineNavigation({ editor, headings, host, scroller }: { editor: Edito
   };
   return <>
     <div className="ui-note-outline">
-      <Popover open={open} onOpenChange={(next, details) => {
+      <Popover openOnHover delay={120} closeDelay={180} open={open} onOpenChange={(next, details) => {
         returningFocus.current = !next && details.reason === "escape-key";
-        // Hover-opened popovers do not enable Base UI's focus manager.
-        if (returningFocus.current) trigger.current?.focus({ preventScroll: true });
+        if (returningFocus.current) requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
         setOpen(next);
       }}>
-        <PopoverTrigger openOnHover delay={120} closeDelay={180} render={<Button ref={trigger} variant="ghost" className="ui-note-outline-trigger" aria-label="打开笔记目录" />} onFocus={event => {
+        <PopoverTrigger render={<Button ref={trigger} variant="ghost" className="ui-note-outline-trigger" aria-label="打开笔记目录" />} onFocus={event => {
           if (returningFocus.current) { returningFocus.current = false; return; }
           if (event.currentTarget.matches(":focus-visible")) setOpen(true);
         }}>
@@ -131,7 +130,7 @@ function OutlineNavigation({ editor, headings, host, scroller }: { editor: Edito
             {headings.map(item => <span key={item.pos} data-active={item.pos === active || undefined} style={{ "--outline-depth": item.level - minLevel } as CSSProperties} />)}
           </span>
         </PopoverTrigger>
-        <PopoverContent className="ui-note-outline-popup" side="left" align="start" sideOffset={0} collisionPadding={16} initialFocus={type => type === "keyboard" ? navigation.current?.querySelector<HTMLElement>("[aria-current]") ?? true : false} finalFocus={type => type === "keyboard"}>
+        <PopoverContent className="ui-note-outline-popup" side="left" align="start" sideOffset={0} collisionPadding={16} initialFocus={() => navigation.current?.querySelector<HTMLElement>("[aria-current]")} finalFocus="none">
           <PopoverTitle className="sr-only">笔记目录</PopoverTitle>
           <nav ref={navigation} aria-label="笔记目录"><ol>{headings.map(item => <li key={item.pos} style={{ "--outline-depth": item.level - minLevel } as CSSProperties}>
             <Button variant="ghost" className="ui-note-outline-link" aria-current={item.pos === active ? "location" : undefined} onClick={() => jump(item)}>{item.text}</Button>

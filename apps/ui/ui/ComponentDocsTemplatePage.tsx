@@ -143,7 +143,7 @@ export function ComponentDocsTemplatePage() {
     <section><h2>当前用法</h2><ComponentDocsSource code={code} /></section>
   </>} accessibility={<>
     <section><h2>模板交互约定</h2><div className="ui-docs-table-wrap" role="region" aria-label="模板无障碍约定" tabIndex={0}><table className="ui-docs-table"><thead><tr><th scope="col">项目</th><th scope="col">展示与交互</th></tr></thead><tbody>
-      <tr><th scope="row">主页签</th><td>使用 Base UI Tabs；方向键移动焦点，Enter 或空格激活页签，焦点保持可见。</td></tr>
+      <tr><th scope="row">主页签</th><td>使用 UI SDK Tabs，方向键切换页签，Enter 或空格可激活当前页签，焦点保持可见。</td></tr>
       <tr><th scope="row">隐藏面板</th><td>退出键盘和读屏导航；Properties 保留挂载，保存当前参数。</td></tr>
       <tr><th scope="row">示例与代码</th><td>描述与 Code 支持切换，代码提供复制反馈和可聚焦的滚动区域。</td></tr>
       <tr><th scope="row">表格</th><td>窄屏时在表格区域内横向滚动，滚动区域可键盘聚焦。</td></tr>

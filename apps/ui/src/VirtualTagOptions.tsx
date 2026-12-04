@@ -1,5 +1,5 @@
 import { useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
-import { Combobox } from '@base-ui/react/combobox';
+import { ComboboxList } from '@ui-sdk/react/combobox';
 import { defaultRangeExtractor, useVirtualizer, type Virtualizer } from '@tanstack/react-virtual';
 
 export type TagVirtualizer = Virtualizer<HTMLDivElement, HTMLDivElement>;
@@ -25,7 +25,7 @@ export default function VirtualTagOptions({items, virtualizerRef, children}: {it
   const total = virtualizer.getTotalSize();
   const overflow = total - (virtualizer.scrollOffset ?? 0) > (virtualizer.scrollRect?.height ?? 240) + 1;
   return <div className="note-tag-options-wrap" data-overflow={overflow}>
-    <Combobox.List ref={list} className="note-tag-options" aria-multiselectable aria-label="可选属性标签" onFocusCapture={event => {
+    <ComboboxList ref={list} className="note-tag-options" aria-multiselectable aria-label="可选属性标签" onFocusCapture={event => {
       const row = (event.target as HTMLElement).closest<HTMLElement>('[data-index]');
       if (row) setFocused(items[Number(row.dataset.index)]);
     }}>
@@ -34,6 +34,6 @@ export default function VirtualTagOptions({items, virtualizerRef, children}: {it
           {children(items[item.index],item.index)}
         </div>)}
       </div>
-    </Combobox.List>
+    </ComboboxList>
   </div>;
 }

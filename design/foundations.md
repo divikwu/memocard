@@ -1,6 +1,6 @@
 # 基础规范
 
-现行产品采用 Luma / Base UI / Tailwind CSS 4，保留 Sidebar-10 页面骨架。默认浅色、黑白强调色、Neutral、Noto Sans 和 8px 控件圆角。定义来源见 [token 规范](token-system.md)，完整清单见 [覆盖目录](token-coverage.generated.md)。
+现行产品采用 Luma / UI SDK / Tailwind CSS 4，保留 Sidebar-10 页面骨架。默认浅色、黑白强调色、Neutral、Noto Sans 和 8px 控件圆角。定义来源见 [token 规范](token-system.md)，完整清单见 [覆盖目录](token-coverage.generated.md)。
 
 ## 颜色与状态
 
@@ -20,7 +20,7 @@ UI 字体、字号、字重、行高由 [theme.css](../apps/ui/ui/theme.css) 拥
 
 当前 Web 控件使用 Hugeicons。原生自定义侧栏继续消费既有 Lucide 导出资源，系统菜单与工具栏使用 SF Symbols；图标生成目录只列其实际负责的资源。图标按钮必须有可访问名称，Emoji 保留用户设置。
 
-主题统一时长与缓动，组件拥有具体动画属性和手势阈值。遵循减少动态设置，保留 Base UI 的键盘/焦点/Portal 行为及 UIKit 原生手势。展开、导航与菜单操作不串动作，关闭浮层后恢复合理焦点。
+主题统一时长与缓动，组件拥有具体动画属性和手势阈值。遵循减少动态设置，保留 UI SDK 的键盘/焦点/Portal 行为及 UIKit 原生手势。展开、导航与菜单操作不串动作，关闭浮层后恢复合理焦点。
 
 ## 验收边界
 

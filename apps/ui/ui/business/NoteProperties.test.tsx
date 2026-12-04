@@ -45,7 +45,7 @@ it('distinguishes tag sources, selects existing tags, creates tags and removes o
  const trigger = await screen.findByRole('button',{name:'编辑标签'});
  expect(within(trigger).getByText('正文/分类')).toBeTruthy();
  expect(onApply).not.toHaveBeenCalled();
- expect(screen.queryByText('正文标签')).toBeNull();
+ expect(screen.queryByRole('tooltip')).toBeNull();
  const sharedBadge = within(trigger).getByText('共享');
  expect(sharedBadge.hasAttribute('title')).toBe(false);
  await user.hover(sharedBadge);
@@ -69,7 +69,7 @@ it('retains tag input on a conflict and does not write invalid names or on Escap
  render(<NoteProperties note={note} tags={['正文']} canEdit busy={false} onApply={onApply} />);
  await user.click(screen.getByRole('button',{name:/^更多属性$/}));
  await user.click(await screen.findByRole('button',{name:'编辑标签'}));
- const input = screen.getByRole('combobox',{name:'搜索或新建属性标签'});
+ const input = await screen.findByRole('combobox',{name:'搜索或新建属性标签'});
  await user.type(input,'two words{Enter}'); expect(onApply).not.toHaveBeenCalled();
  await user.clear(input); await user.type(input,'组合输入');
  fireEvent.keyDown(input,{key:'Enter',isComposing:true}); expect(onApply).not.toHaveBeenCalled();

@@ -2,7 +2,7 @@
 
 本表按唯一生产入口 `apps/ui/src/main.tsx` 的运行时依赖图维护。当前为 **138 个生产可达 TSX 模块**，同时遍历保留的 `src` 共享业务和 `ui` 当前组件。排除声明级 type-only、测试、故事、预览专属和不可达历史代码；字面量动态 import 包含在图中。图按模块保守追踪，不模拟导出级 tree shaking，也不表示所有组件都在每条路由挂载。
 
-当前产品和唯一 Storybook 共用当前组件。iOS 的 SwiftUI/UIKit 导航、搜索、快速记录及系统确认通过表面协议保持；正文继续消费同一 Web 输出。共享core仍可直接消费Base UI/Tiptap，不称作无界面依赖的纯算法。
+当前产品和唯一 Storybook 共用当前组件。iOS 的 SwiftUI/UIKit 导航、搜索、快速记录及系统确认通过表面协议保持；正文继续消费同一 Web 输出。共享core仍可直接消费UI SDK/Tiptap，不称作无界面依赖的纯算法。
 
 “验证入口”登记现存测试/故事与状态夹具，不等于每个分支已经运行。内部模块由所属组合维护；真实库写入、系统picker、软键盘、安全区和完整设备矩阵必须另验。
 
@@ -94,41 +94,42 @@
 | `apps/ui/ui/business/sidebar.tsx` | 当前业务侧栏 | 库管理、导航、标签搜索/展开/置顶与H5抽屉 | sidebar / state / responsive | `apps/ui/ui/business/sidebar.test.tsx`；`apps/ui/ui/stories/business-sidebar.stories.tsx` | 真机手势、系统picker与大字另验 |
 | `apps/ui/ui/business/tag-navigation-editor.tsx` | 当前标签导航内部组件 | 标签名称编辑、图标与 Emoji 选择 | sidebar / tag / state | `apps/ui/ui/business/sidebar.test.tsx`；`apps/ui/ui/stories/business-sidebar.stories.tsx` | 内部组件随侧栏组合维护；大树/真实触摸另验 |
 | `apps/ui/ui/business/tag-navigation.tsx` | 当前标签导航内部组件 | 标签名称编辑、图标与 Emoji 选择 | sidebar / tag / state | `apps/ui/ui/business/sidebar.test.tsx`；`apps/ui/ui/stories/business-sidebar.stories.tsx` | 内部组件随侧栏组合维护；大树/真实触摸另验 |
-| `apps/ui/ui/components/accordion.tsx` | 折叠分组控件 | Base UI Accordion；独立展开、键盘控制与高度动画 | state / motion / focus | `apps/ui/ui/business/NoteCollectionFilters.test.tsx` | 组合测试由消费端维护 |
-| `apps/ui/ui/components/badge.tsx` | 当前Base UI/HTML控件适配 | badge；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-badge.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
-| `apps/ui/ui/components/breadcrumb.tsx` | 当前Base UI/HTML控件适配 | breadcrumb；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-breadcrumb.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
+| `apps/ui/ui/components/accordion.tsx` | 折叠分组控件 | UI SDK Accordion；独立展开、键盘控制与高度动画 | state / motion / focus | `apps/ui/ui/business/NoteCollectionFilters.test.tsx` | 组合测试由消费端维护 |
+| `apps/ui/ui/components/badge.tsx` | UI SDK / HTML控件适配 | badge；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-badge.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
+| `apps/ui/ui/components/breadcrumb.tsx` | UI SDK / HTML控件适配 | breadcrumb；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-breadcrumb.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
 | `apps/ui/ui/components/action-group.tsx` | Web 移动端单个与组合操作容器 | 40px/48px 外框、2px 内边距、共享阴影与交互上下文 | theme / size / focus / state | `apps/ui/ui/stories/action-group.stories.tsx`；`apps/ui/test-support/ui-quality.browser.tsx` | PC 与 APP 沿用原控件；实体触屏与辅助技术另验 |
-| `apps/ui/ui/components/button.tsx` | 当前Base UI/HTML控件适配 | button；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-button.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
-| `apps/ui/ui/components/calendar.tsx` | 当前Base UI/HTML控件适配 | calendar；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-calendar.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
-| `apps/ui/ui/components/card.tsx` | 当前Base UI/HTML控件适配 | card；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-card.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
+| `apps/ui/ui/components/button.tsx` | UI SDK / HTML控件适配 | button；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-button.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
+| `apps/ui/ui/components/calendar.tsx` | UI SDK / HTML控件适配 | calendar；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-calendar.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
+| `apps/ui/ui/components/card.tsx` | UI SDK / HTML控件适配 | card；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-card.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
 | `apps/ui/ui/components/carousel.tsx` | shadcn/ui Base Luma | Embla 轮播容器、分页项和键盘导航 | media / focus | `apps/ui/test-support/ui-quality.browser.tsx` | 卡片使用横向布局 |
-| `apps/ui/ui/components/checkbox.tsx` | 当前Base UI/HTML控件适配 | checkbox；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-checkbox.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
-| `apps/ui/ui/components/dialog.tsx` | 当前Base UI/HTML控件适配 | dialog；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-dialog.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
-| `apps/ui/ui/components/drawer.tsx` | 滑动抽屉 | Base UI Drawer、四向滑动、snap points、焦点管理与主题继承 | overlay / motion / tokens / focus | `apps/ui/ui/stories/luma-drawer.stories.tsx`；`apps/ui/ui/business/NoteCollectionFilters.test.tsx` | 真机软键盘另验 |
-| `apps/ui/ui/components/dropdown-menu.tsx` | 当前Base UI/HTML控件适配 | dropdown-menu；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-dropdown-menu.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
-| `apps/ui/ui/components/empty.tsx` | 当前Base UI/HTML控件适配 | empty；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-empty.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
-| `apps/ui/ui/components/input-group.tsx` | 当前Base UI/HTML控件适配 | input-group；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-input-group.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
-| `apps/ui/ui/components/input.tsx` | 当前Base UI/HTML控件适配 | input；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-input.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
+| `apps/ui/ui/components/checkbox.tsx` | UI SDK / HTML控件适配 | checkbox；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-checkbox.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
+| `apps/ui/ui/components/dialog.tsx` | UI SDK / HTML控件适配 | dialog；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-dialog.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
+| `apps/ui/ui/components/drawer.tsx` | 滑动抽屉 | UI SDK Drawer、四向滑动、snap points、焦点管理与主题继承 | overlay / motion / tokens / focus | `apps/ui/ui/stories/luma-drawer.stories.tsx`；`apps/ui/ui/business/NoteCollectionFilters.test.tsx` | 真机软键盘另验 |
+| `apps/ui/ui/components/dropdown-menu.tsx` | UI SDK / HTML控件适配 | dropdown-menu；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-dropdown-menu.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
+| `apps/ui/ui/components/empty.tsx` | UI SDK / HTML控件适配 | empty；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-empty.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
+| `apps/ui/ui/components/input-group.tsx` | UI SDK / HTML控件适配 | input-group；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-input-group.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
+| `apps/ui/ui/components/input.tsx` | UI SDK / HTML控件适配 | input；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-input.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
 | `apps/ui/ui/components/kbd.tsx` | 键盘提示控件 | 原生 kbd 与组合容器；统一快捷键视觉和语义 | theme / type / size | `apps/ui/ui/stories/business-note-search.stories.tsx`；`apps/ui/ui/business/note-search.test.tsx` | 随搜索组合验证；辅助技术另验 |
-| `apps/ui/ui/components/label.tsx` | 当前Base UI/HTML控件适配 | label；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-label.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
+| `apps/ui/ui/components/label.tsx` | UI SDK / HTML控件适配 | label；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-label.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
 | `apps/ui/ui/components/native-select.tsx` | HTML 原生选择控件 | 复用浏览器原生选择交互和项目样式 | theme / size / focus | `apps/ui/ui/stories/luma-native-select.stories.tsx` | 消费端维护选项和选中值 |
-| `apps/ui/ui/components/popover.tsx` | 当前Base UI/HTML控件适配 | popover；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-popover.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
-| `apps/ui/ui/components/select.tsx` | 当前Base UI/HTML控件适配 | select；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-select.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
-| `apps/ui/ui/components/separator.tsx` | 当前Base UI/HTML控件适配 | separator；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-separator.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
-| `apps/ui/ui/components/sheet-swipe.tsx` | 当前Base UI/HTML控件适配 | sheet-swipe；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-sheet.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
-| `apps/ui/ui/components/sheet.tsx` | 当前Base UI/HTML控件适配 | sheet；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-sheet.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
+| `apps/ui/ui/components/popover.tsx` | UI SDK / HTML控件适配 | popover；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-popover.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
+| `apps/ui/ui/components/select.tsx` | UI SDK / HTML控件适配 | select；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-select.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
+| `apps/ui/ui/components/separator.tsx` | UI SDK / HTML控件适配 | separator；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-separator.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
+| `apps/ui/ui/components/sheet-swipe.tsx` | UI SDK / HTML控件适配 | sheet-swipe；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-sheet.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
+| `apps/ui/ui/components/sheet.tsx` | UI SDK / HTML控件适配 | sheet；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-sheet.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
 | `apps/ui/ui/components/sidebar.tsx` | 当前业务侧栏 | 库管理、导航、标签搜索/展开/置顶与H5抽屉 | sidebar / state / responsive | `apps/ui/ui/business/sidebar.test.tsx`；`apps/ui/ui/stories/business-sidebar.stories.tsx` | 真机手势、系统picker与大字另验 |
-| `apps/ui/ui/components/skeleton.tsx` | 当前Base UI/HTML控件适配 | skeleton；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-skeleton.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
-| `apps/ui/ui/components/spinner.tsx` | 当前Base UI/HTML控件适配 | spinner；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-spinner.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
-| `apps/ui/ui/components/switch.tsx` | 当前Base UI/HTML控件适配 | switch；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-switch.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
+| `apps/ui/ui/components/skeleton.tsx` | UI SDK / HTML控件适配 | skeleton；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-skeleton.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
+| `apps/ui/ui/components/spinner.tsx` | UI SDK / HTML控件适配 | spinner；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-spinner.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
+| `apps/ui/ui/components/switch.tsx` | UI SDK / HTML控件适配 | switch；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-switch.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
 | `apps/ui/ui/components/table.tsx` | 当前 HTML 表格适配 | 原生表头/单元格语义与横向溢出容器；标签目录消费 | table / type / size / responsive | `apps/ui/ui/business/TagsPage.test.tsx`；`apps/ui/ui/stories/luma-table.stories.tsx`；`apps/ui/test-support/ui-quality.browser.tsx` | 组合测试由消费端维护；辅助技术与大数据量另验 |
-| `apps/ui/ui/components/tabs.tsx` | 当前Base UI/HTML控件适配 | tabs；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-tabs.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
-| `apps/ui/ui/components/tabs-indicator.tsx` | Base UI 选中指示器 | 主页和标签页的选中位置、尺寸和过渡 | motion / size / color | `apps/ui/test-support/ui-quality.browser.tsx` | 随启用指示器的标签页按需加载 |
+| `apps/ui/ui/components/tabs.tsx` | UI SDK / HTML控件适配 | tabs；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-tabs.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
+| `apps/ui/ui/components/tabs-indicator.tsx` | UI SDK 选中指示器 | 主页和标签页的选中位置、尺寸和过渡 | motion / size / color | `apps/ui/test-support/ui-quality.browser.tsx` | 随启用指示器的标签页按需加载 |
 | `apps/ui/ui/components/toggle.tsx` | 切换按钮 | 按下状态、尺寸和焦点样式 | theme / size / focus | `apps/ui/ui/stories/luma-toggle.stories.tsx` | 提供选项按钮共用样式 |
 | `apps/ui/ui/components/toggle-group.tsx` | 切换按钮组 | 互斥选择及键盘导航 | theme / size / focus | `apps/ui/ui/stories/luma-toggle-group.stories.tsx` | 设置页的标题和正文字体选择 |
-| `apps/ui/ui/components/textarea.tsx` | 当前Base UI/HTML控件适配 | textarea；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-textarea.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
-| `apps/ui/ui/components/tooltip.tsx` | 当前Base UI/HTML控件适配 | tooltip；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-tooltip.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
-| `apps/ui/ui/components/toast.tsx` | 当前 Base UI 通知适配 | 基于 shadcn/ui Base Luma Toast，复用项目按钮、图标和主题 | theme / focus / state | `apps/ui/ui/web/WebApp.test.tsx` | 消费端控制显示时机和操作 |
+| `apps/ui/ui/components/textarea.tsx` | UI SDK / HTML控件适配 | textarea；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-textarea.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
+| `apps/ui/ui/components/tooltip.tsx` | UI SDK / HTML控件适配 | tooltip；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-tooltip.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
+| `apps/ui/ui/components/toast.tsx` | 当前 UI SDK 通知适配 | 基于 shadcn/ui Base Luma Toast，复用项目按钮、图标和主题 | theme / focus / state | `apps/ui/ui/web/WebApp.test.tsx` | 消费端控制显示时机和操作 |
+| `apps/ui/ui/components/ToastViewport.tsx` | UI SDK 通知视口 | 基于 shadcn/ui Base Luma Toast，复用项目按钮、图标和主题 | theme / focus / state | `apps/ui/ui/web/WebApp.test.tsx` | 有通知时加载，呈现操作和关闭按钮 |
 | `apps/ui/ui/icons.tsx` | 当前图标适配与目录 | 生产图标引用、运行时组件和静态映射 | icon / color / size | `apps/ui/ui/stories/icons.stories.tsx` | 内部映射无需独立Story；全图标组合另验 |
 | `apps/ui/ui/native/IOSInlineSegments.tsx` | 旧混合版的分段控件定位 | 记录网页控件尺寸和选项 | Web 坐标与滚动 | `apps/ui/ui/native/App.native.test.tsx` | 当前 iOS 使用 IOSLibraryViews 的原生分段控件 |
 | `apps/ui/ui/native/IOSAppChrome.tsx` | iOS原生表面producer | 保留chrome/sidebar/vault/draft/tag与原生动作；解析当前主题palette/radius | native / palette / runtime | `apps/ui/ui/native/IOSAppChrome.test.tsx`；`apps/ui/src/ios-native.test.tsx` | React投影回归不代替SwiftUI/WKWebView真机验收 |
@@ -145,7 +146,7 @@
 | `apps/ui/ui/web/layouts/sidebar.tsx` | 侧栏及抽屉布局出口 | 复用 AppSidebar 和现有页头入口 | layout / focus / state | `apps/ui/ui/web/WebApp.test.tsx` | 原生仍走已有外框 |
 | `apps/ui/ui/web/layouts/rail.tsx` | 桌面图标侧栏布局出口 | 复用工作区内容与详情页菜单 | layout / focus / state | `apps/ui/ui/web/WebApp.test.tsx` | 桌面经典主题使用 |
 | `apps/ui/ui/web/layouts/topbar.tsx` | 桌面顶部布局出口 | 顶部导航与全局操作；与视觉主题分开 | layout / focus / state | `apps/ui/ui/web/WebApp.test.tsx`；`apps/ui/test-support/ui-quality.browser.tsx` | 同一布局供多个视觉主题使用 |
-| `apps/ui/ui/components/theme-scope.tsx` | 页面及 Portal 样式作用域 | 保留 Base UI Portal 根与焦点管理，复制已解析属性/变量 | theme / focus / overlay | `apps/ui/ui/components/theme-scope.test.tsx`；`apps/ui/test-support/interface-themes.browser.tsx` | 不移动 Portal 容器，局部模式继续优先 |
+| `apps/ui/ui/components/theme-scope.tsx` | 页面及 Portal 样式作用域 | 保留 UI SDK Portal 根与焦点管理，复制已解析属性/变量 | theme / focus / overlay | `apps/ui/ui/components/theme-scope.test.tsx`；`apps/ui/test-support/interface-themes.browser.tsx` | 不移动 Portal 容器，局部模式继续优先 |
 | `apps/ui/ui/web/WebMoreDrawer.tsx` | 按需加载的笔记库抽屉 | 切换笔记库、草稿与回收站动作；关闭和回焦 | overlay / focus / state | `apps/ui/ui/web/WebApp.test.tsx`；`apps/ui/test-support/ui-quality.browser.tsx` | 不计入页面首屏依赖；窄屏和原生沿用自身导航 |
 | `apps/ui/ui/web/loadWebMoreDrawer.tsx` | 笔记库抽屉加载 | 本机 Web 旧版资源失效时提示刷新 | state | `scripts/test-default-ui.mjs` | 刷新由用户触发 |
 | `apps/ui/ui/web/WebRailNavigation.tsx` | Web 经典图标导航 | 左栏主页/新建/搜索/笔记/标签，底部笔记库与设置 | layout / focus / state | `apps/ui/ui/web/WebApp.test.tsx`；`apps/ui/test-support/ui-quality.browser.tsx` | 窄屏沿用抽屉 |

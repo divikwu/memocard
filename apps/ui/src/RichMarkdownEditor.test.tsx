@@ -136,6 +136,17 @@ it('restores the exact blank Markdown source after undoing body input',async()=>
  act(()=>editor.commands.undo());
  expect(change).toHaveBeenLastCalledWith(original);
 });
+it('duplicates a block exactly once when its menu item is selected from the keyboard', async () => {
+ const {editor, change}=await setup('First paragraph');
+ const user=userEvent.setup();
+ await user.click(screen.getByRole('button',{name:'内容块操作'}));
+ const duplicate=await screen.findByRole('menuitem',{name:'复制'});
+ act(()=>duplicate.focus());
+ await user.keyboard('{Enter}');
+ expect(editor.state.doc.childCount).toBe(2);
+ expect(change).toHaveBeenLastCalledWith('First paragraph\n\nFirst paragraph');
+});
+
 it('inserts an editable callout from the block menu and keeps it after reopening',async()=>{
  const {editor,field,change}=await setup('开头');
  fireEvent.click(screen.getByRole('button',{name:'内容块操作'}));

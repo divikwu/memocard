@@ -1,6 +1,6 @@
 # 组件文档维护
 
-MemoCard UI 是唯一 Storybook，使用当前生产组件、Luma 主题和 Base UI。配置为 [main.ts](../apps/ui/.storybook/main.ts)，故事位于 `apps/ui/ui/stories`。启动 `pnpm --filter @memocard/ui storybook`，访问 <http://127.0.0.1:6016/>。
+MemoCard UI 是唯一 Storybook，使用当前生产组件、Luma 主题和 UI SDK。配置为 [main.ts](../apps/ui/.storybook/main.ts)，故事位于 `apps/ui/ui/stories`。启动 `pnpm --filter @memocard/ui storybook`，访问 <http://127.0.0.1:6016/>。
 
 ## 源码与入口
 

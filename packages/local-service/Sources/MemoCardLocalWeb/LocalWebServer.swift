@@ -300,12 +300,18 @@ public final class LocalWebServer: @unchecked Sendable {
         let segments = path.split(separator: "/")
         guard !segments.contains("."), !segments.contains(".."), !path.hasPrefix("//") else { return .invalid(400) }
         if parts.count == 2 {
-            // Only static font retries use a query; keep all API and other resource queries forbidden.
             let query = String(parts[1])
-            guard method == "GET", path.hasPrefix("/assets/"),
-                  ["woff", "woff2"].contains((path as NSString).pathExtension.lowercased()),
-                  query.range(of: #"^font-retry=[1-9][0-9]*$"#, options: .regularExpression) != nil,
-                  Int(query.dropFirst("font-retry=".count)) != nil else { return .invalid(400) }
+            guard method == "GET", path.hasPrefix("/assets/") else { return .invalid(400) }
+            let key: String
+            if ["woff", "woff2"].contains((path as NSString).pathExtension.lowercased()) {
+                key = "font-retry="
+            } else if path.range(of: #"^/assets/[A-Za-z0-9_-]+-[A-Za-z0-9_-]{8,}\.js$"#, options: .regularExpression) != nil {
+                key = "module-retry="
+            } else {
+                return .invalid(400)
+            }
+            guard query.hasPrefix(key), let attempt = Int(query.dropFirst(key.count)), attempt > 0,
+                  query == key + String(attempt) else { return .invalid(400) }
         }
         return .ready(Request(method: method, path: path, headers: headers, body: Data(data[separator.upperBound...])))
     }

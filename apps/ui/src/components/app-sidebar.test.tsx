@@ -100,7 +100,7 @@ describe("AppSidebar", () => {
     });
     renderSidebar(props);
     await userEvent.click(screen.getByRole("button", { name: "笔记库：我的笔记" }));
-    expect((await screen.findByRole("menu")).parentElement?.getAttribute("data-align")).toBe("end");
+    expect((await screen.findByRole("menu")).getAttribute("data-align")).toBe("end");
     expect(await screen.findByRole("menuitem", { name: /工作/ })).toBeTruthy();
     expect(screen.getByText("⌥1")).toBeTruthy();
     expect(screen.getByText("⌥2")).toBeTruthy();
@@ -120,6 +120,17 @@ describe("AppSidebar", () => {
     await userEvent.click(screen.getByRole("button", { name: "笔记库：我的笔记" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "笔记库设置" }));
     expect(props.onNavigate).toHaveBeenCalledWith("settings", undefined, undefined);
+  });
+
+  it("opens vault settings once when selected with the keyboard", async () => {
+    const props = createProps();
+    renderSidebar(props);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "笔记库：我的笔记" }));
+    const settings = await screen.findByRole("menuitem", { name: "笔记库设置" });
+    settings.focus();
+    await user.keyboard("{Enter}");
+    expect(props.onNavigate).toHaveBeenCalledExactlyOnceWith("settings", undefined, undefined);
   });
 
   it("prevents vault changes during an operation and returns keyboard focus after Escape", async () => {

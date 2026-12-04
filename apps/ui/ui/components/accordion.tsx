@@ -1,12 +1,13 @@
 // Adapted from shadcn/ui base-luma (MIT); see design/licenses/shadcn-ui.txt and design/licenses/shadcn-preview-02.md.
-import { Accordion as AccordionPrimitive } from "@base-ui/react/accordion"
+import { renderSlot } from "./part-render"
+import { Accordion as AccordionPrimitive, AccordionHeader, AccordionItem as AccordionItemPrimitive, AccordionPanel, AccordionTrigger as AccordionTriggerPrimitive } from "@ui-sdk/react/accordion"
 import { cn, cnState } from "@ui/lib/utils"
 
 import { IconPlaceholder } from "@ui/showcase-icons"
 
-function Accordion({ className, ...props }: AccordionPrimitive.Root.Props) {
+function Accordion({ className, ...props }: React.ComponentProps<typeof AccordionPrimitive>) {
   return (
-    <AccordionPrimitive.Root
+    <AccordionPrimitive
       data-slot="accordion"
       className={cnState(className, "flex w-full flex-col rounded-2xl border border-divider")}
       {...props}
@@ -14,9 +15,9 @@ function Accordion({ className, ...props }: AccordionPrimitive.Root.Props) {
   )
 }
 
-function AccordionItem({ className, ...props }: AccordionPrimitive.Item.Props) {
+function AccordionItem({ className, ...props }: React.ComponentProps<typeof AccordionItemPrimitive>) {
   return (
-    <AccordionPrimitive.Item
+    <AccordionItemPrimitive
       data-slot="accordion-item"
       className={cnState(className, "not-last:border-b border-divider first:rounded-t-[inherit] last:rounded-b-[inherit] data-open:bg-muted/50")}
       {...props}
@@ -28,11 +29,12 @@ function AccordionTrigger({
   className,
   children,
   ...props
-}: AccordionPrimitive.Trigger.Props) {
+}: Omit<React.ComponentProps<typeof AccordionTriggerPrimitive>, "children"> & { children?: React.ReactNode }) {
   return (
-    <AccordionPrimitive.Header className="flex rounded-[inherit]">
-      <AccordionPrimitive.Trigger
+    <AccordionHeader className="flex rounded-[inherit]">
+      <AccordionTriggerPrimitive
         data-slot="accordion-trigger"
+        tabIndex={0}
         className={cnState(
           className,
           "group/accordion-trigger relative flex flex-1 items-start justify-between gap-6 rounded-[inherit] border border-transparent p-4 text-left text-sm font-medium transition-all outline-none focus-visible:focus-ring hover:underline aria-disabled:pointer-events-none aria-disabled:opacity-50 **:data-[slot=accordion-trigger-icon]:ml-auto **:data-[slot=accordion-trigger-icon]:size-4 **:data-[slot=accordion-trigger-icon]:text-secondary"
@@ -58,8 +60,8 @@ function AccordionTrigger({
           remixicon="RiArrowUpSLine"
           className="pointer-events-none hidden shrink-0 group-aria-expanded/accordion-trigger:inline"
         />
-      </AccordionPrimitive.Trigger>
-    </AccordionPrimitive.Header>
+      </AccordionTriggerPrimitive>
+    </AccordionHeader>
   )
 }
 
@@ -67,15 +69,16 @@ function AccordionContent({
   className,
   children,
   ...props
-}: AccordionPrimitive.Panel.Props) {
+}: Omit<React.ComponentProps<typeof AccordionPanel>, "children"> & { children?: React.ReactNode }) {
   return (
-    <AccordionPrimitive.Panel
+    <AccordionPanel
       data-slot="accordion-content"
       className={cnState(
         typeof className === "function" ? className : undefined,
         "h-(--accordion-panel-height) overflow-hidden px-4 text-sm transition-[height] duration-medium-min ease-standard data-starting-style:h-0 data-ending-style:h-0"
       )}
       {...props}
+      render={renderSlot("div", "accordion-content", props)}
     >
       <div
         className={cn(
@@ -85,7 +88,7 @@ function AccordionContent({
       >
         {children}
       </div>
-    </AccordionPrimitive.Panel>
+    </AccordionPanel>
   )
 }
 

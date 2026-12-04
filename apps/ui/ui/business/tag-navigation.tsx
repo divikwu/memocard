@@ -1,6 +1,6 @@
 import { recoverableLazy } from "../components/recoverable-lazy";
 import { memo, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Collapsible } from "@base-ui/react/collapsible";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { useTagPreferences } from "../../src/hooks/use-tag-preferences";
 import { SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuBadge, useSidebar } from "../components/sidebar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../components/dropdown-menu";
@@ -26,11 +26,11 @@ export function TagNavigation({ vaultId, tags, selected, onSelect, onRename, pin
   const pinned = preferences.pinned.flatMap(path => byName.get(path) ?? []);
   const common = { preferences, selected, onSelect: select, onPin: pin, onEdit: edit };
   return <>
-    {pinned.length > 0 && <SidebarGroup className="ui-sidebar-tag-section"><Collapsible.Root defaultOpen><SidebarGroupLabel><Collapsible.Trigger className="ui-sidebar-section-toggle"><span>置顶标签</span><SidebarIcon name="right" className="text-secondary" /></Collapsible.Trigger></SidebarGroupLabel><Collapsible.Panel><nav aria-label="置顶标签" className="pt-1"><SidebarMenu>{pinned.map(tag => <TagNavigationRow key={tag.name} tag={tag} {...common} />)}</SidebarMenu></nav></Collapsible.Panel></Collapsible.Root></SidebarGroup>}
-    {!pinnedOnly && <SidebarGroup className="ui-sidebar-tag-section"><Collapsible.Root defaultOpen>
-      <SidebarGroupLabel><Collapsible.Trigger className="ui-sidebar-section-toggle"><span>标签</span><SidebarIcon name="right" className="text-secondary" /></Collapsible.Trigger></SidebarGroupLabel>
-      <Collapsible.Panel><nav aria-label="标签" className="pt-1"><SidebarMenu>{Array.from(byName.values(), tag => <TagNavigationRow key={tag.name} tag={tag} {...common} />)}{tags.length === 0 && <li className="px-2 py-2 text-xs text-secondary">添加标签后，会显示在这里。</li>}</SidebarMenu></nav></Collapsible.Panel>
-    </Collapsible.Root></SidebarGroup>}
+    {pinned.length > 0 && <SidebarGroup className="ui-sidebar-tag-section"><Collapsible defaultOpen><SidebarGroupLabel><CollapsibleTrigger className="ui-sidebar-section-toggle"><span>置顶标签</span><SidebarIcon name="right" className="text-secondary" /></CollapsibleTrigger></SidebarGroupLabel><CollapsiblePanel><nav aria-label="置顶标签" className="pt-1"><SidebarMenu>{pinned.map(tag => <TagNavigationRow key={tag.name} tag={tag} {...common} />)}</SidebarMenu></nav></CollapsiblePanel></Collapsible></SidebarGroup>}
+    {!pinnedOnly && <SidebarGroup className="ui-sidebar-tag-section"><Collapsible defaultOpen>
+      <SidebarGroupLabel><CollapsibleTrigger className="ui-sidebar-section-toggle"><span>标签</span><SidebarIcon name="right" className="text-secondary" /></CollapsibleTrigger></SidebarGroupLabel>
+      <CollapsiblePanel><nav aria-label="标签" className="pt-1"><SidebarMenu>{Array.from(byName.values(), tag => <TagNavigationRow key={tag.name} tag={tag} {...common} />)}{tags.length === 0 && <li className="px-2 py-2 text-xs text-secondary">添加标签后，会显示在这里。</li>}</SidebarMenu></nav></CollapsiblePanel>
+    </Collapsible></SidebarGroup>}
     {error && <p role="alert" className="px-2 text-sm text-error">{error}</p>}
     {editing && <Suspense fallback={null}><TagEditor path={editing.path} anchor={editing.anchor} icon={preferences.icons[editing.path] || ""} mobile={isMobile} onClose={() => setEditing(null)} onSave={(name, icon) => saveAppearance(editing.path, name, icon, onRename)} /></Suspense>}
   </>;
@@ -43,9 +43,8 @@ const TagNavigationRow = memo(function TagNavigationRowView({ tag: {name: path, 
   const [menuOpen, setMenuOpen] = useState(false);
   return <SidebarTreeItem className={menuOpen ? "ui-sidebar-tag-row-open" : undefined} label={path} icon={<TagIcon value={preferences.icons[path]} />} buttonProps={{ "aria-label": path, "aria-description": `${count} 条笔记`, onClick: () => onSelect(path) }} isActive={selected === path} accessories={<>
     <SidebarMenuBadge aria-hidden="true">{count}</SidebarMenuBadge>
-    {!isMobile && <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}><DropdownMenuTrigger render={<TreeMoreButton ref={anchor} className="ui-sidebar-tag-more" aria-label={`标签操作 ${path}`} />} /><DropdownMenuContent side="right" align="start" sideOffset={8} finalFocus={() => {
-      if (editing.current) { editing.current = false; if (anchor.current) onEdit(path, anchor.current); return false; }
-      return true;
-    }}><DropdownMenuItem onClick={() => onPin(path)}>{preferences.pinned.includes(path) ? "取消置顶" : "置顶标签"}</DropdownMenuItem><DropdownMenuItem onClick={() => { editing.current = true; }}>编辑名称/图标</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}
+    {!isMobile && <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen} onOpenChangeComplete={next => {
+      if (!next && editing.current) { editing.current = false; if (anchor.current) onEdit(path, anchor.current); }
+    }}><DropdownMenuTrigger render={<TreeMoreButton ref={anchor} className="ui-sidebar-tag-more" aria-label={`标签操作 ${path}`} />} /><DropdownMenuContent side="right" align="start" sideOffset={8}><DropdownMenuItem onSelect={() => onPin(path)}>{preferences.pinned.includes(path) ? "取消置顶" : "置顶标签"}</DropdownMenuItem><DropdownMenuItem onSelect={() => { editing.current = true; }}>编辑名称/图标</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}
   </>} />;
 });

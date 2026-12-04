@@ -5035,7 +5035,7 @@
       "property": "font-family",
       "expression": "getPreviewFont(choice.value).fontFamily",
       "source": "apps/ui/ui/web/NoteAppearanceMenu.tsx",
-      "scope": "line 18"
+      "scope": "line 23"
     },
     {
       "property": "font-family",
@@ -5117,7 +5117,7 @@
         },
         {
           "source": "apps/apple/Sources/IOSEditor.swift",
-          "line": 526
+          "line": 732
         },
         {
           "source": "apps/apple/Sources/NativeDesignedPanel.swift",
@@ -5231,7 +5231,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/NativeChrome.swift",
-          "line": 1249
+          "line": 1239
         }
       ]
     },
@@ -5255,7 +5255,7 @@
         },
         {
           "source": "apps/apple/Sources/IOSEditor.swift",
-          "line": 764
+          "line": 929
         }
       ]
     },
@@ -5299,7 +5299,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSEditor.swift",
-          "line": 752
+          "line": 917
         }
       ]
     },

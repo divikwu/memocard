@@ -1,5 +1,6 @@
 // Adapted from shadcn/ui base-luma (MIT); see design/licenses/shadcn-ui.txt and design/themes/ui-luma.sources.json.
-import { Button as ButtonPrimitive } from "@base-ui/react/button"
+import { renderSlot } from "./part-render"
+import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cnState } from "../lib/utils"
 
@@ -43,12 +44,13 @@ function Button({
   variant = "default",
   size = "default",
   ...props
-}: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
+}: Omit<React.ComponentProps<typeof ButtonPrimitive>, "children"> & { children?: React.ReactNode } & VariantProps<typeof buttonVariants>) {
   return (
     <ButtonPrimitive
       data-slot="button"
       className={cnState(className, buttonVariants({ variant, size }))}
       {...props}
+      render={renderSlot("button", "button", props)}
     />
   )
 }

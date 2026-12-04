@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent
 import { getMarkRange, useEditorState, type Editor } from '@tiptap/react';
 import { TextSelection, type SelectionBookmark, type Transaction } from '@tiptap/pm/state';
 import type { NotePage } from '@memocard/contracts';
-import { Popover } from '@base-ui/react/popover';
+import { Popover, PopoverClose, PopoverContent, PopoverTitle, PopoverTrigger } from '@ui-sdk/react/popover';
 import { request } from './bridge';
 import { externalUrl, internalTarget } from './urls';
 import { editRichStructure } from './rich-blocks';
@@ -12,7 +12,6 @@ const linkPlacement = {
   align: 'center',
   sideOffset: 6,
   collisionPadding: 12,
-  collisionAvoidance: { side: 'flip', align: 'shift', fallbackAxisSide: 'none' },
 } as const;
 
 type Properties = { value: string; existingLink: boolean; linkText?: string };
@@ -40,7 +39,7 @@ function markState(editor: Editor, name: string): boolean | 'mixed' {
   return marked ? plain ? 'mixed' : true : false;
 }
 export type RichFormatUI = {
-  PopoverPortal?: ComponentType<ComponentProps<typeof Popover.Portal>>;
+  ScopedPopoverContent?: ComponentType<ComponentProps<typeof PopoverContent>>;
   uiClassName?: string;
   icons: Record<'Link' | 'Highlighter' | 'MoreHorizontal' | 'Superscript' | 'Subscript' | 'Check' | 'Minus' | 'Code' | 'Bold' | 'Italic' | 'Strikethrough' | 'Unlink' | 'RemoveFormatting' | 'FileText' | 'Globe' | 'Copy' | 'Pencil' | 'X', import('./rich-editor-core').RichIcon>;
   Dialog: typeof import('@ui/components/dialog').Dialog;
@@ -51,7 +50,7 @@ export type RichFormatUI = {
   Input: ComponentType<ComponentProps<typeof import('@ui/components/input').Input>>;
   Button: ComponentType<Omit<ComponentProps<typeof import('@ui/components/button').Button>, 'render'>>;
 };
-export function createRichFormatTools({ PopoverPortal = Popover.Portal, uiClassName = '', icons, Dialog, DialogContent, DialogTitle, MobileDialogHeader, Toolbar = 'div', Input, Button }: RichFormatUI) {
+export function createRichFormatTools({ ScopedPopoverContent = PopoverContent, uiClassName = '', icons, Dialog, DialogContent, DialogTitle, MobileDialogHeader, Toolbar = 'div', Input, Button }: RichFormatUI) {
 const { Link, Highlighter, MoreHorizontal, Superscript, Subscript, Check, Minus, Code, Bold, Italic, Strikethrough, Unlink, RemoveFormatting, FileText, Globe, Copy, Pencil, X } = icons;
 return function RichFormatTools({ editor, mobile, onOpenLink, onError }: { editor: Editor; mobile: boolean; onOpenLink: (anchor: HTMLAnchorElement) => void; onError: (message: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -185,7 +184,7 @@ return function RichFormatTools({ editor, mobile, onOpenLink, onError }: { edito
     clearTimeout(hoverTimer.current);
     setHoverLink(null);
     setEditAnchor(anchor);
-    bookmark.current = editor.state.selection.getBookmark();
+    bookmark.current ??= editor.state.selection.getBookmark();
     const wiki = editor.isActive('wikiLink');
     const value = String(editor.getAttributes(wiki ? 'wikiLink' : 'link')[wiki ? 'target' : 'href'] ?? '');
     const { $from, from, to } = editor.state.selection;
@@ -217,7 +216,7 @@ return function RichFormatTools({ editor, mobile, onOpenLink, onError }: { edito
   }
   function close() { originalHoveredLink.current = null; restore(); setPropertiesOpen(false); bookmark.current = null; }
   function finishPropertyClose(next: boolean) { if (!next && !propertiesOpen) { setProperties(null); setEditAnchor(null); setError(''); } }
-  function dismissProperties(details: Pick<Popover.Root.ChangeEventDetails, 'reason' | 'cancel'>) {
+  function dismissProperties(details: { reason: string; cancel: () => void }) {
     const original = originalHoveredLink.current;
     const edited = original && properties && (properties.value.trim() !== original.value.trim() || properties.linkText !== original.linkText);
     if (edited && (details.reason === 'outside-press' || details.reason === 'focus-out')) {
@@ -359,13 +358,12 @@ return function RichFormatTools({ editor, mobile, onOpenLink, onError }: { edito
   </div>;
   const propertyCard = editAnchor ? ' rich-link-edit-card' : addingLink ? ' rich-link-add-card' : '';
   return <>
-    {linkPreviewOpen && hoverLink && hoveredAddress && <Popover.Root open onOpenChange={(next, details) => {
+    {linkPreviewOpen && hoverLink && hoveredAddress && <Popover open onOpenChange={(next, details) => {
       if (next) return;
       clearTimeout(hoverTimer.current);
       setHoverLink(null);
       if (details.reason === 'escape-key') editor.view.focus();
-    }}><PopoverPortal><Popover.Positioner anchor={hoverLink} {...linkPlacement} className="z-50">
-      <Popover.Popup ref={linkPopup} className={`rich-link-hover ${uiClassName}`} aria-label="链接操作" initialFocus={false} finalFocus={false}
+    }}><ScopedPopoverContent anchor={hoverLink ?? undefined} {...linkPlacement} ref={linkPopup} className={`rich-link-hover ${uiClassName}`} aria-label="链接操作" initialFocus="none" finalFocus="none"
         onPointerEnter={() => clearTimeout(hoverTimer.current)}
         onPointerLeave={event => {
           if (editorLink(event.relatedTarget) === hoverLink || linkPopup.current?.contains(document.activeElement)) return;
@@ -380,23 +378,22 @@ return function RichFormatTools({ editor, mobile, onOpenLink, onError }: { edito
         </Button>
         <Button variant="ghost" size="icon-sm" aria-label="编辑" title="编辑" onClick={() => editHoveredLink(hoverLink)}><Pencil aria-hidden="true" /></Button>
         <span className="sr-only" role="status">{copied ? '已复制链接' : ''}</span>
-      </Popover.Popup>
-    </Popover.Positioner></PopoverPortal></Popover.Root>}
+      </ScopedPopoverContent></Popover>}
     {hasTextSelection && !editAnchor && <Toolbar ref={toolbar} className={`rich-inline-tools ${uiClassName}`} style={{ top: position.top, left: position.left, visibility: position.visible ? 'visible' : 'hidden' }} role="toolbar" aria-label="文字格式" onKeyDown={event => { if (event.key === 'Escape' && !open && !properties) { event.preventDefault(); setPosition(current => ({ ...current, visible: false })); editor.view.focus(); }
       if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) { const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button')); const index = buttons.indexOf(document.activeElement as HTMLButtonElement); if (index >= 0) { event.preventDefault(); buttons[event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + (event.key === 'ArrowLeft' ? -1 : 1) + buttons.length) % buttons.length].focus(); } } }}>
       {formatButton(0, <Bold aria-hidden="true" />)}{formatButton(1, <Italic aria-hidden="true" />)}
       {!mobile && <>{formatButton(2, <Strikethrough aria-hidden="true" />)}{formatButton(3, <Code aria-hidden="true" />)}</>}
       <button aria-label="链接" data-ui-tooltip="编辑链接" aria-haspopup="dialog" aria-expanded={propertiesOpen} aria-description={state.link === 'mixed' ? '部分选中文字含有链接' : state.link ? '选中文字含有链接' : undefined} onMouseDown={event => event.preventDefault()} onClick={() => showLink()}><Link aria-hidden="true" /></button>
       {formatButton(4, <Highlighter aria-hidden="true" />)}
-      <Popover.Root open={!mobile && open} onOpenChange={next => { setOpen(next); if (next) { setProperties(null); setPropertiesOpen(false); bookmark.current = editor.state.selection.getBookmark(); } else if (!properties) { restore(); bookmark.current = null; } }}><Popover.Trigger aria-label="更多格式" data-ui-tooltip="更多格式" onClick={mobile ? () => { setProperties(null); setPropertiesOpen(false); bookmark.current = editor.state.selection.getBookmark(); setOpen(true); } : undefined}><MoreHorizontal aria-hidden="true" /></Popover.Trigger>
-        <PopoverPortal><Popover.Positioner align="end" sideOffset={8} collisionPadding={12} collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }} className="z-50"><Popover.Popup className={`rich-menu rich-format-menu ${uiClassName}`} aria-label="更多格式" finalFocus={properties ? false : () => editor.view.dom}>{more}</Popover.Popup></Popover.Positioner></PopoverPortal>
-      </Popover.Root>
+      <Popover open={!mobile && open} onOpenChange={next => { setOpen(next); if (next) { setProperties(null); setPropertiesOpen(false); bookmark.current = editor.state.selection.getBookmark(); } else if (!properties) { restore(); bookmark.current = null; } }}><PopoverTrigger aria-label="更多格式" data-ui-tooltip="更多格式" onClick={mobile ? () => { setProperties(null); setPropertiesOpen(false); bookmark.current = editor.state.selection.getBookmark(); setOpen(true); } : undefined}><MoreHorizontal aria-hidden="true" /></PopoverTrigger>
+        <ScopedPopoverContent align="end" sideOffset={8} collisionPadding={12} className={`rich-menu rich-format-menu ${uiClassName}`} aria-label="更多格式" finalFocus={properties ? "none" : () => editor.view.dom}>{more}</ScopedPopoverContent>
+      </Popover>
     </Toolbar>}
-    <Popover.Root open={!mobile && propertiesOpen} onOpenChange={(next, details) => { if (!next && propertiesOpen) dismissProperties(details); }} onOpenChangeComplete={finishPropertyClose}><PopoverPortal><Popover.Positioner anchor={editAnchor ?? toolbar} {...(editAnchor ? linkPlacement : { ...linkPlacement, align: 'start', sideOffset: 8 })} className="z-50"><Popover.Popup className={`rich-properties rich-link-popup ${uiClassName}${propertyCard}`} aria-label={propertyTitle} initialFocus={() => editAnchor ? propertyInput.current : titleInput.current ?? propertyInput.current} finalFocus={() => editor.view.dom}>
-      {addingLink || editAnchor ? <Popover.Title className="sr-only">{propertyTitle}</Popover.Title> : <div className="rich-format-header"><Popover.Title>{propertyTitle}</Popover.Title><Popover.Close aria-label="关闭弹窗" render={<Button variant="ghost" size="icon-sm" className="text-secondary" />}><X aria-hidden="true" /></Popover.Close></div>}
+    <Popover modal="trap-focus" open={!mobile && propertiesOpen} onOpenChange={(next, details) => { if (!next && propertiesOpen) dismissProperties(details); }} onOpenChangeComplete={finishPropertyClose}><ScopedPopoverContent anchor={editAnchor ?? toolbar.current ?? undefined} {...(editAnchor ? linkPlacement : { ...linkPlacement, align: 'start', sideOffset: 8 })} className={`rich-properties rich-link-popup ${uiClassName}${propertyCard}`} aria-label={propertyTitle} initialFocus={() => editAnchor ? propertyInput.current : titleInput.current ?? propertyInput.current} finalFocus="none">
+      {addingLink || editAnchor ? <PopoverTitle className="sr-only">{propertyTitle}</PopoverTitle> : <div className="rich-format-header"><PopoverTitle>{propertyTitle}</PopoverTitle><PopoverClose aria-label="关闭弹窗" render={<Button variant="ghost" size="icon-sm" className="text-secondary" />}><X aria-hidden="true" /></PopoverClose></div>}
       {fields}
       {footer}
-    </Popover.Popup></Popover.Positioner></PopoverPortal></Popover.Root>
+    </ScopedPopoverContent></Popover>
     <Dialog open={mobile && (open || propertiesOpen)} onOpenChangeComplete={finishPropertyClose} onOpenChange={(next, details) => { if (!next) { if (propertiesOpen) dismissProperties(details); else { setOpen(false); restore(); bookmark.current = null; } } }}><DialogContent aria-describedby={undefined} className={`rich-properties rich-format-sheet ${uiClassName}${propertyCard}`} showCloseButton={false} style={{ translate: 'none', bottom: `calc(${position.sheetBottom}px + env(safe-area-inset-bottom))`, maxHeight: position.sheetHeight }} initialFocus={properties ? () => titleInput.current ?? propertyInput.current : undefined} finalFocus={() => editor.view.dom}>
       {MobileDialogHeader ? <MobileDialogHeader title={properties ? propertyTitle : '更多格式'} onClose={() => { if (properties) close(); else { setOpen(false); restore(); bookmark.current = null; } }} /> : <div className="rich-format-header"><DialogTitle>{properties ? propertyTitle : '更多格式'}</DialogTitle><Button variant="ghost" size="icon-sm" aria-label="关闭弹窗" onClick={() => { if (properties) close(); else { setOpen(false); restore(); bookmark.current = null; } }}><X aria-hidden="true" /></Button></div>}
       {fields ?? more}

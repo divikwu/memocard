@@ -1,24 +1,24 @@
 import { useEffect, useState } from "react";
 import { Button } from "../components/button";
-import { Toaster, useToastManager, type ToastData } from "../components/toast";
+import { Toaster, useToastManager } from "../components/toast";
 
 function EditorLoadErrorNotice({ retry }: { retry: () => void }) {
-  const { add } = useToastManager<ToastData>();
+  const toast = useToastManager();
   const [dismissed, setDismissed] = useState(false);
   useEffect(() => {
-    add({
+    toast({
       id: "editor-load-error",
       title: "笔记编辑器加载失败",
       description: "如果重试后仍无法打开，请刷新当前页面。",
-      timeout: 0,
-      actionProps: { children: "重试加载", onClick: retry },
-      data: { secondaryActionProps: { children: "刷新页面", onClick: () => window.location.reload() } },
-      onClose: () => setDismissed(true),
+      duration: Infinity,
+      action: { label: "重试加载", onAction: retry },
+      cancel: { label: "刷新页面", onCancel: () => window.location.reload() },
+      onDismiss: () => setDismissed(true),
     });
-  }, [add, retry]);
+  }, [toast, retry]);
   return dismissed ? <Button variant="outline" size="sm" onClick={retry}>重试加载编辑器</Button> : null;
 }
 
 export default function EditorLoadErrorToast({ retry }: { retry: () => void }) {
-  return <Toaster limit={1}><EditorLoadErrorNotice retry={retry} /></Toaster>;
+  return <Toaster><EditorLoadErrorNotice retry={retry} /></Toaster>;
 }

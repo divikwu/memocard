@@ -1,6 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
-import { Collapsible } from "@base-ui/react/collapsible";
-import { useRender } from "@base-ui/react/use-render";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
+import { renderElement, type RenderProp } from "@ui-sdk/react/primitive";
 import { SidebarMenuButton, SidebarMenuItem, SidebarMenuSubButton, SidebarMenuSubItem } from "../components/sidebar";
 import { Button } from "../components/button";
 import { cn } from "../lib/utils";
@@ -20,12 +20,8 @@ export type SidebarTreeItemProps = {
   children?: ReactNode;
 };
 
-export function TreeRow({ render, className, ...props }: useRender.ComponentProps<"div">) {
-  return useRender({
-    defaultTagName: "div",
-    render,
-    props: { ...props, className: cn("min-h-element-sm rounded-element", className) },
-  });
+export function TreeRow({ render, className, ...props }: (React.ComponentProps<"div"> & { render?: RenderProp })) {
+  return renderElement("div", { ...props, className: cn("min-h-element-sm rounded-element", className) }, render);
 }
 
 export function TreeToggleButton({ className, ...props }: ComponentProps<typeof Button>) {
@@ -45,18 +41,18 @@ export function SidebarTreeItem({ label, className, icon, buttonProps, isActive,
   const MenuButton = nested ? SidebarMenuSubButton : SidebarMenuButton;
   const { className: buttonClassName, ...button } = buttonProps;
   return <Item className="w-full min-w-0">
-    <Collapsible.Root defaultOpen={defaultOpen} className="w-full min-w-0">
+    <Collapsible defaultOpen={defaultOpen} className="w-full min-w-0">
       <TreeRow className={cn("ui-sidebar-tree-row group/tree-row relative min-w-0", className)}>
         <MenuButton isActive={isActive} aria-current={isActive ? "page" : undefined} className={cn("ui-sidebar-row w-full translate-x-0", buttonClassName)} render={<button type="button" {...button} />}>
           <span aria-hidden="true" className={cn("ui-sidebar-row-icon flex size-4 shrink-0 items-center justify-center", children && "ui-sidebar-branch-icon", typeof icon === "string" && "ui-sidebar-emoji")}>{icon}</span>
           <span className="min-w-0 flex-1 truncate">{label}</span>
         </MenuButton>
-        {children && <Collapsible.Trigger render={<TreeToggleButton className="ui-sidebar-tree-toggle" aria-label={toggleLabel ?? `展开或收起 ${label}`} disabled={button.disabled} />} />}
+        {children && <CollapsibleTrigger render={<TreeToggleButton className="ui-sidebar-tree-toggle" aria-label={toggleLabel ?? `展开或收起 ${label}`} disabled={button.disabled} />} />}
         <div className="ui-sidebar-row-actions absolute inset-y-0 right-1 flex items-center gap-0.5">
           {accessories}
         </div>
       </TreeRow>
-      {children && <Collapsible.Panel className="ui-sidebar-tree-panel">{children}</Collapsible.Panel>}
-    </Collapsible.Root>
+      {children && <CollapsiblePanel className="ui-sidebar-tree-panel">{children}</CollapsiblePanel>}
+    </Collapsible>
   </Item>;
 }

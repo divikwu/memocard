@@ -80,7 +80,7 @@ export function NoteSearchDialog({ open, onOpenChange, vaultName, available, ret
   });
   if(isIOSNative)return null;
   return <Dialog open={open} onOpenChange={onOpenChange}>
-    <SearchContent {...(isMobile ? {side:"bottom" as const,swipeToClose:true} : {})} initialFocus={input} finalFocus={() => preserveSession ? false : returnFocus.current?.isConnected ? returnFocus.current : document.querySelector<HTMLElement>('main header button') ?? false} style={isMobile ? mobileViewport ?? undefined : undefined} showCloseButton={false} className={isMobile ? "ui-note-search-sheet gap-4 overflow-hidden" : "ui-note-search-dialog flex flex-col gap-0 overflow-hidden rounded-card border bg-surface p-0 ring-0 dark:ring-0"}>
+    <SearchContent {...(isMobile ? {side:"bottom" as const,swipeToClose:true} : {})} initialFocus={() => input.current} finalFocus={preserveSession ? "none" : () =>  returnFocus.current?.isConnected ? returnFocus.current : document.querySelector<HTMLElement>('main header button') ?? null} style={isMobile ? mobileViewport ?? undefined : undefined} showCloseButton={false} className={isMobile ? "ui-note-search-sheet gap-4 overflow-hidden" : "ui-note-search-dialog flex flex-col gap-0 overflow-hidden rounded-card border bg-surface p-0 ring-0 dark:ring-0"}>
       {isMobile ? <SheetHeader className="flex-row shrink-0 items-center justify-between p-0"><SheetTitle className="font-sans font-semibold">搜索笔记</SheetTitle><SheetCloseButton aria-label="退出搜索" /></SheetHeader> : <DialogTitle className="sr-only">搜索笔记</DialogTitle>}
       <DialogDescription className="sr-only">搜索当前笔记库的{searchableFields}。{isMobile ? "选择结果打开。查看笔记后可返回搜索。" : "用上下方向键选择，回车打开，Escape 关闭。"}</DialogDescription>
       <search aria-label="全局搜索" className="ui-note-search-field flex shrink-0 items-center gap-3 border-b border-divider px-4 py-2">
@@ -119,7 +119,11 @@ export function NoteSearchDialog({ open, onOpenChange, vaultName, available, ret
               </div>)}
             </div>
             {error && <div role="alert" className="space-y-2 px-3 py-4 text-sm"><p className="text-error">{error}</p><Button variant="outline" size="sm" className="ui-note-search-control" onClick={() => void retrySearch()}>重试</Button></div>}
-            {!loading && page?.nextCursor && !error && <div className="p-3 text-center"><Button variant="ghost" size="sm" className="ui-note-search-control" disabled={paging} onClick={() => void loadMore()}>{paging ? "正在加载…" : "加载更多结果"}</Button></div>}
+            {!loading && page?.nextCursor && !error && <div className="p-3 text-center"><Button variant="ghost" size="sm" className="ui-note-search-control" disabled={paging} onClick={event => {
+              // Keep focus in the dialog when the last page removes this button.
+              if (event.currentTarget === document.activeElement) event.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
+              void loadMore();
+            }}>{paging ? "正在加载…" : "加载更多结果"}</Button></div>}
             {!loading && page && !page.coverage.complete && <p className="px-3 py-3 text-xs text-secondary">部分文件尚未读入，搜索结果可能不完整。</p>}
           </div>
         </div>

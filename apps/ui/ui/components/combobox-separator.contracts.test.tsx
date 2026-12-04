@@ -59,7 +59,7 @@ it("names selected chips and removes only the chosen value", async () => {
   const user = userEvent.setup();
   const change = vi.fn();
   const fonts = ["Noto Sans", "Noto Serif"];
-  render(<Combobox multiple items={fonts} defaultValue={fonts} onValueChange={change}><ComboboxChips><ComboboxValue>{(values: string[]) => values.map(font => <ComboboxChip key={font}>{font}</ComboboxChip>)}</ComboboxValue><ComboboxChipsInput aria-label="字体" /></ComboboxChips></Combobox>);
+  render(<Combobox multiple items={fonts} defaultValue={fonts} onValueChange={change}><ComboboxChips><ComboboxValue>{({ labels }) => labels.map(font => <ComboboxChip key={font} value={font}>{font}</ComboboxChip>)}</ComboboxValue><ComboboxChipsInput aria-label="字体" /></ComboboxChips></Combobox>);
   expect(screen.getByRole("button", { name: "移除 Noto Serif" })).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "移除 Noto Sans" }));
   expect(change.mock.calls.at(-1)?.[0]).toEqual(["Noto Serif"]);
@@ -71,7 +71,7 @@ it("provides a fallback for complex chip content and permits a specific remove n
   const user = userEvent.setup();
   const change = vi.fn();
   const fonts = ["Noto Sans", "Noto Serif"];
-  render(<Combobox multiple items={fonts} defaultValue={fonts} onValueChange={change}><ComboboxChips><ComboboxValue>{(values: string[]) => values.map(font => <ComboboxChip key={font} removeAriaLabel={font === "Noto Serif" ? "Remove serif font" : undefined}><span>{font}</span></ComboboxChip>)}</ComboboxValue><ComboboxChipsInput aria-label="字体" /></ComboboxChips></Combobox>);
+  render(<Combobox multiple items={fonts} defaultValue={fonts} onValueChange={change}><ComboboxChips><ComboboxValue>{({ labels }) => labels.map(font => <ComboboxChip key={font} value={font} removeAriaLabel={font === "Noto Serif" ? "Remove serif font" : undefined}><span>{font}</span></ComboboxChip>)}</ComboboxValue><ComboboxChipsInput aria-label="字体" /></ComboboxChips></Combobox>);
   expect(screen.getByRole("button", { name: "移除选项" })).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Remove serif font" }));
   expect(change.mock.calls.at(-1)?.[0]).toEqual(["Noto Sans"]);
