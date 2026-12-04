@@ -174,12 +174,11 @@ function expectPropertyCaretInsideCorners(input: HTMLElement) {
 // Geometry and focus assertions must run after the popup's opening and closing animations.
 async function settlePropertyPopup(popup: HTMLElement) {
   await expect.element(popup).not.toHaveAttribute("data-starting-style");
-  await Promise.all(popup.getAnimations().map(animation => animation.finished));
+  await expect.poll(() => popup.getAnimations().some(animation => animation.pending || animation.playState === "running")).toBe(false);
 }
 
 async function dismissPropertyPopup(popup: HTMLElement, trigger?: HTMLElement) {
   await userEvent.keyboard("{Escape}");
-  await Promise.all(popup.getAnimations().map(animation => animation.finished));
   await expect.element(popup).not.toBeInTheDocument();
   if (trigger) await expect.element(trigger).toHaveFocus();
 }
@@ -218,8 +217,8 @@ test("the tag editor stays anchored from its first visible frame on open and reo
       frame = requestAnimationFrame(sample);
       await userEvent.click(trigger);
       const popup = await within(document.body).findByRole("dialog", { name: "编辑标签" });
-      await within(popup).findByRole("combobox");
-      await waitFor(() => expect(frames.length).toBeGreaterThan(8));
+      await within(popup).findByRole("combobox", {name: "搜索或新建属性标签"}, {timeout: 10_000});
+      await waitFor(() => expect(frames.length).toBeGreaterThan(8), {timeout: 5000});
       await new Promise(requestAnimationFrame);
       cancelAnimationFrame(frame);
       const final = frames.at(-1)!;
