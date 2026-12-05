@@ -142,8 +142,12 @@ test("minimal theme aligns visible page titles with the all-notes heading", asyn
       await commands.pressLeftMouseButton();
       try {
         expect(button.matches(":active")).toBe(true);
-        await waitForAnimations(button);
-        return { hover, pressed: style() };
+        const pressed = await waitFor(() => {
+          const feedback = style();
+          expect(feedback.translate).toBe("0px 1px");
+          return feedback;
+        });
+        return { hover, pressed };
       } finally {
         await userEvent.unhover(button);
         await commands.releaseLeftMouseButton();
@@ -152,7 +156,6 @@ test("minimal theme aligns visible page titles with the all-notes heading", asyn
     };
     await commands.setReducedMotion("no-preference");
     const tabFeedback = await measureFeedback(canvas.getByRole("tab", { name: "全部类型" }));
-    expect(tabFeedback.pressed.translate).toBe("0px 1px");
     expect(parseFloat(tabFeedback.pressed.transitionDuration)).toBeGreaterThan(0);
     await commands.setReducedMotion("reduce");
     const activeTab = within(navigation).getByRole("button", { name: "笔记" });
