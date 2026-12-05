@@ -280,16 +280,19 @@ test('refresh and layout switches keep the note toolbar and first row in place',
             await page.getByRole('menuitemradio', { name: layout === 'cards' ? '卡片' : '列表', exact: true }).click();
           } else await page.getByRole('button', { name: layout === 'cards' ? '卡片布局' : '列表布局', exact: true }).click();
         };
-        const measure = (layout, loading) => page.locator(`.ui-note-collection[data-layout=${layout}] ${loading ? '[data-slot=collection-skeleton]' : 'ul.ui-note-items'}`).evaluate((items, loading) => {
-          const scroller = items.closest('.web-app-scroll');
-          const toolbar = items.closest('.ui-note-collection').querySelector('.ui-note-toolbar');
+        const measure = async (layout, loading) => (await page.waitForFunction(({ layout, loading }) => {
+          const collection = document.querySelector(`.web-app-scroll .ui-note-collection[data-layout=${layout}]`);
+          const items = collection?.querySelector(loading ? '[data-slot=collection-skeleton]' : 'ul.ui-note-items');
+          if (!items?.firstElementChild) return false;
+          const scroller = collection.closest('.web-app-scroll');
+          const toolbar = collection.querySelector('.ui-note-toolbar');
           const rect = element => {
             const { x, y, width, height } = element.getBoundingClientRect();
             return [x, y, width, height];
           };
           return { toolbar: rect(toolbar), first: rect(items.firstElementChild), scroll: scroller.scrollTop,
             excess: loading ? scroller.scrollHeight - scroller.clientHeight : 0 };
-        }, loading);
+        }, { layout, loading })).jsonValue();
         for (const view of ['home', 'notes']) {
           await page.goto(baseURL + '/#/' + view);
           await page.locator('ul.ui-note-items').waitFor();

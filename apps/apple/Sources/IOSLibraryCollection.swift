@@ -1,15 +1,22 @@
 import SwiftUI
 import UIKit
 
+// A filtered collection can keep a hidden and a visible cell for the same note.
+struct IOSLibraryTransitionSource: Hashable {
+    let noteID: String
+    let cellID: ObjectIdentifier?
+}
+
 @MainActor @Observable
 final class IOSLibraryCardState {
     static let minimumCoverHeightRatio: CGFloat = 9.0 / 16
     var slide = 0
-    private(set) var visible = false
+    private(set) weak var displayedCell: UICollectionViewCell?
+    var displayedCellID: ObjectIdentifier? { displayedCell.map(ObjectIdentifier.init) }
+    var visible: Bool { displayedCell != nil }
     private(set) var coverHeightRatio: CGFloat?
     @ObservationIgnored private var coverSizeRevision: Int?
     @ObservationIgnored private var coverSizeTask: Task<Void, Never>?
-    @ObservationIgnored private weak var displayedCell: UICollectionViewCell?
     @ObservationIgnored private var images: [String] = []
     @ObservationIgnored private(set) var path: String?
     @ObservationIgnored private(set) var contentHash: String?
@@ -55,13 +62,10 @@ final class IOSLibraryCardState {
 
     func display(in cell: UICollectionViewCell) {
         displayedCell = cell
-        visible = true
     }
 
     func endDisplay(in cell: UICollectionViewCell) {
-        guard displayedCell === cell else { return }
-        displayedCell = nil
-        visible = false
+        if displayedCell === cell { displayedCell = nil }
     }
 }
 
@@ -529,6 +533,7 @@ struct IOSLibraryCollection<Header: View, Footer: View>: UIViewRepresentable {
 
         func makeCollection() -> IOSLibraryCollectionView {
             let view = IOSLibraryCollectionView(frame: .zero, collectionViewLayout: layout)
+            view.hideScrollIndicators()
             view.backgroundColor = .clear
             view.contentInsetAdjustmentBehavior = .never
             if #available(iOS 26.0, *), UIDevice.current.userInterfaceIdiom == .phone {
@@ -596,18 +601,18 @@ struct IOSLibraryCollection<Header: View, Footer: View>: UIViewRepresentable {
             }
             let contentWidth = parent.width - 2 * IOSLibraryView.pageMargin
             let width = parent.mode.itemWidth(in: contentWidth, listInset: parent.listInset)
+            let source = IOSLibraryTransitionSource(noteID: id, cellID: ObjectIdentifier(cell))
             cell.contentConfiguration = UIHostingConfiguration {
                 let item = Group {
                     if parent.mode == .list {
-                        IOSNoteRow(host: parent.host, note: note, wide: contentWidth >= 768, width: width,
-                                   listInset: parent.listInset)
+                        IOSNoteRow(host: parent.host, note: note, cardState: state, wide: contentWidth >= 768, width: width)
                     } else {
                         IOSNoteCard(host: parent.host, note: note, imageRevision: parent.host.revision,
                                     adaptiveWidth: parent.mode.fixedSquares ? nil : width, cardState: state)
                     }
                 }.id(id)
                 if #available(iOS 18, *) {
-                    item.matchedTransitionSource(id: id, in: parent.noteTransition)
+                    item.matchedTransitionSource(id: source, in: parent.noteTransition)
                 } else {
                     item
                 }

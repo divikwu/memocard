@@ -283,6 +283,7 @@ private struct NativeMainChrome: View {
     @ObservedObject var host: NativeHost
     @State private var captureOnScreen = false
     @Namespace private var noteTransition
+    @State private var notePath: [IOSLibraryEditorRoute] = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var settingsState: NativeSurfaceState
     @ObservedObject private var chromeState: NativeSurfaceState
@@ -332,7 +333,10 @@ private struct NativeMainChrome: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: Binding(get: { notePath }, set: { path in
+            notePath = path
+            if path.isEmpty { host.dismissLibraryEditor() }
+        })) {
             ZStack {
                 documentContent()
                     .modifier(NativePhoneScrollEdges(enabled: usesBottomNavigation && extendsUnderBars))
@@ -340,7 +344,7 @@ private struct NativeMainChrome: View {
                     .accessibilityHidden(settingsState.surface != nil)
                     .allowsHitTesting(settingsState.surface == nil)
                 if let settings = settingsState.surface {
-                    NativeSettingsPage(surface: settings, card: host.appearance.card) { action, value in
+                    NativeSettingsPage(surface: settings) { action, value in
                         host.nativeAction(settings, action, value: value)
                     }
                 }
@@ -479,17 +483,20 @@ private struct NativeMainChrome: View {
                 })
                 // A floating panel owns its keyboard inset through the end of dismissal.
                 .ignoresSafeArea(search != nil || capture != nil || captureOnScreen ? .all : .container, edges: tabs.isEmpty ? [] : .bottom)
-                .navigationDestination(item: Binding(get: { host.libraryEditor }, set: { route in
-                    if route == nil { host.dismissLibraryEditor() }
-                })) { route in
+                .navigationDestination(for: IOSLibraryEditorRoute.self) { route in
                     let screen = IOSLibraryEditorScreen(host: host, route: route, background: pageBackground)
                     if #available(iOS 18, *), !reduceMotion {
                         screen
-                            .navigationTransition(.zoom(sourceID: route.noteID, in: noteTransition))
+                            .navigationTransition(.zoom(sourceID: route.transitionSource, in: noteTransition))
                     } else {
                         screen
                     }
                 }
+        }
+        .onChange(of: host.libraryEditor, initial: true) { _, route in
+            let path = route.map { [$0] } ?? []
+            guard notePath != path else { return }
+            notePath = path
         }
         .accessibilityHidden(search != nil || capture != nil || captureOnScreen || presentation.value.navigationOpen)
         .preferredColorScheme(chrome?.theme == "dark" ? .dark : chrome?.theme == "light" ? .light : nil)
@@ -512,6 +519,7 @@ private struct NativeMainChrome: View {
         .fileImporter(isPresented: Binding(get: { host.showPicker && sheet == nil && capture == nil }, set: { host.showPicker = $0 }), allowedContentTypes: host.pickerTypes) { host.finishPicker($0) }
         .environment(\.iosAppearance, host.appearance)
         .modifier(IOSProductText())
+        .scrollIndicators(.never)
     }
 
     private var pageBackground: Color {
@@ -562,11 +570,12 @@ private struct IOSLibraryEditorScreen: View {
     let background: Color
     @State private var attempt = 0
     @State private var failure: String?
+    @State private var detailExpanded = false
 
     var body: some View {
         let session = host.libraryEditor === route ? host.editor ?? route.session : route.session
-        return IOSEditor(host: host, session: session, showsBackButton: true) {
-            if let failure {
+        return IOSEditor(host: host, session: detailExpanded ? session : nil, showsBackButton: true) {
+            if detailExpanded, let failure {
                 VStack(spacing: 12) {
                     Text(failure).foregroundStyle(host.appearance.secondaryText)
                     Button("重试") {
@@ -577,11 +586,18 @@ private struct IOSLibraryEditorScreen: View {
                 .multilineTextAlignment(.center)
                 .padding(24)
             } else {
-                IOSNoteLoadingSkeleton(appearance: host.appearance, showsImage: route.showsImagePlaceholder)
+                IOSNoteOpeningPreview(host: host, route: route, showsBodySkeleton: detailExpanded)
             }
         }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(background.ignoresSafeArea())
+            .background {
+                if !detailExpanded {
+                    NoteOpeningAppearance(source: route.cardState.displayedCell) { detailExpanded = true }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
             .tint(host.appearance.tint)
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
@@ -591,10 +607,65 @@ private struct IOSLibraryEditorScreen: View {
             } message: {
                 Text(host.problem ?? "")
             }
-            .task(id: attempt) {
+            .task(id: [attempt, host.revision]) {
                 do { try await host.loadLibraryEditor(route) }
                 catch { failure = error.localizedDescription }
             }
+    }
+}
+
+// UIKit lays out the destination at full size before the zoom. The source card's
+// presentation frame still tracks the visible motion until the list settles.
+private struct NoteOpeningAppearance: UIViewControllerRepresentable {
+    let source: UICollectionViewCell?
+    let onExpanded: () -> Void
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.source = source
+        controller.onExpanded = onExpanded
+    }
+    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) { controller.stopObserving() }
+
+    final class Controller: UIViewController {
+        weak var source: UICollectionViewCell?
+        var onExpanded: (() -> Void)?
+        private var displayLink: CADisplayLink?
+        private var sawMotion = false
+
+        override func viewIsAppearing(_ animated: Bool) {
+            super.viewIsAppearing(animated)
+            guard source != nil, displayLink == nil, transitionCoordinator?.isAnimated == true || animated else { return }
+            let link = CADisplayLink(target: self, selector: #selector(checkFrame))
+            displayLink = link
+            link.add(to: .main, forMode: .common)
+        }
+
+        @objc private func checkFrame() {
+            guard let source, let window = source.window, let visible = source.layer.presentation(),
+                  let screen = window.layer.presentation() else { return }
+            let current = visible.convert(visible.bounds, to: screen)
+            let target = source.convert(source.bounds, to: window)
+            let distance = max(abs(current.minX - target.minX), abs(current.maxX - target.maxX),
+                               abs(current.minY - target.minY), abs(current.maxY - target.maxY))
+            if distance > 1 { sawMotion = true }
+            else if sawMotion { finish() }
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            finish()
+        }
+
+        private func finish() {
+            stopObserving()
+            onExpanded?()
+        }
+
+        func stopObserving() {
+            displayLink?.invalidate()
+            displayLink = nil
+        }
     }
 }
 

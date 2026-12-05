@@ -2,9 +2,9 @@ import type { CardPreviewProperties, NoteProperty } from '@memocard/contracts';
 import type { BrowserDirectoryHandle, ParsedBrowserNote } from './browser-files';
 import { readProperties } from './note-properties';
 import { convertedProperty, groupProperties, inheritedProperties, parsePropertyDefinitions, propertyDefinitionPath } from './property-definitions';
-import { renameSource } from './browser-rename';
+import { renameSource } from './browser-transaction-files';
 import { isPropertyVisible, orderProperties } from './property-layout';
-import { propertyLayoutOperation } from './browser-property-layout';
+import { readPropertyLayout } from './browser-property-layout-read';
 
 // The scan replaces parsed notes on a new hash; entries are released with that snapshot.
 const parsedProperties = new WeakMap<ParsedBrowserNote, ReturnType<typeof readProperties>>();
@@ -26,7 +26,7 @@ export async function cardPreviewProperties(root:BrowserDirectoryHandle, compati
 
   const metadata = await Promise.all([
     renameSource(root,propertyDefinitionPath,compatible).then(value => parsePropertyDefinitions(value ?? '')),
-    propertyLayoutOperation('getPropertyLayout',{},root,active),
+    readPropertyLayout(root,active),
   ]);
   const [config, layout] = metadata;
   const names = new Set(selected.flatMap(item => properties(item).map(property => property.name)));

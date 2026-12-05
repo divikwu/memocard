@@ -294,9 +294,28 @@ final class SidebarPerformanceTests: XCTestCase {
         app.buttons["tab-search"].tap()
         let groups = app.staticTexts.matching(NSPredicate(format: "label IN %@", ["今天", "昨天", "过去 7 天", "更早"]))
         XCTAssertTrue(groups.firstMatch.waitForExistence(timeout: 5))
+        let results = app.scrollViews["search-results"]
         let query = app.textFields["搜索笔记或标签"]
+        func checkResultInsets() {
+            XCTAssertEqual(results.frame.minX - app.frame.minX, 8, accuracy: 1)
+            XCTAssertEqual(app.frame.maxX - results.frame.maxX, 8, accuracy: 1)
+            if phone { XCTAssertGreaterThanOrEqual(results.frame.maxY, query.frame.maxY) }
+        }
+        checkResultInsets()
+        XCTAssertGreaterThanOrEqual(results.buttons.firstMatch.frame.height, 44)
+        keepScreenshot("搜索 · 最近搜索")
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists {
+            app.buttons["收起键盘"].tap()
+            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(query.isHittable)
+            checkResultInsets()
+            keepScreenshot("搜索 · 键盘收起")
+        }
         query.tap(); query.typeText("missing-note-empty-qa")
         XCTAssertTrue(app.staticTexts["没有找到相关笔记或标签"].waitForExistence(timeout: 5))
+        checkResultInsets()
+        keepScreenshot("搜索 · 无结果")
         let clear = app.buttons["清除搜索"]
         XCTAssertEqual(clear.frame.width, 44, accuracy: 1)
         XCTAssertEqual(clear.frame.height, 44, accuracy: 1)
@@ -308,6 +327,10 @@ final class SidebarPerformanceTests: XCTestCase {
         XCTAssertTrue(result.waitForExistence(timeout: 6))
         XCTAssertTrue(result.isSelected)
         XCTAssertFalse(groups.firstMatch.exists)
+        checkResultInsets()
+        XCTAssertGreaterThanOrEqual(result.frame.height, 44)
+        XCTAssertEqual(result.frame.minY - results.frame.minY, 12, accuracy: 1)
+        keepScreenshot("搜索 · 有结果")
         result.tap()
         XCTAssertTrue(app.textViews["editor-body"].waitForExistence(timeout: 5))
     }
@@ -440,6 +463,44 @@ final class SidebarPerformanceTests: XCTestCase {
 
     func testHomeAndNotesRestoreIndependentScrollPositions() throws {
         try checkTabScrollPositions(layout: "cards", adaptive: true)
+    }
+
+    func testReturningFromDetailKeepsLibraryReadingPosition() throws {
+        try XCTSkipUnless(phone, "Uses the iPhone collection and detail navigation bars.")
+        app.launchArguments = ["-ios.collection.layout", "cards", "-ios.collection.gridColumns", "2",
+                               "-ios.collection.adaptiveGridHeight", "YES"]
+        launchToNavigation()
+        let collection = app.collectionViews["library-collection"]
+        let cards = collection.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-note-"))
+        let title = app.descendants(matching: .any)["editor-title"].firstMatch
+        let barButtons = app.navigationBars.buttons
+        XCTAssertTrue(cards.firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8))
+
+        func checkRoundTrip() throws {
+            let card = try XCTUnwrap(cards.allElementsBoundByIndex.first {
+                $0.isHittable && $0.frame.midY > app.frame.height * 0.28 && $0.frame.midY < app.frame.height * 0.75
+            })
+            let visible = cards.allElementsBoundByIndex.filter(\.isHittable).map { ($0.identifier, $0.frame) }
+            card.tap()
+            XCTAssertTrue(title.waitForExistence(timeout: 8))
+            XCTAssertTrue(barButtons["页面操作"].isHittable)
+            barButtons["返回"].tap()
+            XCTAssertTrue(title.waitForNonExistence(timeout: 8))
+            XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            for (id, frame) in visible {
+                let restored = cards.matching(identifier: id).firstMatch
+                XCTAssertTrue(restored.exists, id)
+                XCTAssertEqual(restored.frame.minY, frame.minY, accuracy: 2, id)
+            }
+        }
+
+        try checkRoundTrip()
+        collection.swipeUp(velocity: .slow)
+        try checkRoundTrip()
+        app.buttons["tab-notes"].tap()
+        XCTAssertTrue(cards.firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        collection.swipeUp(velocity: .slow)
+        try checkRoundTrip()
     }
 
     func testAdaptiveWaterfallFlingPerformance() throws {
@@ -830,6 +891,8 @@ final class SidebarPerformanceTests: XCTestCase {
 
         let editor = app.descendants(matching: .any)["editor-title"].firstMatch
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        let detailPhoto = app.buttons.matching(NSPredicate(format: "label == %@ AND value == %@", "预览图片", secondPhoto)).firstMatch
+        XCTAssertTrue(detailPhoto.waitForExistence(timeout: 5))
         app.buttons["返回"].tap()
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         XCTAssertTrue(card.isHittable)
@@ -4017,6 +4080,12 @@ final class SidebarPerformanceTests: XCTestCase {
             app.buttons[label].tap()
             XCTAssertTrue(theme.waitForExistence(timeout: 5))
             XCTAssertTrue(theme.label.contains(label) || (theme.value as? String)?.contains(label) == true)
+        }
+        let radius = app.buttons["settings-radius"]
+        for label in ["无圆角", "默认 · 8 pt"] {
+            radius.tap()
+            app.buttons[label].tap()
+            XCTAssertEqual(radius.value as? String, label)
         }
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "原生设置"

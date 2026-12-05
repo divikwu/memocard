@@ -229,6 +229,7 @@ private struct FormatChoicesTable: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> Table {
         let table = Table(frame: .zero, style: .plain)
+        table.hideScrollIndicators()
         table.register(UITableViewCell.self, forCellReuseIdentifier: "format")
         table.dataSource = context.coordinator
         table.delegate = context.coordinator

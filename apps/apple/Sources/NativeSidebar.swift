@@ -73,6 +73,7 @@ struct NativeNavigationSidebar: View {
             }
             ScrollView { VStack(spacing: 0) { header; pinnedTags } }
         }
+        .scrollIndicators(.never)
         .modifier(IOSProductText()).foregroundStyle(color("sidebar-foreground"))
         .background(color("sidebar").ignoresSafeArea())
         .onReceive(host.$appearance) { theme = $0 }

@@ -7,8 +7,8 @@ struct IOSCornerRadii {
     let element: CGFloat
     var compact: CGFloat { element * 0.5 }
     var inner: CGFloat { element * 0.6 }
-    var card: CGFloat { element * 2.5 }
-    var page: CGFloat { element * 2.6 }
+    var card: CGFloat { element * 2 }
+    var page: CGFloat { card }
 }
 
 struct IOSThemeSurfaces {

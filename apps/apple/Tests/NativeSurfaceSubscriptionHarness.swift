@@ -99,6 +99,7 @@ enum NativeSurfaceSubscriptionProbe {
         print("NATIVE_SURFACE_PROBE_STAGE publishers-complete")
         #if !SURFACE_SUBSCRIPTION_BASELINE
         verifyCollectionUpdates()
+        verifyFilteredCardTransitionSource()
         verifyBodySourceEdits()
         verifyPhotoNoteGallery()
         guard try! await verifyBodyFocusScheduling() else { return false }
@@ -295,7 +296,7 @@ enum NativeSurfaceSubscriptionProbe {
 
         vault.startupReconciliation = Task { try await Task.sleep(for: .milliseconds(700)); return status }
         host.selectNoteType("images")
-        host.openLibraryNote(host.result.notes[0])
+        host.openLibraryNote(host.result.notes[0], from: IOSLibraryCardState())
         guard host.isAwaitingCollectionData, !host.collectionMatchesSelection, host.result.notes.count == 120,
               host.libraryEditor == nil,
               await waitForUI("image results", until: { !host.loading && host.collectionMatchesSelection }),
@@ -320,7 +321,8 @@ enum NativeSurfaceSubscriptionProbe {
         vault.startupReconciliation = nil
         host.retryCollection()
         guard await waitForUI("retry selection", until: { !host.loading && host.result.notes.count == 50 }) else { return false }
-        guard try await verifyStartupDraft(in: vault, id: host.result.notes[0].id) else { return false }
+        guard try await verifyLibraryReopen(host, note: host.result.notes[0]),
+              try await verifyStartupDraft(in: vault, id: host.result.notes[0].id) else { return false }
         vault.startupReconciliation = Task { throw CocoaError(.fileReadNoPermission) }
         await host.loadNotes(more: true)
         guard host.collectionFailure?.operation == .more, host.result.notes.count == 50, host.collectionMatchesSelection else { return false }
@@ -386,6 +388,7 @@ enum NativeSurfaceSubscriptionProbe {
               relaunched.result.notes.map(\.contentHash) == fresh.notes.map(\.contentHash) else { return false }
         await relaunched.loadNotes(more: true)
         guard relaunched.result.notes.count > fresh.notes.count else { return false }
+        guard try await verifyReopenedVersion(relaunched, note: relaunched.result.notes[0]) else { return false }
         try await relaunched.removeBookmark(status.vaultId)
         defaults.set(Data("invalid bookmark".utf8), forKey: "vaultBookmark")
         let failedLaunch = NativeHost()
@@ -395,6 +398,61 @@ enum NativeSurfaceSubscriptionProbe {
             !failedLaunch.isOpeningVault && failedLaunch.problem != nil && failedLaunch.page == .home && !failedLaunch.isAwaitingCollectionData
         }) else { return false }
         print("NATIVE_SURFACE_PROBE_STAGE library-loading-complete")
+        return true
+    }
+
+    private static func verifyLibraryReopen(_ host: NativeHost, note: IOSNote) async throws -> Bool {
+        let state = IOSLibraryCardState()
+        host.openLibraryNote(note, from: state)
+        guard let dismissed = host.libraryEditor, host.editor == nil, dismissed.summary.displayTitle == note.displayTitle else { return false }
+        try await host.closeEditor()
+        host.openLibraryNote(note, from: state)
+        guard let firstRoute = host.libraryEditor, firstRoute !== dismissed else { return false }
+        try await host.loadLibraryEditor(dismissed)
+        guard host.editor == nil else { return false }
+        try await host.loadLibraryEditor(firstRoute)
+        guard let first = host.editor, !first.body.isEmpty else { return false }
+        let revision = host.collectionResultVersion
+        try await host.closeEditor()
+        host.openLibraryNote(note, from: state)
+        guard let route = host.libraryEditor, let restored = host.editor, restored !== first,
+              restored.body == first.body, restored.document.blocks.map(\.source) == first.document.blocks.map(\.source)
+        else { print("LIBRARY_REOPEN_FAILED missing immediate detail"); return false }
+        try await host.loadLibraryEditor(route)
+        guard host.editor === restored else { return false }
+        host.dismissLibraryEditor()
+        try await Task.sleep(for: .milliseconds(500))
+        guard host.collectionResultVersion == revision else { print("LIBRARY_REOPEN_FAILED read-only return refreshed cards"); return false }
+        return true
+    }
+
+    private static func verifyReopenedVersion(_ host: NativeHost, note: IOSNote) async throws -> Bool {
+        guard let vault = host.vault else { return false }
+        let file = vault.url.appending(path: note.relativePath)
+        let state = IOSLibraryCardState()
+        host.openLibraryNote(note, from: state)
+        guard let first = host.libraryEditor else { return false }
+        try await host.loadLibraryEditor(first)
+        try await host.closeEditor()
+        host.openLibraryNote(note, from: state)
+        guard let route = host.libraryEditor, let cached = host.editor else { return false }
+        var bytes = try Data(contentsOf: file)
+        bytes.append(contentsOf: "\nExternal update one".utf8)
+        try await changeLibraryFile(file, data: bytes)
+        await vault.core.invalidateSnapshot()
+        try await host.loadLibraryEditor(route)
+        guard let current = host.editor, current !== cached, current.body.contains("External update one") else { return false }
+        current.title = "Local draft in progress"
+        try await current.keepDraft()
+        bytes.append(contentsOf: "\nExternal update two".utf8)
+        try await changeLibraryFile(file, data: bytes)
+        await vault.core.invalidateSnapshot()
+        try await host.loadLibraryEditor(route)
+        guard host.editor === current, current.title == "Local draft in progress", current.failure != nil,
+              let drafts = try await vault.object("getDrafts")["drafts"] as? [[String: Any]],
+              drafts.contains(where: { $0["draftKey"] as? String == current.draftKey && $0["title"] as? String == current.title })
+        else { return false }
+        host.exitEditor()
         return true
     }
 
@@ -891,6 +949,23 @@ enum NativeSurfaceSubscriptionProbe {
         }
         await vault.core.close()
         print("NATIVE_SURFACE_PROBE_STAGE card-image-refresh-complete")
+    }
+
+    private static func verifyFilteredCardTransitionSource() {
+        let beforeFilter = UICollectionViewCell()
+        let afterFilter = UICollectionViewCell()
+        let state = IOSLibraryCardState()
+        let note = IOSNote(id: "callout", body: "", relativePath: "callout.md", contentHash: "v1", createdAt: "", updatedAt: "",
+                           title: "Callout 配色", tags: [], cardPreview: nil, contentTypeOverride: nil)
+        let route = IOSLibraryEditorRoute(summary: note, cardState: state, photo: nil, libraryChrome: nil)
+        state.display(in: beforeFilter)
+        let oldSource = route.transitionSource
+        state.display(in: afterFilter)
+        state.endDisplay(in: beforeFilter)
+        precondition(route.transitionSource != oldSource)
+        precondition(route.transitionSource == IOSLibraryTransitionSource(noteID: "callout", cellID: ObjectIdentifier(afterFilter)))
+        state.endDisplay(in: afterFilter)
+        precondition(route.transitionSource.cellID == nil)
     }
 
     private static func verifyCollectionUpdates() {

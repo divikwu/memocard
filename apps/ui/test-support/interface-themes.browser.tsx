@@ -2,14 +2,14 @@ import { afterEach, expect, test } from "vitest";
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { commands, page, userEvent } from "vitest/browser";
 import { waitForAnimations } from "./browser-animations";
-import type { TagPreferenceState } from "@memocard/contracts";
+import type { NotePage, TagPreferenceState } from "@memocard/contracts";
 import { App, type AppViewState } from "../src/App";
 import { WebAppearanceProvider, WebPaletteStyles } from "../ui/web/WebAppearance";
 import { AppearanceCatalogProvider } from "../ui/web/appearance/AppearanceRuntime";
 import { preloadWebEditor, renderWebApp } from "../ui/web/WebAppView";
 import { createWorkspaceFixture } from "../ui/web/workspace-fixture";
 import { appearanceFixture } from "../ui-state-fixtures/appearance-fixture";
-import { setStorybookRequestHandler } from "./bridge";
+import { setStorybookBrowserAssets, setStorybookRequestHandler } from "./bridge";
 import { ThemeScope, useThemeScopeProps, type ThemeScopeValue } from "../ui/components/theme-scope";
 import { PreviewModeProvider } from "../ui/preview-mode";
 import { Button } from "../ui/components/button";
@@ -116,7 +116,10 @@ test("minimal theme aligns visible page titles with the all-notes heading", asyn
   const previousHash = location.hash;
   const appearanceKey = "memocard-web-appearance-v1";
   const previousAppearance = localStorage.getItem(appearanceKey);
+  const layoutKey = "memocard:note-layout";
+  const previousLayout = localStorage.getItem(layoutKey);
   localStorage.setItem(appearanceKey, JSON.stringify({ interfaceTheme: "minimal" }));
+  localStorage.setItem(layoutKey, "cards");
   history.replaceState(null, "", "#/notes");
   const fixture = await createWorkspaceFixture();
   const release = setStorybookRequestHandler(fixture.request);
@@ -126,23 +129,59 @@ test("minimal theme aligns visible page titles with the all-notes heading", asyn
     const canvas = within(view.container);
     const navigation = await canvas.findByRole("navigation", { name: "顶部导航" }, { timeout: 5000 });
     const search = canvas.getByRole("button", { name: "搜索" });
-    const filter = await canvas.findByRole("button", { name: /^筛选笔记/ });
-    expect(getComputedStyle(search).backgroundColor).toBe(getComputedStyle(filter).backgroundColor);
-    const restFill = getComputedStyle(search).backgroundImage;
+    const white = "rgb(255, 255, 255)";
+    const topButtonColors = () => Array.from(view.container.querySelectorAll(".web-topbar .web-top-icon"), button => getComputedStyle(button).backgroundColor);
+    await waitFor(() => expect(topButtonColors()).toEqual([white, white, white]));
+    const measureFeedback = async (button: HTMLElement) => {
+      const style = () => {
+        const { backgroundColor, backgroundImage, translate, transitionProperty, transitionDuration, transitionTimingFunction } = getComputedStyle(button);
+        return { backgroundColor, backgroundImage, translate, transitionProperty, transitionDuration, transitionTimingFunction };
+      };
+      await userEvent.hover(button);
+      const hover = style();
+      await commands.pressLeftMouseButton();
+      try {
+        expect(button.matches(":active")).toBe(true);
+        await waitForAnimations(button);
+        return { hover, pressed: style() };
+      } finally {
+        await userEvent.unhover(button);
+        await commands.releaseLeftMouseButton();
+        await waitFor(() => expect(style().translate).toBe(hover.translate));
+      }
+    };
+    await commands.setReducedMotion("no-preference");
+    const tabFeedback = await measureFeedback(canvas.getByRole("tab", { name: "全部类型" }));
+    expect(tabFeedback.pressed.translate).toBe("0px 1px");
+    expect(parseFloat(tabFeedback.pressed.transitionDuration)).toBeGreaterThan(0);
+    await commands.setReducedMotion("reduce");
+    const activeTab = within(navigation).getByRole("button", { name: "笔记" });
+    await userEvent.hover(activeTab);
+    const tabFill = getComputedStyle(navigation, "::before").backgroundColor;
+    expect(tabFill).toBe(white);
+    expect(getComputedStyle(activeTab).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+    expect(getComputedStyle(activeTab).backgroundImage).toBe("none");
+    await userEvent.unhover(activeTab);
+    for (const name of ["新建笔记", "搜索", "更多"]) {
+      const button = canvas.getByRole("button", { name });
+      await userEvent.hover(button);
+      expect(getComputedStyle(button).backgroundColor).toBe(tabFill);
+      expect(getComputedStyle(button).backgroundImage).toBe("none");
+      await userEvent.unhover(button);
+    }
     await userEvent.hover(search);
     const tooltip = await within(document.body).findByRole("tooltip", { name: "搜索" });
     expect(tooltip).toHaveAttribute("data-side", "bottom");
     const hintStyle = getComputedStyle(tooltip);
     expect([hintStyle.fontSize, hintStyle.padding]).toEqual(["14px", "4px 12px"]);
     expect(parseFloat(hintStyle.borderTopLeftRadius) * 2).toBeGreaterThanOrEqual(tooltip.offsetHeight);
-    await waitFor(() => expect(getComputedStyle(search).backgroundImage).not.toBe(restFill));
-    const hoverFill = getComputedStyle(search).backgroundImage;
     await userEvent.unhover(search);
-    await waitFor(() => expect(getComputedStyle(search).backgroundImage).toBe(restFill));
     search.focus();
     await userEvent.keyboard("{Enter}");
     await within(document.body).findByRole("dialog", { name: "搜索笔记" });
-    await waitFor(() => expect(getComputedStyle(search).backgroundImage).toBe(hoverFill));
+    expect(search).toHaveAttribute("aria-expanded", "true");
+    expect(getComputedStyle(search).backgroundColor).toBe(white);
+    expect(getComputedStyle(search).backgroundImage).toBe("none");
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(search).toHaveAttribute("aria-expanded", "false"));
     search.focus();
@@ -166,6 +205,25 @@ test("minimal theme aligns visible page titles with the all-notes heading", asyn
     const expectedPageColor = pageColor();
     const baseline = typography(await canvas.findByRole("heading", { name: "所有笔记", level: 1 }));
     expect(baseline).toMatchObject({ fontSize: "32px", fontWeight: "700" });
+    const measureTabs = async (label: string) => {
+      const list = await canvas.findByRole("tablist", { name: label });
+      const [selected, inactive] = within(list).getAllByRole("tab");
+      const styles = (tab: HTMLElement) => {
+        const { height, paddingInline, columnGap, fontWeight, backgroundColor, transitionProperty } = getComputedStyle(tab);
+        return { height, paddingInline, columnGap, fontWeight, backgroundColor, transitionProperty };
+      };
+      const atRest = styles(inactive);
+      await userEvent.hover(inactive);
+      const onHover = styles(inactive);
+      await userEvent.unhover(inactive);
+      const indicator = await waitFor(() => {
+        const element = list.querySelector('[data-slot="tabs-indicator"]');
+        expect(element).not.toBeNull();
+        return element!;
+      });
+      return { gap: getComputedStyle(list).columnGap, selected: styles(selected), indicator: getComputedStyle(indicator).backgroundColor, atRest, onHover };
+    };
+    const noteTabs = await measureTabs("类型");
     for (const [route, name, bodySelector] of [
       ["notes", "所有笔记", ".ui-note-collection"], ["tags", "标签", ".ui-tag-directory-tabs"],
       ["settings", "设置", ".web-settings-panel"], ["trash", "回收站", ".ui-trash > header + *"],
@@ -181,20 +239,72 @@ test("minimal theme aligns visible page titles with the all-notes heading", asyn
       expect(getComputedStyle(content).paddingBlockStart).toBe("32px");
       expect(body.getBoundingClientRect().top - title.getBoundingClientRect().bottom).toBeCloseTo(16);
       expect(body.getBoundingClientRect().left).toBeCloseTo(title.getBoundingClientRect().left);
-      if (route === "tags") expect(body.getBoundingClientRect().width).toBe(1280);
-      if (route === "settings") {
+      if (route === "tags") {
         expect(body.getBoundingClientRect().width).toBe(1280);
-        expect(getComputedStyle(body).padding).toBe("32px 24px");
-        const section = body.querySelector("section")!.getBoundingClientRect();
-        expect(section.width).toBe(720);
-        expect(section.left - body.getBoundingClientRect().left).toBeCloseTo(280);
+        expect(getComputedStyle(body).rowGap).toBe("12px");
+        expect(await measureTabs("标签视图")).toEqual(noteTabs);
+        expect(getComputedStyle(body.querySelector(".ui-tag-directory-panel:not([hidden])")!).borderRadius).toBe("16px");
+      }
+      if (route === "settings") {
+        expect(body.getBoundingClientRect().width).toBe(720);
+        const header = title.closest("header")!;
+        for (const width of [1440, 800]) {
+          await page.viewport(width, 1000);
+          expect(getComputedStyle(body).padding).toBe("8px 0px");
+          expect(getComputedStyle(body).borderRadius).toBe("0px");
+          expect(getComputedStyle(content).paddingBlockEnd).toBe("32px");
+          const groupCard = body.querySelector('[data-slot="card"]')!;
+          expect(getComputedStyle(groupCard).borderRadius).toBe("16px");
+          const card = groupCard.getBoundingClientRect();
+          const panel = body.getBoundingClientRect();
+          const bounds = header.getBoundingClientRect();
+          expect(bounds.left).toBeCloseTo(panel.left);
+          expect(bounds.right).toBeCloseTo(panel.right);
+          expect(bounds.left).toBeCloseTo(card.left);
+          expect(bounds.right).toBeCloseTo(card.right);
+          expect(title.getBoundingClientRect().left).toBeCloseTo(card.left);
+        }
+        await page.viewport(1440, 1000);
       }
     }
-    await act(async () => { await current.onNavigate("notes"); });
+    for (const route of ["home", "notes"] as const) {
+      await act(async () => { await current.onNavigate(route); });
+      const noteList = await canvas.findByRole("list", { name: "笔记列表" });
+      const collection = noteList.closest(".ui-note-collection")!;
+      expect(getComputedStyle(noteList.closest(".web-page-content")!).paddingBlockEnd).toBe(route === "home" ? "48px" : "16px");
+      expect(getComputedStyle(collection).rowGap).toBe("12px");
+      expect(getComputedStyle(noteList.querySelector(".ui-note-card")!).borderRadius).toBe("16px");
+      await userEvent.click(canvas.getByRole("button", { name: "列表布局" }));
+      expect(noteList).toHaveAttribute("data-layout", "list");
+      expect(getComputedStyle(collection).rowGap).toBe("12px");
+      expect(getComputedStyle(noteList).borderRadius).toBe("16px");
+      expect(getComputedStyle(noteList.querySelector(".ui-note-list-card")!).borderRadius).toBe("8px");
+      await userEvent.click(canvas.getByRole("button", { name: "卡片布局" }));
+    }
     await userEvent.click(await canvas.findByRole("button", { name: "打开 今天的手冲记录" }));
     const noteTitle = await canvas.findByRole("textbox", { name: "页面标题" });
-    expect(pageColor()).toBe(expectedPageColor);
+    const detailMain = noteTitle.closest(".web-app-main")!;
+    expect(getComputedStyle(detailMain).borderRadius).toBe("16px");
+    expect(pageColor()).toBe(white);
+    expect(topButtonColors()).toEqual([white, white, white, white]);
+    expect(getComputedStyle(detailMain.querySelector(".web-app-header")!, "::after").backgroundColor).toBe(pageColor());
+    expect(getComputedStyle(detailMain, "::after").backgroundColor).toBe(pageColor());
     expect(typography(noteTitle)).toEqual(baseline);
+    const topbar = within(view.container.querySelector<HTMLElement>(".web-topbar")!);
+    await commands.setReducedMotion("no-preference");
+    for (const name of ["返回笔记列表", "新建笔记", "搜索", "更多"]) {
+      const feedback = await measureFeedback(topbar.getByRole("button", { name }));
+      expect(feedback.pressed).toEqual({ ...tabFeedback.pressed, backgroundColor: white, backgroundImage: "none" });
+    }
+    await commands.setReducedMotion("reduce");
+    const more = topbar.getByRole("button", { name: "更多" });
+    await userEvent.click(more);
+    const moreDialog = await within(document.body).findByRole("dialog", { name: "更多" });
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    expect(getComputedStyle(more).backgroundColor).toBe(white);
+    expect(getComputedStyle(more).backgroundImage).toBe("none");
+    await userEvent.click(within(moreDialog).getByRole("button", { name: "关闭更多" }));
+    await waitFor(() => expect(more).toHaveAttribute("aria-expanded", "false"));
     act(() => window.dispatchEvent(new StorageEvent("storage", { key: appearanceKey, newValue: JSON.stringify({ interfaceTheme: "classic" }), storageArea: localStorage })));
     await waitFor(() => expect(view.container.querySelector(".web-app")).toHaveAttribute("data-workspace-layout", "rail"));
     expect(typography(noteTitle)).toEqual(baseline);
@@ -203,6 +313,8 @@ test("minimal theme aligns visible page titles with the all-notes heading", asyn
     await commands.setReducedMotion("no-preference");
     if (previousAppearance === null) localStorage.removeItem(appearanceKey);
     else localStorage.setItem(appearanceKey, previousAppearance);
+    if (previousLayout === null) localStorage.removeItem(layoutKey);
+    else localStorage.setItem(layoutKey, previousLayout);
   }
 });
 
@@ -226,6 +338,22 @@ test("minimal tag groups support keyboard sorting, narrow columns and tag search
     await canvas.findByRole("navigation", { name: "顶部导航" }, { timeout: 5000 });
     const allPanel = await canvas.findByRole("tabpanel", { name: "全部" });
     await waitFor(() => expect(getComputedStyle(allPanel).padding).toBe("8px"));
+    if (matchMedia("(hover: hover) and (pointer: fine)").matches) {
+      const chip = await canvas.findByRole("button", { name: "查看标签 生活/咖啡 的笔记" });
+      const chipMenu = canvas.getByRole("button", { name: "标签操作 生活/咖啡" });
+      expect(getComputedStyle(chip).paddingInlineEnd).toBe("12px");
+      expect(getComputedStyle(chipMenu).opacity).toBe("0");
+      const compactWidth = chip.getBoundingClientRect().width;
+      await userEvent.hover(chip);
+      await waitFor(() => expect(getComputedStyle(chipMenu).opacity).toBe("1"));
+      expect(chip.getBoundingClientRect().width).toBeGreaterThan(compactWidth);
+      await userEvent.unhover(chip);
+      await waitFor(() => expect(chip.getBoundingClientRect().width).toBeCloseTo(compactWidth));
+      chip.focus();
+      await userEvent.keyboard("{Tab}");
+      expect(chipMenu).toHaveFocus();
+      await waitFor(() => expect(getComputedStyle(chipMenu).opacity).toBe("1"));
+    }
     await userEvent.click(await canvas.findByRole("tab", { name: "标签群组" }, { timeout: 5000 }));
     const groupsPanel = await canvas.findByRole("tabpanel", { name: "标签群组" });
     expect(getComputedStyle(groupsPanel).padding).toBe("8px");
@@ -257,6 +385,7 @@ test("minimal tag groups support keyboard sorting, narrow columns and tag search
     await page.viewport(480, 844);
     await waitFor(() => expect(view.container.querySelector(".web-app")).toHaveAttribute("data-workspace-layout", "drawer"));
     const dock = within(canvas.getByLabelText("标签操作", { selector: "footer" }));
+    expect(getComputedStyle(view.container.querySelector(".ui-tag-directory-tabs")!).rowGap).toBe("12px");
     const mobileSearch = dock.getByRole("textbox", { name: "搜索标签" });
     const mobileCreate = dock.getByRole("button", { name: "新建" });
     const searchWidth = mobileSearch.getBoundingClientRect().width;
@@ -331,6 +460,69 @@ test("minimal tag groups support keyboard sorting, narrow columns and tag search
     else localStorage.setItem(appearanceKey, previousAppearance);
   }
 });
+
+test.each(["home", "notes"])("returns to a paged %s card collection and reopens the body before revalidation", async route => {
+  const previousHash = location.hash;
+  const layoutKey = "memocard:note-layout";
+  const previousLayout = localStorage.getItem(layoutKey);
+  localStorage.setItem(layoutKey, "cards");
+  history.replaceState(null, "", `#/${route}`);
+  await page.viewport(1100, 660);
+  const fixture = await createWorkspaceFixture();
+  const target = fixture.snapshot().notes[0];
+  const image = document.createElement("canvas");
+  image.width = 24;
+  const png = await new Promise<Blob>(resolve => image.toBlob(blob => resolve(blob!), "image/png"));
+  const releaseAssets = setStorybookBrowserAssets({"assets/cover.png":png});
+  const first = Array.from({length:36}, (_, index) => ({...target, id:`first-${index}`, title:`第一屏 ${index}`}));
+  let hold = false;
+  let releaseReads!: () => void;
+  const gate = new Promise<void>(resolve => { releaseReads = resolve; });
+  const release = setStorybookRequestHandler(async (op, args) => {
+    if (op === "queryNotes") {
+      const page = await fixture.request<NotePage>(op, args);
+      return {...page, notes:args.cursor ? [{...target, cardPreview:{images:["memocard-asset://vault/assets/cover.png"]}}] : first, nextCursor:args.cursor ? null : "second"};
+    }
+    if (hold && ["getNote", "getNoteProperties", "getPropertyLayout"].includes(op)) await gate;
+    return fixture.request(op, args);
+  });
+  const view = render(<WebAppearanceProvider><App /></WebAppearanceProvider>);
+  try {
+    const canvas = within(view.container);
+    await userEvent.click(await canvas.findByRole("button", {name:"加载更多"}));
+    const card = await canvas.findByRole("button", {name:`打开 ${target.title?.trim() || "新内容"}`});
+    const row = card.closest("li")!;
+    // Keep a reference to the mounted preview, including its image element.
+    const cover = await waitFor(() => { const img = row.querySelector("img"); expect(img).not.toBeNull(); return img!; });
+    const scroll = view.container.querySelector<HTMLElement>("#web-main-content")!;
+    card.scrollIntoView({block:"center"});
+    await waitFor(() => expect(cover.naturalWidth).toBe(24));
+    await waitFor(() => expect(scroll.scrollTop).toBeGreaterThan(100));
+    const top = scroll.scrollTop;
+    await userEvent.click(card);
+    const body = await canvas.findByRole("textbox", {name:"笔记内容"});
+    expect(body).toBeVisible();
+    await waitFor(() => expect(body.textContent?.trim()).toBeTruthy());
+    const originalText = body.textContent;
+    expect(canvas.queryByRole("list", {name:"笔记列表"})).toBeNull();
+    const breadcrumbs = canvas.getByRole("navigation", {name:"当前位置"});
+    await userEvent.click(within(breadcrumbs).getByRole("button", {name:route === "home" ? "主页" : "所有笔记"}));
+    await waitFor(() => expect(card).toBeVisible());
+    expect(row.querySelector("img")).toBe(cover);
+    expect(scroll.scrollTop).toBeCloseTo(top, 0);
+    expect(canvas.getByRole("list", {name:"笔记列表"}).children).toHaveLength(37);
+    hold = true;
+    await userEvent.click(card);
+    const reopened = await canvas.findByRole("textbox", {name:"笔记内容"});
+    await waitFor(() => expect(reopened.textContent).toBe(originalText));
+    expect(canvas.queryByRole("status", {name:"正在读取内容"})).toBeNull();
+    expect(canvas.queryByRole("status", {name:"正在读取属性"})).toBeNull();
+  } finally {
+    releaseReads(); view.unmount(); release(); releaseAssets();
+    history.replaceState(null, "", previousHash || "#/");
+    if (previousLayout === null) localStorage.removeItem(layoutKey); else localStorage.setItem(layoutKey, previousLayout);
+  }
+}, 20_000);
 
 test("interface theme fixture extends CSS and layout independently without replacing the editor", async () => {
   const previousHash = location.hash;

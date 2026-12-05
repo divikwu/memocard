@@ -122,7 +122,7 @@ struct IOSTagDirectory: View {
                             }
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain).accessibilityLabel(group.name)
+                        .buttonStyle(IOSRowHighlightStyle(radius: host.appearance.corners.element)).accessibilityLabel(group.name)
                         .accessibilityValue(open ? "已展开" : "已收起")
                         Menu {
                             Button("编辑群组") { sheet = TagSheet(group: true, key: group.id) }
@@ -194,7 +194,9 @@ struct IOSTagDirectory: View {
                         Text(String(tag.count)).monospacedDigit()
                             .fixedSize().foregroundStyle(host.appearance.secondaryText)
                     }.frame(minHeight: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel(tag.name).accessibilityValue("\(tag.count) 条笔记")
+                }
+                .buttonStyle(IOSRowHighlightStyle(radius: host.appearance.corners.element))
+                .accessibilityLabel(tag.name).accessibilityValue("\(tag.count) 条笔记")
                 Menu {
                     Button("编辑标签") { sheet = TagSheet(group: false, key: tag.name) }
                     Button(host.preferences.pinned.contains(tag.name) ? "取消置顶" : "置顶标签") {

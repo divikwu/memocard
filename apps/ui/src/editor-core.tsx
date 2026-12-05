@@ -3,6 +3,7 @@ import { contentTypePropertyKey } from '@memocard/contracts';
 import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ComponentProps } from 'react';
 import { request, errorMessage, type Draft } from './bridge';
 import type { Note, NoteProperties as Properties, PropertyChange, PropertyUpdateResult } from '@memocard/contracts';
+import type { RecentNote } from "./recent-note";
 import { EditorSession } from './editor-session';
 import { isBrowserVault } from './client-mode';
 import { localWebReconnected } from './web-connection';
@@ -17,9 +18,9 @@ import { recoverableLazy } from '@ui/components/recoverable-lazy';
 const ReloadConflictDialog = recoverableLazy(() => import('@ui/business/ReloadConflictDialog'), '重新加载确认框');
 const DraftFolderDialog = recoverableLazy(() => import('@ui/business/DraftFolderDialog'), '目录选择器');
 
-export type EditorHandle = { flush: () => Promise<boolean>; finish: () => Promise<void>; prepareDelete: () => Promise<{id:string; contentHash:string} | null> };
+export type EditorHandle = { canReplaceFromRead: () => boolean; flush: () => Promise<boolean>; finish: () => Promise<void>; prepareDelete: () => Promise<{id:string; contentHash:string} | null> };
 export type EditorProps = {
-  initial: Draft; initialNote?: Note; capabilities: Set<string>; pendingLink?: boolean;
+  initial: Draft; initialNote?: Note; recentNote?: RecentNote; capabilities: Set<string>; pendingLink?: boolean;
   waitForPropertyLayout?: boolean;
   onClose: () => void; onSaved: (note: Note) => void;
   onTagsChanged?: (from:string, to:string | null) => void;
@@ -36,7 +37,7 @@ export type EditorUI = {
 
 // Create each view once at its entry point; the save session and history stay shared.
 export function createEditor({ Button, PageNotice, NoteProperties, RichMarkdownEditor, className = 'note-editor', contentClassName = 'typeset-content' }: EditorUI) {
-return function Editor({ initial, initialNote, capabilities, pendingLink = false, waitForPropertyLayout = false, onClose, onSaved, onCommitted, onTitleChange, onTagsChanged, handle }: EditorProps) {
+return function Editor({ initial, initialNote, recentNote, capabilities, pendingLink = false, waitForPropertyLayout = false, onClose, onSaved, onCommitted, onTitleChange, onTagsChanged, handle }: EditorProps) {
   const isMobile = useIsMobile();
   const vaultId = useTagColorVault();
   const vaultBinding = useTagVaultBinding();
@@ -87,6 +88,7 @@ return function Editor({ initial, initialNote, capabilities, pendingLink = false
   useEffect(() => { callbacks.current.onTitleChange?.(title); }, [title]);
   const canSave = capabilities.has('saveNote');
   const busy = useRef(false);
+  const interacted = useRef(false);
   useEffect(() => {
     if (!working && restoreImageFocus.current) {
       restoreImageFocus.current = false;
@@ -102,8 +104,8 @@ return function Editor({ initial, initialNote, capabilities, pendingLink = false
     catch { return false; }
     finally { busy.current = false; setWorking(false); }
   }
-  useEffect(() => {
-    if (handle) handle.current = { flush, finish, prepareDelete:async()=>{
+  useLayoutEffect(() => {
+    if (handle) handle.current = { canReplaceFromRead: () => !interacted.current && !busy.current && !session.dirty && !lastNote.current, flush, finish, prepareDelete:async()=>{
       if (!(await flush()) || !session.current.baseHash) return null;
       return {id:session.current.id,contentHash:session.current.baseHash};
     } };
@@ -286,8 +288,8 @@ return function Editor({ initial, initialNote, capabilities, pendingLink = false
   }, [undoKey]);
   const saveStatus = session.state === 'conflict' ? '存在冲突，尚未保存' : propertyRejected ? '属性未更改' : canChooseFolder ? error : '保存失败，请重试';
   const showSaveStatus = isMobile && canSave && (session.state === 'error' || session.state === 'conflict');
-  return <section ref={page} tabIndex={!autoFocus ? -1 : undefined} aria-label={initial.baseHash ? '编辑笔记' : '新建笔记'} className={className} onKeyDownCapture={undoKey}>
-    <NoteProperties scopeKey={initialDraft.id} reserveBodySpace={reserveBodySpace} waitForPropertyLayout={waitForPropertyLayout} saveError={error} renderHeader={(notice, ownsSaveError) => <>
+  return <section ref={page} tabIndex={!autoFocus ? -1 : undefined} aria-label={initial.baseHash ? '编辑笔记' : '新建笔记'} className={className} onPointerDownCapture={() => { interacted.current = true; }} onInputCapture={() => { interacted.current = true; }} onKeyDownCapture={event => { interacted.current = true; undoKey(event); }}>
+    <NoteProperties recentNote={recentNote} scopeKey={initialDraft.id} reserveBodySpace={reserveBodySpace} waitForPropertyLayout={waitForPropertyLayout} saveError={error} renderHeader={(notice, ownsSaveError) => <>
       {error && (!ownsSaveError || canChooseFolder) && <PageNotice title={session.state === 'conflict' ? '笔记存在冲突' : propertyRejected ? '属性未更改' : session.state === 'error' ? '保存未完成' : '操作未完成'} actions={(session.state === 'error' && !propertyRejected || session.state === 'conflict') ? <>
         {canChooseFolder ? <Button variant="outline" size="sm" disabled={working || !canSave} onClick={() => setFolderPickerOpen(true)}>重新选择目录</Button> :
           session.state === 'error' && !propertyRejected && <Button variant="outline" size="sm" disabled={working || !canSave} onClick={() => { if (session.current.pendingProperties?.length) void flush(); else void finish(); }}>重试保存</Button>}

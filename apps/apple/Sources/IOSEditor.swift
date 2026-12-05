@@ -25,12 +25,15 @@ final class IOSEditSession: Identifiable {
         return manager
     }()
     var holdsBodyFocus = false
+    @ObservationIgnored var isEditingContent = false
     var formatMenu: IOSFormatMenu?
     var pendingFormatCommand: String?
     struct TagSuggestion: Equatable { let query: String; let caret: CGRect }
     var tagSuggestion: TagSuggestion?
     @ObservationIgnored weak var bodyInput: IOSBodyTextView?
     var imageLed = false
+    var openingPhoto: IOSNoteOpeningPhoto?
+    var preparingOpeningImages = false
     var coverImages: [String] = []
     private(set) var imagePaths: [String: String] = [:]
     private var leadingImageLayout: (path: String, images: [String], ratio: CGFloat)?
@@ -40,6 +43,8 @@ final class IOSEditSession: Identifiable {
     struct Attachment: Codable, Equatable { let path, markdown: String }
     var attachments: [Attachment] = [] { didSet { if oldValue != attachments { changed() } } }
     var hash: String?
+    let openedHash: String?
+    var hasLocalEdits: Bool { dirty || version != 0 || hash != openedHash }
     var path: String? {
         didSet { if path != oldValue { imagePaths.removeAll() } }
     }
@@ -63,6 +68,32 @@ final class IOSEditSession: Identifiable {
         }
     }
 
+    /// Reopen with the prepared content, but a fresh draft, selection and undo history.
+    @MainActor struct RecentDetail {
+        let note: IOSNote
+        let prepared: PreparedNote
+        private let imageRevision: Int
+        private let paths: [String: String]
+        private let layout: (path: String, images: [String], ratio: CGFloat)?
+
+        init(note: IOSNote, prepared: PreparedNote, session: IOSEditSession, imageRevision: Int) {
+            self.note = note
+            self.prepared = prepared
+            self.imageRevision = imageRevision
+            paths = session.imagePaths
+            layout = session.leadingImageLayout
+        }
+
+        func open(in vault: IOSVault, revision: Int) -> IOSEditSession {
+            let session = IOSEditSession(vault: vault, note: note, prepared: prepared)
+            if revision == imageRevision {
+                session.imagePaths = paths
+                session.leadingImageLayout = layout
+            }
+            return session
+        }
+    }
+
     init(
         vault: IOSVault, note: IOSNote? = nil, draft: [String: Any]? = nil, autoCommit: Bool = true,
         resumingCapture: Bool = false, prepared: PreparedNote? = nil
@@ -74,7 +105,8 @@ final class IOSEditSession: Identifiable {
         title = draft?["title"] as? String ?? note?.title ?? ""
         body = draft?["body"] as? String ?? note?.body ?? ""
         path = draft?["relativePath"] as? String ?? note?.relativePath
-        hash = draft?["baseHash"] as? String ?? note?.contentHash
+        openedHash = draft?["baseHash"] as? String ?? note?.contentHash
+        hash = openedHash
         self.autoCommit = autoCommit
         if let draft {
             inheritedTags = draft["inheritedTags"] as? [String] ?? []
@@ -129,6 +161,12 @@ final class IOSEditSession: Identifiable {
     func preparedAspectRatio(for images: [String]) -> CGFloat? {
         guard let leadingImageLayout, leadingImageLayout.path == path, leadingImageLayout.images == images else { return nil }
         return leadingImageLayout.ratio
+    }
+    func openingPhoto(in targets: [String]) -> IOSNoteOpeningPhoto? {
+        guard let photo = openingPhoto else { return nil }
+        if targets.contains(photo.target) { return photo }
+        guard let path = imagePaths[photo.target], let target = targets.first(where: { imagePaths[$0] == path }) else { return nil }
+        return IOSNoteOpeningPhoto(target: target, thumbnail: photo.thumbnail, aspectRatio: photo.aspectRatio, aboveTitle: photo.aboveTitle)
     }
     var nonempty: Bool {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -318,40 +356,76 @@ struct IOSPhotoButton: View {
     }
 }
 
-struct IOSNoteLoadingSkeleton: View {
+private struct IOSDetailTitle: View {
     let appearance: IOSAppearance
-    let showsImage: Bool
+    let headingFont: String?
+    @Binding var title: String
+    let imageAboveTitle: Bool
+    @ScaledMetric(relativeTo: .title) private var size: CGFloat = UIDevice.current.userInterfaceIdiom == .phone ? 28 : 32
 
     var body: some View {
-        GeometryReader { geometry in
-            let width = geometry.size.width
-            VStack(alignment: .leading, spacing: 12) {
-                if showsImage {
-                    shape.aspectRatio(3 / 4, contentMode: .fit)
-                        .frame(maxWidth: .infinity)
-                        .padding(.bottom, 4)
-                }
-                shape.frame(width: width * 0.76, height: 24)
-                shape.frame(width: min(72, width), height: 12)
-                    .padding(.vertical, 8)
-                if !showsImage {
-                    shape.frame(width: width * 0.96, height: 12)
-                    shape.frame(width: width * 0.88, height: 12)
-                    shape.frame(width: width * 0.59, height: 12)
+        TextField("标题", text: $title, axis: .vertical)
+            .foregroundStyle(appearance.primaryText)
+            .font(Font(IOSTypography.noteFont(headingFont ?? appearance["headingFont"], size: size, bold: true)))
+            .padding(.top, imageAboveTitle ? 16 - size * 5 / 28 : 0)
+    }
+}
+
+struct IOSNoteOpeningPreview: View {
+    let host: NativeHost
+    let route: IOSLibraryEditorRoute
+    let showsBodySkeleton: Bool
+    @State private var loadedThumbnail: UIImage?
+
+    var body: some View {
+        let photo = route.photo
+        let image = photo?.thumbnail ?? loadedThumbnail
+        let aboveTitle = photo?.aboveTitle == true && image != nil
+        let fontKey = "ios.note.font." + (host.status?.vaultId ?? "") + "." + route.noteID
+        let headingFont = UserDefaults.standard.dictionary(forKey: fontKey)?["headingFont"] as? String
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if aboveTitle, let image { cover(image) }
+                IOSDetailTitle(appearance: host.appearance, headingFont: headingFont, title: .constant(route.summary.displayTitle),
+                               imageAboveTitle: aboveTitle)
+                    .allowsHitTesting(false)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(route.summary.displayTitle)
+                    .accessibilityAddTraits(.isHeader)
+                if !aboveTitle, let image { cover(image).padding(.top, 16) }
+                if showsBodySkeleton {
+                    GeometryReader { geometry in
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach([0.96, 0.88, 0.59], id: \.self) { fraction in
+                                RoundedRectangle(cornerRadius: host.appearance.corners.compact)
+                                    .fill(Color(uiColor: IOSSemanticColors.fillSubtle))
+                                    .frame(width: geometry.size.width * fraction, height: 12)
+                            }
+                        }
+                    }
+                    .frame(height: 60)
+                    .padding(.top, 16)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("正在加载正文")
                 }
             }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: (Double(host.appearance["measure"]) ?? 45) * IOSTypography.fontSize)
+            .frame(maxWidth: .infinity).padding(.top, 12)
         }
-        .padding(.horizontal, 16)
-        .frame(maxWidth: (Double(appearance["measure"]) ?? 45) * IOSTypography.fontSize)
-        .frame(maxWidth: .infinity)
-        .padding(.top, 12)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("正在打开笔记…")
+        .task(id: route) {
+            guard let vault = host.vault, let photo, photo.thumbnail == nil else { return }
+            let thumbnail = await vault.cardImage(path: route.summary.relativePath, target: photo.target, revision: host.revision, priority: .userInitiated)
+            if !Task.isCancelled { loadedThumbnail = thumbnail }
+        }
     }
 
-    private var shape: some View {
-        RoundedRectangle(cornerRadius: appearance.corners.compact)
-            .fill(Color(uiColor: IOSSemanticColors.fillSubtle))
+    private func cover(_ image: UIImage) -> some View {
+        let ratio = route.photo?.aspectRatio ?? max(IOSNoteImages.minimumAspectRatio, image.size.width / image.size.height)
+        return Color.clear.aspectRatio(ratio, contentMode: .fit)
+            .overlay { IOSDetailWidthImage(image: image) }
+            .clipShape(RoundedRectangle(cornerRadius: host.appearance.corners.compact))
+            .accessibilityHidden(true)
     }
 }
 
@@ -399,6 +473,7 @@ private struct WholeBodyInput: UIViewRepresentable {
     }
     func makeUIView(context: Context) -> Input {
         let view = Input()
+        view.hideScrollIndicators()
         view.text = draft.text
         view.draft = draft
         view.delegate = view
@@ -419,12 +494,12 @@ private struct WholeBodyInput: UIViewRepresentable {
 }
 
 struct IOSEditor<Placeholder: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
     let host: NativeHost
     let session: IOSEditSession?
     let showsBackButton: Bool
     @ViewBuilder let placeholder: () -> Placeholder
     @ObservedObject private var chromeState: NativeSurfaceState
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var typography = false
     @State private var folders: [String]?
     @State private var showsFinishButton = false
@@ -440,14 +515,14 @@ struct IOSEditor<Placeholder: View>: View {
         chromeState = host.nativeSurfaceStore.state(for: "chrome")
     }
 
-    @ViewBuilder var body: some View {
-        if showsBackButton, #available(iOS 26.0, *) {
-            content
-                .safeAreaInset(edge: .top, spacing: 0) { detailToolbar }
-                .toolbar(.hidden, for: .navigationBar)
-        } else {
-            content.toolbar { editorToolbar }
-        }
+    var body: some View {
+        // Keep the stack's navigation bar visible when navigating between the collection and detail.
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                if colorScheme == .light { Color.white.ignoresSafeArea() }
+            }
+            .toolbar { editorToolbar }
     }
 
     @ToolbarContentBuilder private var editorToolbar: some ToolbarContent {
@@ -465,24 +540,9 @@ struct IOSEditor<Placeholder: View>: View {
         }
     }
 
-    @available(iOS 26.0, *)
-    private var detailToolbar: some View {
-        IOSDetailNavigationBar(
-            tint: host.appearance.foreground.icon, showsFinishButton: showsFinishButton,
-            finishing: finishing, animate: !reduceMotion, back: closeEditor, finish: { finishRequest += 1 }
-        ) {
-            if let chrome = chromeState.surface {
-                pageMenu(chrome, hitSize: 44)
-                    .labelStyle(.iconOnly).imageScale(.large)
-                    .environment(\.iosAppearance, host.appearance)
-            }
-        }
-        .frame(height: 44)
-        .padding(.bottom, 10)
-    }
-
     private var content: some View {
-        Group {
+        // Keep one toolbar host when the loading placeholder is replaced by the editor.
+        ZStack {
             if let session {
                 IOSEditorContent(host: host, session: session, typography: $typography,
                                  showsFinishButton: $showsFinishButton, finishing: $finishing,
@@ -516,8 +576,8 @@ struct IOSEditor<Placeholder: View>: View {
         host.run { try await host.closeEditor() }
     }
 
-    private func pageMenu(_ chrome: NativeSurface, hitSize: CGFloat? = nil) -> some View {
-        NativePageMenu(host: host, chrome: chrome, hitSize: hitSize) {
+    private func pageMenu(_ chrome: NativeSurface) -> some View {
+        NativePageMenu(host: host, chrome: chrome) {
             if let session, session.hash == nil {
                 Button {
                     host.run {
@@ -546,78 +606,6 @@ struct IOSEditor<Placeholder: View>: View {
         .disabled(finishing)
         .accessibilityLabel("保存并完成编辑")
         .accessibilityIdentifier("editor-finish")
-    }
-}
-
-// The detail's system bar travels with the note, outside the outer navigation bar's button morph.
-@available(iOS 26.0, *)
-private struct IOSDetailNavigationBar<Menu: View>: UIViewRepresentable {
-    let tint: UIColor
-    let showsFinishButton: Bool
-    let finishing: Bool
-    let animate: Bool
-    let back: () -> Void
-    let finish: () -> Void
-    @ViewBuilder let menu: () -> Menu
-
-    private var menuConfiguration: UIHostingConfiguration<Menu, EmptyView> {
-        UIHostingConfiguration(content: menu).margins(.all, 0)
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIView(context: Context) -> UINavigationBar {
-        let coordinator = context.coordinator
-        let appearance = UINavigationBarAppearance()
-        appearance.configureWithTransparentBackground()
-        let bar = UINavigationBar()
-        bar.standardAppearance = appearance
-        bar.scrollEdgeAppearance = appearance
-        coordinator.menuItem.customView = menuConfiguration.makeContentView()
-        coordinator.item.leftBarButtonItem = coordinator.backItem
-        coordinator.item.rightBarButtonItem = coordinator.menuItem
-        bar.items = [coordinator.item]
-        return bar
-    }
-
-    func updateUIView(_ bar: UINavigationBar, context: Context) {
-        let coordinator = context.coordinator
-        coordinator.back = back
-        coordinator.finish = finish
-        bar.tintColor = tint
-        coordinator.finishItem.isEnabled = !finishing
-        (coordinator.menuItem.customView as? UIContentView)?.configuration = menuConfiguration
-        guard coordinator.showsFinish != showsFinishButton else { return }
-        coordinator.showsFinish = showsFinishButton
-        coordinator.item.setRightBarButtonItems(
-            showsFinishButton ? [coordinator.finishItem, coordinator.spacer, coordinator.menuItem] : [coordinator.menuItem],
-            animated: animate
-        )
-    }
-
-    @MainActor final class Coordinator {
-        let item = UINavigationItem()
-        let menuItem = UIBarButtonItem()
-        let spacer = UIBarButtonItem.fixedSpace()
-        var showsFinish = false
-        var back: () -> Void = {}
-        var finish: () -> Void = {}
-
-        lazy var backItem: UIBarButtonItem = {
-            let symbol = UIImage.SymbolConfiguration(pointSize: 17, weight: .regular, scale: .large)
-            let image = UIImage(systemName: "chevron.left", withConfiguration: symbol)
-            let item = UIBarButtonItem(image: image, primaryAction: UIAction { [weak self] _ in self?.back() })
-            item.accessibilityLabel = "返回"
-            return item
-        }()
-
-        lazy var finishItem: UIBarButtonItem = {
-            let image = UIImage(named: IOSEditorIcon.tick.rawValue)?.withRenderingMode(.alwaysTemplate)
-            let item = UIBarButtonItem(image: image, primaryAction: UIAction { [weak self] _ in self?.finish() })
-            item.accessibilityLabel = "保存并完成编辑"
-            item.accessibilityIdentifier = "editor-finish"
-            return item
-        }()
     }
 }
 
@@ -665,6 +653,9 @@ private struct IOSEditorContent: View {
     private var fontKey: String { "ios.note.font." + (host.status?.vaultId ?? "") + "." + session.id }
     private static let saveCommand = "保存笔记"
     private var editing: Bool { !session.holdsBodyFocus && (titleFocused || document.focused != nil) }
+    private var editingContent: Bool {
+        editing || session.holdsBodyFocus || properties || wholeBody != nil || linkSheet != nil || table || choosingPhoto || host.busy
+    }
 
     init(host: NativeHost, session: IOSEditSession, typography: Binding<Bool>,
          showsFinishButton: Binding<Bool>, finishing: Binding<Bool>, finishRequest: Int) {
@@ -753,6 +744,7 @@ private struct IOSEditorContent: View {
         .onChange(of: titleFocused) { _, focused in
             if !focused, session.pendingFormatCommand == Self.saveCommand { session.pendingFormatCommand = nil }
         }
+        .onChange(of: editingContent, initial: true) { _, active in session.isEditingContent = active }
         .onChange(of: editing, initial: true) { _, editing in
             withAnimation(reduceMotion ? nil : .smooth(duration: 0.24)) {
                 showsFinishButton = editing
@@ -909,15 +901,12 @@ private struct IOSEditorContent: View {
         let buttonHeight = max(44, ceil(font.lineHeight))
         let labelInset = (buttonHeight - ink.height) / 2
         // The multiline title field includes space above and below the visible glyphs.
-        let titleTopInset = titleSize * 5 / 28
         let titleBottomInset = titleSize * 4 / 28
         return VStack(alignment: .leading, spacing: 0) {
-            TextField("标题", text: $session.title, axis: .vertical)
-                .foregroundStyle(host.appearance.primaryText)
-                .font(Font(IOSTypography.noteFont(noteFonts["headingFont"] ?? host.appearance["headingFont"], size: titleSize, bold: true)))
+            IOSDetailTitle(appearance: host.appearance, headingFont: noteFonts["headingFont"], title: $session.title,
+                           imageAboveTitle: imageAboveTitle)
                 .focused($titleFocused)
                 .accessibilityIdentifier("editor-title")
-                .padding(.top, imageAboveTitle ? visualSpacing - titleTopInset : 0)
             Button {
                 host.keyWindow?.endEditing(true)
                 host.run {

@@ -2,3 +2,11 @@
   width: var(--size-element-sm);
   height: var(--size-element-sm);
 }
+
+:where(.web-app[data-web-client][data-interface-theme=minimal][data-ui-theme=light]) .web-topbar .web-top-icon {
+  --color-background-control: var(--color-background-surface);
+}
+
+:where(.web-app[data-web-client][data-interface-theme=minimal][data-ui-theme=light]) .ui-collection-tabs[role=tablist] > :is([data-slot=tabs-trigger], [data-slot=tabs-indicator]) {
+  --color-tab-active: var(--color-background-surface);
+}

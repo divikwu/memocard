@@ -39,7 +39,12 @@
   }
 }
 .web-top-actions { justify-content: flex-end; }
-.web-top-icon { width: calc(var(--spacing-1) * 9); height: calc(var(--spacing-1) * 9); border-radius: var(--radius-full); }
+.web-top-icon { width: calc(var(--spacing-1) * 9); height: calc(var(--spacing-1) * 9); border-radius: var(--radius-full); transition-property: color, translate; }
+.web-topbar .web-top-icon:enabled:active { translate: 0 1px; }
+:where(.web-app[data-interface-theme=minimal]) .web-topbar .web-top-icon:is(:active, [aria-expanded=true]) { background-image: none; }
+@media (hover: hover) {
+  .web-topbar .web-top-icon:enabled:hover:not(:active, [aria-expanded=true]) { background-image: none; }
+}
 @media (min-width: 1024px) {
   .web-topbar-inner { width: calc(100% - var(--spacing-1) * 16); }
 }

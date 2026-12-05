@@ -377,6 +377,7 @@ struct IOSLibraryEmptyState<Actions: View>: View {
     let detail: String
     var footer: String? = nil
     var showsBackground = true
+    var verticalPadding: CGFloat = 16
     @ViewBuilder var actions: () -> Actions
 
     var body: some View {
@@ -396,7 +397,7 @@ struct IOSLibraryEmptyState<Actions: View>: View {
         .multilineTextAlignment(.center)
         .frame(maxWidth: 384)
         .padding(.horizontal, 24)
-        .padding(.vertical, 16)
+        .padding(.vertical, verticalPadding)
         .frame(maxWidth: .infinity)
         .background {
             if showsBackground {
@@ -410,8 +411,9 @@ struct IOSLibraryEmptyState<Actions: View>: View {
 }
 
 extension IOSLibraryEmptyState where Actions == EmptyView {
-    init(appearance: IOSAppearance, art: String, title: String, detail: String, showsBackground: Bool = true) {
-        self.init(appearance: appearance, art: art, title: title, detail: detail, showsBackground: showsBackground) { EmptyView() }
+    init(appearance: IOSAppearance, art: String, title: String, detail: String, showsBackground: Bool = true, verticalPadding: CGFloat = 16) {
+        self.init(appearance: appearance, art: art, title: title, detail: detail, showsBackground: showsBackground,
+                  verticalPadding: verticalPadding) { EmptyView() }
     }
 }
 
@@ -530,9 +532,9 @@ struct IOSSegments: UIViewRepresentable {
 struct IOSNoteRow: View {
     let host: NativeHost
     let note: IOSNote
+    let cardState: IOSLibraryCardState
     let wide: Bool
     let width: CGFloat
-    let listInset: CGFloat
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .body) private var titleSize = IOSTypography.fontSize
 
@@ -577,21 +579,13 @@ struct IOSNoteRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(minHeight: showDetails ? 36 : 44)
         .background {
-            Button { host.openLibraryNote(note) } label: {
+            Button { host.openLibraryNote(note, from: cardState) } label: {
                 Color.clear.contentShape(Rectangle())
             }
-            .buttonStyle(IOSListRowStyle(radius: max(0, host.appearance.corners.card - listInset)))
+            .buttonStyle(IOSRowHighlightStyle(radius: host.appearance.corners.element))
             .accessibilityLabel("打开 " + displayTitle).accessibilitySortPriority(1)
             .accessibilityIdentifier("library-note-" + note.id)
         }
-    }
-}
-
-private struct IOSListRowStyle: ButtonStyle {
-    let radius: CGFloat
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.background(
-            configuration.isPressed ? Color(uiColor: IOSSemanticColors.pressed) : .clear, in: RoundedRectangle(cornerRadius: radius, style: .circular))
     }
 }
 
@@ -762,7 +756,11 @@ struct IOSNoteCard: View {
         return count == 2 ? [next] : [next, (slide + count - 1) % count]
     }
 
-    private func open() { host.openLibraryNote(note, imageLed: content.imageLed) }
+    private func open() {
+        let index = content.imageLed ? slide : 0
+        let image = imageRequest(at: index).flatMap { thumbnail(for: $0.source) }
+        host.openLibraryNote(note, from: cardState, photoIndex: index, thumbnail: image)
+    }
     private func imageRequest(at index: Int) -> ImageRequest? {
         guard content.images.indices.contains(index), let binding = host.vault?.binding else { return nil }
         let source = ImageSource(binding: binding, notePath: note.relativePath, target: content.images[index])
@@ -827,7 +825,7 @@ private struct IOSCardImagePager: UIViewRepresentable {
             delegate = self
             isPagingEnabled = true
             bounces = false
-            showsHorizontalScrollIndicator = false
+            hideScrollIndicators()
             contentInsetAdjustmentBehavior = .never
             for page in pages {
                 page.clipsToBounds = true
@@ -922,15 +920,18 @@ struct IOSNoteImages: View {
     let images: [String]
     var captions: [String?] = []
     var initialAspectRatio: CGFloat?
+    var openingPhoto: IOSNoteOpeningPhoto?
+    var awaitingAspectRatio = false
     var onPageChange: ((Int) -> Void)?
-    @State private var page = 0
+    @State private var selectedPage: Int?
+    private var page: Int { selectedPage ?? images.firstIndex(where: { $0 == openingPhoto?.target }) ?? 0 }
     @State private var expanded = false
     @State private var layout: (request: LayoutRequest, aspectRatio: CGFloat)?
-    private static let minimumAspectRatio: CGFloat = 9 / 16
+    static let minimumAspectRatio: CGFloat = 9 / 16
 
     var body: some View {
         let request = host.vault.map { LayoutRequest(binding: $0.binding, path: path, images: images, revision: host.revision) }
-        let resolved = layout.flatMap { $0.request.matchesSource(request) ? $0.aspectRatio : nil } ?? initialAspectRatio
+        let resolved = layout.flatMap { $0.request.matchesSource(request) ? $0.aspectRatio : nil } ?? initialAspectRatio ?? openingPhoto?.aspectRatio
         Color.clear.aspectRatio(resolved ?? Self.minimumAspectRatio, contentMode: .fit)
             .overlay {
                 if images.count > 1 {
@@ -943,8 +944,8 @@ struct IOSNoteImages: View {
             .clipShape(RoundedRectangle(cornerRadius: host.appearance.corners.compact))
             .frame(maxWidth: .infinity)
             .buttonStyle(.plain)
-            .task(id: request) {
-                guard let request else { return }
+            .task(id: awaitingAspectRatio ? nil : request) {
+                guard !awaitingAspectRatio, let request else { return }
                 if layout == nil, let initialAspectRatio {
                     layout = (request, initialAspectRatio)
                 } else {
@@ -955,7 +956,7 @@ struct IOSNoteImages: View {
             .onChange(of: images) { previous, current in
                 let target = previous.indices.contains(page) ? previous[page] : nil
                 if !current.indices.contains(page) || current[page] != target {
-                    page = target.flatMap { current.firstIndex(of: $0) } ?? 0
+                    selectedPage = target.flatMap { current.firstIndex(of: $0) }
                 }
             }
             .fullScreenCover(isPresented: $expanded) {
@@ -1005,7 +1006,7 @@ struct IOSNoteImages: View {
     }
 
     private func pager(expandable: Bool, loadsImages: Bool = true) -> some View {
-        TabView(selection: $page) {
+        TabView(selection: Binding(get: { page }, set: { selectedPage = $0 })) {
             ForEach(Array(pages.enumerated()), id: \.element.id) { index, item in
                 Group {
                     if expandable {
@@ -1051,7 +1052,8 @@ struct IOSNoteImages: View {
                        onBlackBackground: Bool = false) -> some View {
         let link = MarkdownTarget.link(target)
         return IOSResolvedImage(host: host, target: link.target, source: path, wiki: link.wiki,
-                                fillsWidth: fillsWidth, loadsImage: loadsImage, onBlackBackground: onBlackBackground)
+                                fillsWidth: fillsWidth, loadsImage: loadsImage, onBlackBackground: onBlackBackground,
+                                preview: host.vault?.cachedCardImage(path: path, target: target) ?? (openingPhoto?.target == target ? openingPhoto?.thumbnail : nil))
     }
 }
 
@@ -1071,6 +1073,21 @@ struct IOSFullScreenImagePreview<Content: View>: View {
             .statusBarHidden(true)
             .persistentSystemOverlays(.hidden)
             .accessibilityAction(.escape) { dismiss() }
+    }
+}
+
+struct IOSDetailWidthImage: View {
+    let image: UIImage
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let height = width * image.size.height / image.size.width
+            Image(uiImage: image).resizable()
+                .frame(width: width, height: height)
+                .frame(width: width, height: geometry.size.height)
+                .clipped()
+        }
     }
 }
 
@@ -1094,6 +1111,7 @@ struct IOSResolvedImage: View {
     var fillsWidth = false
     var loadsImage = true
     var onBlackBackground = false
+    var preview: UIImage?
     @Environment(\.displayScale) private var displayScale
     @State private var size: CGSize = .zero
     @State private var loading: Request?
@@ -1105,20 +1123,15 @@ struct IOSResolvedImage: View {
         let request = imageSource.flatMap { source in
             pixelLimit.map { Request(source: source, pixels: $0, revision: host.revision) }
         }
+        let currentImage = loaded.flatMap { $0.source == imageSource ? $0.image : nil }
+        let previewImage = issue?.source == imageSource ? nil : preview
         Color.clear
         .overlay {
-            if let loaded, loaded.source == imageSource {
+            if let image = currentImage ?? previewImage {
                 if fillsWidth {
-                    GeometryReader { geometry in
-                        let width = geometry.size.width
-                        let height = width * loaded.image.size.height / loaded.image.size.width
-                        Image(uiImage: loaded.image).resizable()
-                            .frame(width: width, height: height)
-                            .frame(width: width, height: geometry.size.height)
-                            .clipped()
-                    }
+                    IOSDetailWidthImage(image: image)
                 } else {
-                    Image(uiImage: loaded.image).resizable().aspectRatio(contentMode: contentMode)
+                    Image(uiImage: image).resizable().aspectRatio(contentMode: contentMode)
                 }
             } else {
                 if !onBlackBackground {

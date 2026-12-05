@@ -1,5 +1,5 @@
 import { MobileEmptyState } from "../business/MobileEmptyState";
-import { Fragment, Suspense, useEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { Fragment, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import type { AppViewState } from "../../src/App";
 import { noteFilterLabels } from "../../src/note-filter-labels";
 import { noteDetailPropertyPreviewRows, notePropertyPreviewKey } from "../../src/note-property-preview";
@@ -30,6 +30,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import ArrowLeft02Icon from "@hugeicons/core-free-icons/ArrowLeft02Icon";
 import MoreHorizontalIcon from "@hugeicons/core-free-icons/MoreHorizontalIcon";
 import PinIcon from "@hugeicons/core-free-icons/PinIcon";
+import PinOffIcon from "@hugeicons/core-free-icons/PinOffIcon";
 import RefreshIcon from "@hugeicons/core-free-icons/RefreshIcon";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
 import { WebTypographyProvider } from "./WebTypographyProvider";
@@ -152,21 +153,30 @@ function DraftReminder({ state: s }: { state: AppViewState }) {
   </>;
 }
 
-function WorkspaceContent({ state: s, heading }: { state: AppViewState; heading?: ReactNode }) {
-  const { "data-interface-theme": themeId, "data-workspace-layout": layoutId } = useThemeScopeProps();
-  const compactNavigation = layoutId === "rail" || layoutId === "topbar";
+function WorkspaceDetail({ state: s }: { state: AppViewState }) {
   if (s.openingNote && s.error) return <><h1 className="sr-only">{s.title}</h1>{s.detailReadFailed && <WorkspaceEmpty role="alert" connection illustration={(s.error as { code?: string })?.code === "NOTE_NOT_FOUND" ? "query" : undefined} title={(s.error as { code?: string })?.code === "NOTE_NOT_FOUND" ? "笔记不存在" : "无法打开笔记"} description={errorMessage(s.error)}><div className="web-workspace-actions">{s.canRetryDetail && <Button disabled={s.loading || s.working || s.switchingVault} onClick={s.onRetryDetail}>重试</Button>}<Button variant="outline" onClick={s.onBack}>{s.backLabel}</Button></div></WorkspaceEmpty>}</>;
   const editor = s.editor;
   const previewKey = notePropertyPreviewKey(s.status?.vaultId, editor?.initial.id ?? s.openingNoteId, editor?.initial.baseHash ?? s.openingContentHash);
-  if (s.openingNote || editor) return <NoteDetail
+  return <NoteDetail
     key={editor?.initial.id ?? s.openingNoteId}
     title={s.title}
     titleKnown={Boolean(editor ? editor.initial.title?.trim() : s.openingTitle)}
     showProperties={!s.status || s.capabilities.has("getNoteProperties")}
     propertyRows={noteDetailPropertyPreviewRows(previewKey)}
   >
-    {editor && <><h1 className="sr-only">{s.title}</h1><Editor {...editor} waitForPropertyLayout /></>}
+    {editor && <><h1 className="sr-only">{s.title}</h1><Editor key={editor.recentNote && JSON.stringify([editor.recentNote.note.relativePath, editor.recentNote.note.contentHash])} {...editor} waitForPropertyLayout /></>}
   </NoteDetail>;
+}
+
+function WorkspaceContent({ state: s, heading }: { state: AppViewState; heading?: ReactNode }) {
+  const { "data-interface-theme": themeId, "data-workspace-layout": layoutId } = useThemeScopeProps();
+  const compactNavigation = layoutId === "rail" || layoutId === "topbar";
+  const scope = JSON.stringify([s.status?.vaultId, s.environment?.vaultBinding, s.view]);
+  const lastList = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!s.detailView) lastList.current = s.collection.notes.length ? scope : null;
+  }, [scope, s.collection.notes.length, s.detailView]);
+  if (s.detailView && (s.nativeChrome || lastList.current !== scope || !s.status?.connected)) return null;
   if (s.view === "settings" && s.nativeChrome) return <Suspense fallback={null}><IOSSettings state={s} /></Suspense>;
   if (s.view === "settings") return <Suspense fallback={<SettingsLoading connected={s.status?.connected ?? (s.loading ? undefined : false)} />}><WebSettings state={s} /></Suspense>;
   if (s.view === "trash") {
@@ -209,11 +219,11 @@ function WorkspaceContent({ state: s, heading }: { state: AppViewState; heading?
   }
   const headingInToolbar = !s.collection.filters && s.collection.recentTags === undefined;
   return <>
-    {!s.isMobile && s.view === "home" && (s.capture
+    {!s.detailView && !s.isMobile && s.view === "home" && (s.capture
       ? <Suspense fallback={<HomeCaptureLoading />}><QuickCapture key={`${s.capture.draftScope ?? s.capture.vaultId}:${s.capture.vaultBinding ?? ""}`} {...s.capture} draftCount={compactNavigation ? s.drafts.records.length : s.capture.draftCount} draftLabel={compactNavigation ? "草稿" : undefined} /></Suspense>
       : s.loading && <HomeCaptureLoading />)}
-    {!headingInToolbar && pageHeading}
-    <NoteCollection key={s.view === "home" ? "home" : "notes"} {...s.collection} heading={headingInToolbar ? pageHeading : undefined}
+    {!s.detailView && !headingInToolbar && pageHeading}
+    <NoteCollection key={scope} hidden={s.detailView} {...s.collection} heading={headingInToolbar ? pageHeading : undefined}
       showCreateInToolbar={!compactNavigation}>{s.error ? null : <Suspense fallback={null}><CollectionEmpty state={s} /></Suspense>}</NoteCollection>
   </>;
 }
@@ -289,7 +299,7 @@ export function WebAppView({ state: s }: { state: AppViewState }) {
             </> : <BreadcrumbItem>{s.isMobile && (s.view === "home" || s.view === "notes") ? <Suspense fallback={<BreadcrumbPage>{s.title}</BreadcrumbPage>}><MobileTagActions key={`${s.status?.vaultId}:${s.view}`} tag={s.view === "notes" && !filters?.quickFilters.length && !s.sidebar.quickFilter ? s.sidebar.tag : null} title={s.title} vaultId={s.status?.vaultId} onRename={s.sidebar.onRenameTag} /></Suspense> : <BreadcrumbPage>{s.title}</BreadcrumbPage>}</BreadcrumbItem>}</BreadcrumbList></Breadcrumb>}
           </div>
           <HeaderActions aria-label={mobileActions ? "页面操作组" : undefined} className="web-header-actions">
-            {s.editor && s.capabilities.has("setNotePinned") && <TooltipProvider><Tooltip><TooltipTrigger render={<span className="web-pin-tooltip-trigger" tabIndex={s.pinDisabled ? 0 : undefined} />}><Button variant="ghost" size="icon" className={`web-header-icon${s.pinned ? " text-accent" : ""}`} aria-label={s.pinned ? "取消固定" : "固定到主页"} aria-description={!s.editor.initial.baseHash ? "保存笔记后可固定到主页" : undefined} aria-pressed={s.pinned} disabled={s.pinDisabled} onClick={s.onTogglePin}><HugeiconsIcon icon={PinIcon} fill={s.pinned ? "currentColor" : "none"} aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{!s.editor.initial.baseHash ? "保存笔记后可固定到主页" : s.pinned ? "取消固定" : "固定到主页"}</TooltipContent></Tooltip></TooltipProvider>}
+            {s.editor && s.capabilities.has("setNotePinned") && <TooltipProvider><Tooltip><TooltipTrigger render={<span className="web-pin-tooltip-trigger" tabIndex={s.pinDisabled ? 0 : undefined} />}><Button variant="ghost" size="icon" className={`web-header-icon${s.pinned ? " text-accent" : ""}`} aria-label={s.pinned ? "取消固定" : "固定到主页"} aria-description={!s.editor.initial.baseHash ? "保存笔记后可固定到主页" : undefined} aria-pressed={s.pinned} disabled={s.pinDisabled} onClick={s.onTogglePin}><HugeiconsIcon icon={s.pinned ? PinOffIcon : PinIcon} fill="none" aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{!s.editor.initial.baseHash ? "保存笔记后可固定到主页" : s.pinned ? "取消固定" : "固定到主页"}</TooltipContent></Tooltip></TooltipProvider>}
             {(s.isMobile || s.detailView && (showNoteAppearance || Boolean(s.onRequestDelete))) && <DropdownMenu onOpenChangeComplete={open => { if (!open && menuDelete.current) { menuDelete.current = false; s.onRequestDelete?.(); } }}><DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="web-header-icon" aria-label="页面操作" />}><HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true" /></DropdownMenuTrigger><DropdownMenuContent align="end" className="w-56">
               {s.isMobile && <><DropdownMenuItem disabled={!s.canCreate} onSelect={() => void s.onNew()}><AddIcon aria-hidden="true" />新建笔记</DropdownMenuItem><DropdownMenuItem disabled={!s.canRefresh} onSelect={s.onRefresh}><HugeiconsIcon icon={RefreshIcon} className={s.loading ? "animate-spin motion-reduce:animate-none" : undefined} aria-hidden="true" />刷新笔记库</DropdownMenuItem></>}
               {showNoteAppearance && <>
@@ -318,6 +328,7 @@ export function WebAppView({ state: s }: { state: AppViewState }) {
           {s.listTimeout === "refresh" && <Notice title="刷新超时" error action={<Button variant="outline" size="sm" disabled={s.refreshingPages || s.switchingVault} onClick={s.onRefreshBackground}>重试</Button>}>继续显示上次读取的内容。</Notice>}
           {!s.detailView && s.view !== "settings" && s.view !== "trash" && !showTagHeading && !showNoteHeading && (s.view === "home" ? <div className="web-home-mascot"><h1 className="sr-only">{s.title}</h1><Suspense fallback={null}><HomeMascot /></Suspense></div> : <div className={s.isMobile ? "sr-only" : "web-collection-heading"}>{collectionHeading}</div>)}
           <WorkspaceContent state={s} heading={showNoteHeading || showTagHeading ? collectionHeading : undefined} />
+          {s.detailView && <WorkspaceDetail state={s} />}
         </div></div>
         {s.isMobile && !s.nativeChrome && <footer className="web-mobile-record" hidden={s.detailView || (s.view !== "home" && s.view !== "notes") || s.search.open} aria-label="快捷记录">{mobileActions ? <ActionGroup size="lg">{searchControl}</ActionGroup> : searchControl}<div>{s.capture ? <Suspense fallback={<Button disabled className="w-full">记下此刻的想法…</Button>}><QuickCapture key={`${s.capture.draftScope ?? s.capture.vaultId}:${s.capture.vaultBinding ?? ""}`} {...s.capture} /></Suspense> : <Button disabled className="w-full">连接笔记库后开始记录</Button>}</div></footer>}
   </WorkspaceFrame></MobileActionGroupProvider>;
