@@ -381,7 +381,8 @@ extension NativeHost {
                 _ = try await editor.vault.object("deleteNote", ["id": editor.id, "baseHash": hash])
                 guard self.vault === editor.vault else { return }
                 self.removeDeletedNoteFromLists(editor.id)
-                if self.editor === editor { self.exitEditor() }
+                if self.editor === editor { self.exitEditor(deleted: true) }
+                else { self.refresh() }
             }
         default:
             if action.hasPrefix("tag:") {

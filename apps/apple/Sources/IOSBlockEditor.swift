@@ -15,12 +15,16 @@ struct IOSBlockEditor<Header: View>: View {
     var body: some View {
         let layout = document.imageLayout(imageNote: session.imageLed, covers: session.coverImages, paths: session.imagePaths)
         let targets = layout.gallery.map(\.target)
+        let photo = session.openingPhoto(in: targets)
+        let showsGallery = !targets.isEmpty && (!session.preparingOpeningImages || photo?.thumbnail != nil ||
+            targets.contains { session.vault.cachedCardImage(path: session.path ?? "", target: $0) != nil })
         LazyVStack(alignment: .leading, spacing: 0) {
-            if !targets.isEmpty {
+            if showsGallery {
                 IOSBlockImageRow(host: host, path: session.path ?? "", photos: layout.gallery, spacing: 0,
-                                 reorder: reorder, move: move, initialAspectRatio: session.preparedAspectRatio(for: targets))
+                                 reorder: reorder, move: move, initialAspectRatio: session.preparedAspectRatio(for: targets),
+                                 openingPhoto: photo, awaitingAspectRatio: session.preparingOpeningImages)
             }
-            header(!targets.isEmpty)
+            header(showsGallery)
             ForEach(layout.rows) { row in
                 blockRow(row).id(row.id)
             }
@@ -32,7 +36,9 @@ struct IOSBlockEditor<Header: View>: View {
         .onAppear { document.load(session.body) }
         .onDisappear { reorder.cancel() }
         .onChange(of: session.body) { _, body in document.load(body) }
-        .task(id: [session.path ?? ""] + targets) { await session.resolveImagePaths(for: targets) }
+        .task(id: [session.path ?? ""] + targets) {
+            if !session.preparingOpeningImages { await session.resolveImagePaths(for: targets) }
+        }
     }
 
     @ViewBuilder private func blockRow(_ row: IOSBlockDisplayRow) -> some View {
@@ -54,7 +60,7 @@ struct IOSBlockEditor<Header: View>: View {
             }
         } else {
             IOSBlockImageRow(host: host, path: session.path ?? "", photos: row.pictures, spacing: spacing(before: row.block),
-                             reorder: reorder, move: move)
+                             reorder: reorder, move: move, openingPhoto: session.openingPhoto(in: row.pictures.map(\.target)))
         }
     }
 
@@ -831,13 +837,16 @@ private struct IOSBlockImageRow: View {
     let reorder: BlockReorder
     let move: (UUID, UUID, Bool) -> Void
     var initialAspectRatio: CGFloat?
-    @State private var page = 0
+    var openingPhoto: IOSNoteOpeningPhoto?
+    var awaitingAspectRatio = false
+    @State private var page: Int?
 
     var body: some View {
-        let active = photos.indices.contains(page) ? photos[page] : photos.first
+        let index = page ?? photos.firstIndex(where: { $0.target == openingPhoto?.target }) ?? 0
+        let active = photos.indices.contains(index) ? photos[index] : photos.first
         VStack(spacing: 8) {
             IOSNoteImages(host: host, path: path, images: photos.map(\.target), captions: photos.map(\.caption),
-                          initialAspectRatio: initialAspectRatio,
+                          initialAspectRatio: initialAspectRatio, openingPhoto: openingPhoto, awaitingAspectRatio: awaitingAspectRatio,
                           onPageChange: { page = $0 })
             if let caption = active?.caption {
                 Text(caption).font(.subheadline).foregroundStyle(host.appearance.secondaryText)

@@ -187,9 +187,32 @@ describe("note workspace", () => {
     await waitFor(()=>expect(screen.getByRole('tab',{name:'最近更新'}).getAttribute('aria-selected')).toBe('true'));
     await waitFor(()=>expect(document.querySelector(`[data-note-id="${saved?.id}"]`)).not.toBeNull());
     const last=bridge.request.mock.calls.filter(([op])=>op==='queryNotes').at(-1)?.[1];
-    expect(last).toMatchObject({sort:'updatedAt',limit:30});
+    expect(last).toMatchObject({sort:'updatedAt',limit:36});
     expect(last).not.toHaveProperty('cursor');
     expect(bridge.request.mock.calls.filter(([op])=>op==='saveNote')).toHaveLength(1);
+  });
+
+  it.each(["home", "notes"])("loads and appends complete Web pages on %s, then shows the remaining notes", async route => {
+    window.history.replaceState(null, "", `#/${route}`);
+    const notes = Array.from({ length: 73 }, (_, index) => ({ ...note, id: `paged-note-${index}`, title: `笔记 ${index + 1}` }));
+    const implementation = bridge.request.getMockImplementation()!;
+    bridge.request.mockImplementation(async (operation, params) => {
+      if (operation !== "queryNotes") return implementation(operation, params);
+      const start = params?.cursor ? Number(params.cursor) : 0;
+      const end = start + Number(params?.limit);
+      return { notes: notes.slice(start, end), nextCursor: end < notes.length ? String(end) : null, coverage: status.coverage };
+    });
+    render(<App />);
+    const list = await screen.findByRole("list", { name: "笔记列表" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(36);
+    fireEvent.click(screen.getByRole("button", { name: "加载更多" }));
+    await within(list).findByRole("button", { name: "打开 笔记 72" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(72);
+    expect(bridge.request).toHaveBeenCalledWith("queryNotes", expect.objectContaining({ cursor: "36", limit: 36 }));
+    fireEvent.click(screen.getByRole("button", { name: "加载更多" }));
+    await within(list).findByRole("button", { name: "打开 笔记 73" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(73);
+    expect(screen.queryByRole("button", { name: "加载更多" })).toBeNull();
   });
 
   it("defaults home to recent updates and keeps pin actions in detail while returning to the chosen tab", async () => {
@@ -218,8 +241,11 @@ describe("note workspace", () => {
     expect(screen.queryByRole("button", {name:/固定/})).toBeNull();
     await user.click(screen.getByRole("button", {name:"打开 新内容"}));
     await screen.findByRole("textbox", {name:"笔记内容"});
-    await user.click(screen.getByRole("button", {name:"固定到主页"}));
-    await screen.findByRole("button", {name:"取消固定"});
+    const pinButton = screen.getByRole("button", {name:"固定到主页"});
+    expect(pinButton.querySelector('svg path[d="M3 3L21 21"]')).toBeNull();
+    await user.click(pinButton);
+    const unpinButton = await screen.findByRole("button", {name:"取消固定"});
+    expect(unpinButton.querySelector('svg path[d="M3 3L21 21"]')).not.toBeNull();
     expect(bridge.request.mock.calls.some(([op]) => op === "saveNote")).toBe(false);
     await user.click(noteSourceButton());
     await user.click(await screen.findByRole("tab", {name:/已固定/}));
@@ -228,7 +254,8 @@ describe("note workspace", () => {
     expect(screen.queryByRole("button", {name:/固定/})).toBeNull();
     await user.click(screen.getByRole("button", {name:"打开 新内容"}));
     await user.click(await screen.findByRole("button", {name:"取消固定"}));
-    await screen.findByRole("button", {name:"固定到主页"});
+    const restoredPinButton = await screen.findByRole("button", {name:"固定到主页"});
+    expect(restoredPinButton.querySelector('svg path[d="M3 3L21 21"]')).toBeNull();
     await user.click(noteSourceButton());
     await screen.findByText("把常用笔记固定在这里");
     expect(screen.getByRole("tab", {name:/已固定/}).getAttribute("aria-selected")).toBe("true");
@@ -620,7 +647,7 @@ describe("note workspace", () => {
     fireEvent.click(await screen.findByRole("button", { name: "筛选标签 生活" }));
     fireEvent.click(screen.getByRole("button", { name: "完成" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await waitFor(() => expect(bridge.request).toHaveBeenCalledWith("queryNotes", { query: "", tags: ["生活"], exactTags: true, includeCardPreview: true, limit: 30 }));
+    await waitFor(() => expect(bridge.request).toHaveBeenCalledWith("queryNotes", { query: "", tags: ["生活"], exactTags: true, includeCardPreview: true, limit: 36 }));
     window.location.hash = "#/settings";
     fireEvent(window, new Event("hashchange"));
     fireEvent.click(await screen.findByRole("button", { name: "笔记库操作（切换）" }));
@@ -1335,6 +1362,87 @@ it('enters detail loading immediately on a list click and edits only the latest 
   replaceEditorText('继续编辑最新正文');
   fireEvent.click(noteSourceButton());
   await waitFor(() => expect(bridge.request).toHaveBeenCalledWith('saveNote', expect.objectContaining({ body: '继续编辑最新正文', baseHash: 'latest-hash' })));
+});
+
+it('keeps the editor mounted when folder permission is lost after opening a list card', async () => {
+  bridge.browser = true;
+  const implementation = bridge.request.getMockImplementation()!;
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", {name:/^打开 /}));
+  const editor = await screen.findByRole("textbox", {name:"笔记内容"});
+  replaceEditorText("授权变化前的输入", editor);
+  bridge.request.mockImplementation((op, args) => op === "getStatus"
+    ? Promise.resolve({...status, connected:false, capabilities:["reauthorizeVault"]}) : implementation(op, args));
+  fireEvent.focus(window);
+  await screen.findByText("文件夹访问权限已失效，请重新授权以读取和保存。");
+  expect(screen.getByRole("textbox", {name:"笔记内容"})).toBe(editor);
+  bridge.request.mockImplementation(implementation);
+  fireEvent.focus(window);
+  await waitFor(() => expect(screen.queryByText("文件夹访问权限已失效，请重新授权以读取和保存。")).toBeNull());
+  expect(screen.getByRole("textbox", {name:"笔记内容"})).toBe(editor);
+  expect(readEditorText()).toBe("授权变化前的输入");
+});
+
+it('allows retry when a folder binding changes during a cold detail read', async () => {
+  bridge.browser = true;
+  const implementation = bridge.request.getMockImplementation()!;
+  let binding = "first";
+  let finishRead!: (value:Note) => void;
+  bridge.request.mockImplementation(async (op, args) => {
+    if (op === "getEnvironment") return {...await implementation(op, args), vaultBinding:binding};
+    if (op === "getNote" && binding === "first") return new Promise<Note>(resolve => { finishRead = resolve; });
+    return implementation(op, args);
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", {name:/^打开 /}));
+  binding = "second";
+  await act(async () => { fireEvent.focus(window); });
+  await act(async () => { finishRead({...note, body:"旧文件夹正文"}); });
+  fireEvent.click(await screen.findByRole("button", {name:"重试"}));
+  await screen.findByRole("textbox", {name:"笔记内容"});
+  expect(readEditorText()).toBe(note.body);
+});
+
+it('skips a recent body when the refreshed card already has a different version', async () => {
+  bridge.web = true;
+  const implementation = bridge.request.getMockImplementation()!;
+  const changed = {...note, title:"修改后的标题", body:"修改后的正文", contentHash:"new-hash"};
+  let external = false;
+  let resolveRead!: (value:Note) => void;
+  bridge.request.mockImplementation((op, args) => {
+    if (external && op === "queryNotes") return {notes:[changed], nextCursor:null, coverage:status.coverage};
+    if (external && op === "getNote") return new Promise<Note>(resolve => { resolveRead = resolve; });
+    return implementation(op, args);
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", {name:/^打开 /}));
+  await screen.findByRole("textbox", {name:"笔记内容"});
+  fireEvent.click(noteSourceButton());
+  await screen.findByRole("button", {name:/^打开 /});
+  external = true;
+  fireEvent.focus(window);
+  fireEvent.click(await screen.findByRole("button", {name:"打开 修改后的标题"}));
+  expect(screen.queryByRole("textbox", {name:"笔记内容"})).toBeNull();
+  await act(async () => { resolveRead(changed); });
+  await waitFor(() => expect(readEditorText()).toBe(changed.body));
+});
+
+it.each([false, true])('revalidates a warm detail without replacing local input (edited=%s)', async edited => {
+  const implementation = bridge.request.getMockImplementation()!;
+  let resolveRead!: (value: Note) => void;
+  let reads = 0;
+  bridge.request.mockImplementation((op, args) => op === "getNote" && ++reads === 2
+    ? new Promise<Note>(resolve => { resolveRead = resolve; }) : implementation(op, args));
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", {name:/^打开 /}));
+  await screen.findByRole("textbox", {name:"笔记内容"});
+  fireEvent.click(noteSourceButton());
+  fireEvent.click(await screen.findByRole("button", {name:/^打开 /}));
+  await waitFor(() => expect(readEditorText()).toBe(note.body));
+  if (edited) replaceEditorText("正在输入的新内容");
+  await act(async () => { resolveRead({...note, body:"外部修改", contentHash:"changed"}); });
+  await waitFor(() => expect(readEditorText()).toBe(edited ? "正在输入的新内容" : "外部修改"));
+  if (edited) expect(screen.getByText("笔记已有外部更新，已保留当前编辑")).toBeTruthy();
 });
 
 it('preserves list-only preview properties after saving until the next list response', async () => {

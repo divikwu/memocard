@@ -265,7 +265,6 @@
       "step": "1.5",
       "value": "1.5",
       "consumers": [
-        "apps/ui/ui/business/NoteCollectionFilterChips.tsx",
         "apps/ui/ui/business/TagsPage.tsx",
         "apps/ui/ui/components/breadcrumb.tsx",
         "apps/ui/ui/components/button.tsx",

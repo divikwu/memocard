@@ -27,7 +27,8 @@ it('merges mixed-case sources and keeps color settings in candidate rows only',a
   expect(selected.getAllByText('work')).toHaveLength(1);
   expect(selected.queryByRole('button',{name:/管理标签/})).toBeNull();
   await user.click(screen.getByRole('button',{name:'管理标签 ai'}));
-  await user.click(await screen.findByRole('button',{name:'设置标签颜色 ai'}));
+  const settings = await screen.findByRole('dialog',{name:'标签设置 ai'},{timeout:5000});
+  await user.click(within(settings).getByRole('button',{name:'设置标签颜色 ai'}));
   await user.click(await screen.findByRole('menuitemradio',{name:'绿色'}));
   await user.keyboard('{Escape}');
   expect(onLocateTag).not.toHaveBeenCalled();

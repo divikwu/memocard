@@ -1016,6 +1016,15 @@ test("image cards skip broken slides and separate pagination from opening a note
     const gallery = ui.getByRole("group", { name:"笔记图片" });
     const height = gallery.getBoundingClientRect().height;
     expect(height).toBeGreaterThan(0);
+    const dots = ui.getByRole("group", { name: "选择图片" });
+    expect(getComputedStyle(dots).height).toBe("16px");
+    expect(getComputedStyle(within(dots).getByRole("button", { name: "切换到第 1 张图片" })).height).toBe("24px");
+    if (matchMedia("(hover: hover) and (pointer: fine)").matches) {
+      await userEvent.hover(dots);
+      await waitFor(() => expect(getComputedStyle(dots).height).toBe("20px"));
+      await userEvent.hover(gallery);
+      await waitFor(() => expect(getComputedStyle(dots).height).toBe("16px"));
+    }
     await userEvent.click(ui.getByRole("button", {name:"切换到第 3 张图片"}));
     await ui.findByRole("button", {name:"打开笔记 · 第三张"});
     expect(ui.getByRole("button", {name:"切换到第 3 张图片"}).getAttribute("aria-current")).toBe("true");
@@ -3052,7 +3061,8 @@ test("Web collection headings align with the sidebar brand and retain compact sp
     for (const width of [768, 1440]) {
       await page.viewport(width, 900);
       for (const name of ["所有笔记", "标签"]) {
-        await userEvent.click(within(canvas.getByRole("navigation", {name: "主要导航"})).getByRole("button", {name}));
+        const navigation = await canvas.findByRole("navigation", {name: "主要导航"});
+        await userEvent.click(within(navigation).getByRole("button", {name}));
         if (name === "标签") await canvas.findByRole("textbox", {name: "搜索标签"}, {timeout: 5000});
         const title = await canvas.findByRole("heading", {name, level: 1});
         await waitFor(() => {
@@ -3624,6 +3634,7 @@ test("Web tag groups save shared membership without changing any notes", async (
 
 test("Web tag directory supports flat labels, shared pins, renaming and responsive layouts", async () => {
   await commands.setReducedMotion("reduce");
+  await page.viewport(1440, 1000);
   const previousHash = location.hash;
   localStorage.clear();
   localStorage.setItem("memocard-web-appearance-v1", JSON.stringify({ interfaceTheme: "classic" }));
@@ -3869,7 +3880,8 @@ test("Web home and all-notes collections share responsive widths", async () => {
           for (const height of [1200, 1600]) {
             await page.viewport(1440, height);
             await waitFor(() => {
-              expect(list.getBoundingClientRect().bottom).toBeCloseTo(scroll.getBoundingClientRect().bottom - 16, 1);
+              const bottomInset = route === "home" ? 48 : 16;
+              expect(list.getBoundingClientRect().bottom).toBeCloseTo(scroll.getBoundingClientRect().bottom - bottomInset, 1);
               expect(scroll.scrollHeight).toBeLessThanOrEqual(scroll.clientHeight + 1);
             });
             expect(getComputedStyle(list).overflowY).toBe("visible");
@@ -5689,16 +5701,26 @@ if (!inject("uiQualityTouch")) test("note type indicator slides only when the fi
   await page.viewport(1280, 900);
   await commands.setReducedMotion("no-preference");
   const previousHash = location.hash;
+  const appearanceKey = "memocard-web-appearance-v1";
+  const previousAppearance = localStorage.getItem(appearanceKey);
+  localStorage.setItem(appearanceKey, JSON.stringify({ interfaceTheme: "minimal", theme: "light" }));
   history.replaceState(null, "", "#/notes");
   const fixture = await createWorkspaceFixture();
   const release = setStorybookRequestHandler(fixture.request);
   const view = render(<WebAppearanceProvider><App renderView={renderWebApp} /></WebAppearanceProvider>);
   try {
     const canvas = within(view.container);
-    const list = await canvas.findByRole("tablist", { name: "类型" });
+    await canvas.findByRole("list", { name: "笔记列表" });
+    const list = canvas.getByRole("tablist", { name: "类型" });
     const all = within(list).getByRole("tab", { name: "全部类型" });
     const images = within(list).getByRole("tab", { name: "有图片" });
     const links = within(list).getByRole("tab", { name: "有链接" });
+    const navigation = await canvas.findByRole("navigation", { name: "顶部导航" });
+    const home = within(navigation).getByRole("button", { name: "主页" });
+    expect(getComputedStyle(list).columnGap).toBe(getComputedStyle(navigation).columnGap);
+    for (const property of ["height", "paddingInlineStart", "fontWeight", "transitionProperty", "outlineOffset"] as const) {
+      expect(getComputedStyle(images)[property]).toBe(getComputedStyle(home)[property]);
+    }
     await waitFor(() => expect(list.querySelector('[data-slot="tabs-indicator"]:not([hidden])')).toBeVisible());
     const indicator = list.querySelector<HTMLElement>('[data-slot="tabs-indicator"]')!;
     const plate = () => getComputedStyle(indicator);
@@ -5712,11 +5734,20 @@ if (!inject("uiQualityTouch")) test("note type indicator slides only when the fi
     expect(all).toHaveAttribute("aria-selected", "true");
     expectIdle(images);
     expectIdle(links);
-    expect(plate().backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
-    expect(plate().getPropertyValue("--color-tab-active")).toBe(plate().getPropertyValue("--color-neutral"));
+    expect(plate().backgroundColor).toBe("rgb(255, 255, 255)");
     await waitFor(() => expect(offset()).toBeCloseTo(target(all), 1));
-    expect(plate().transitionDuration).toBe("0.165s, 0.165s");
+    const navPlate = getComputedStyle(navigation, "::before");
+    expect(plate().transitionDuration).toBe(
+      [navPlate.transitionDuration, navPlate.transitionDuration].join(", "),
+    );
+    expect(plate().transitionTimingFunction).toBe(
+      [navPlate.transitionTimingFunction, navPlate.transitionTimingFunction].join(", "),
+    );
+    await userEvent.hover(home);
+    const hoverColor = getComputedStyle(home).backgroundColor;
+    expect(hoverColor).not.toBe("rgba(0, 0, 0, 0)");
     await userEvent.hover(images);
+    expect(getComputedStyle(images).backgroundColor).toBe(hoverColor);
     expect(offset()).toBeCloseTo(target(all), 1);
     expect(all).toHaveAttribute("aria-selected", "true");
     await expectSlide(indicator, () => userEvent.click(images));
@@ -5734,8 +5765,13 @@ if (!inject("uiQualityTouch")) test("note type indicator slides only when the fi
     await waitFor(() => expect(list.scrollLeft).toBeGreaterThan(0));
     await waitFor(() => expect(offset()).toBeCloseTo(target(links), 1));
     expect(plate().transitionDuration).toBe("0s");
+    expect(plate().backgroundColor).toBe("rgb(255, 255, 255)");
     expect(Number.parseFloat(plate().width)).toBeCloseTo(links.getBoundingClientRect().width, 1);
-  } finally { view.unmount(); release(); history.replaceState(null, "", previousHash || "#/"); }
+  } finally {
+    view.unmount(); release(); history.replaceState(null, "", previousHash || "#/");
+    if (previousAppearance === null) localStorage.removeItem(appearanceKey);
+    else localStorage.setItem(appearanceKey, previousAppearance);
+  }
 });
 
 if (!inject("uiQualityTouch")) test("top navigation slides its light highlight when the current page changes", async () => {

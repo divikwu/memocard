@@ -1,3 +1,4 @@
+import type { RecentNote } from './recent-note';
 import { contentTypePropertyKey } from '@memocard/contracts';
 import type { ComponentType, ComponentProps, SVGProps } from "react";
 import { Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject, type PointerEvent } from 'react';
@@ -254,7 +255,7 @@ function applyPendingChange(current:Properties | undefined, change:PropertyChang
   return {...current,properties:change.remove ? current.properties.filter(property => property.name !== change.name) : existing ? current.properties.map(property => property.name === change.name ? updated : property) : [...current.properties,updated]};
 }
 
-function NoteProperties({ note, scopeKey = note?.id ?? 'new', savedProperties, saveError, renderHeader, children, pendingChanges = [], tags: bodyValues, inheritedTags = [], relativePath, vaultBinding, layoutConnection, iconAccess = false, reserveBodySpace = false, waitForPropertyLayout = false, canEdit, canRead = canEdit, busy, onApply, onApplyValue, onLocateTag, onChangeTag }: { note?:Note; scopeKey?:string; savedProperties?:Properties; saveError?:string; renderHeader?:(notice:ReactNode, ownsSaveError:boolean)=>ReactNode; children?:ReactNode; pendingChanges?:PropertyChange[]; tags:string[]; inheritedTags?:string[]; relativePath?:string; vaultBinding?:string; layoutConnection?:PropertyLayoutConnection; iconAccess?:boolean; reserveBodySpace?:boolean; waitForPropertyLayout?:boolean; canEdit:boolean; canRead?:boolean; busy:boolean; onApply:(change:PropertyChange)=>Promise<void>; onApplyValue?:(change:PropertyChange, previous:PropertyChange)=>Promise<void>; onLocateTag?:(tag:string)=>void; onChangeTag?:(from:string,to:string | null)=>Promise<void> }) {
+function NoteProperties({ note, recentNote, scopeKey = note?.id ?? 'new', savedProperties, saveError, renderHeader, children, pendingChanges = [], tags: bodyValues, inheritedTags = [], relativePath, vaultBinding, layoutConnection, iconAccess = false, reserveBodySpace = false, waitForPropertyLayout = false, canEdit, canRead = canEdit, busy, onApply, onApplyValue, onLocateTag, onChangeTag }: { note?:Note; recentNote?:RecentNote; scopeKey?:string; savedProperties?:Properties; saveError?:string; renderHeader?:(notice:ReactNode, ownsSaveError:boolean)=>ReactNode; children?:ReactNode; pendingChanges?:PropertyChange[]; tags:string[]; inheritedTags?:string[]; relativePath?:string; vaultBinding?:string; layoutConnection?:PropertyLayoutConnection; iconAccess?:boolean; reserveBodySpace?:boolean; waitForPropertyLayout?:boolean; canEdit:boolean; canRead?:boolean; busy:boolean; onApply:(change:PropertyChange)=>Promise<void>; onApplyValue?:(change:PropertyChange, previous:PropertyChange)=>Promise<void>; onLocateTag?:(tag:string)=>void; onChangeTag?:(from:string,to:string | null)=>Promise<void> }) {
   const tags = [...new Set(bodyValues.map(tagKey))];
   const inheritedKey = JSON.stringify(inheritedTags);
   const tooltipId = useId();
@@ -263,7 +264,8 @@ function NoteProperties({ note, scopeKey = note?.id ?? 'new', savedProperties, s
   const [open, setOpen] = useState(false);
   const dataScope = JSON.stringify([vaultBinding, scopeKey]);
   const [loadedData, setLoadedData] = useState<{scope:string; value:Properties}>();
-  const sourceData = loadedData?.scope === dataScope ? loadedData.value : undefined;
+  const snapshot = note && recentNote?.note.contentHash === note.contentHash && recentNote.note.id === note.id ? recentNote : undefined;
+  const sourceData = loadedData?.scope === dataScope ? loadedData.value : snapshot?.properties;
   const setData = useCallback((update:Properties | ((current:Properties | undefined)=>Properties | undefined)) => {
     setLoadedData(previous => {
       const value = typeof update === 'function' ? update(previous?.scope === dataScope ? previous.value : undefined) : update;
@@ -300,7 +302,13 @@ function NoteProperties({ note, scopeKey = note?.id ?? 'new', savedProperties, s
   const [removing, setRemoving] = useState<NoteProperty | null>(null);
   const [typeChange, setTypeChange] = useState<{property:NoteProperty;type:PropertyType} | null>(null);
   const [changingType, setChangingType] = useState(false);
-  const presentation = usePropertyLayout(scopeKey, canRead, vaultBinding, layoutConnection);
+  const liveLayout = usePropertyLayout(scopeKey, canRead, vaultBinding, layoutConnection);
+  const cachedLayout = snapshot?.layout;
+  const presentation = cachedLayout && (!liveLayout.ready || (liveLayout.error && !liveLayout.layout.contentHash))
+    ? {...liveLayout, ready:true, layout:cachedLayout} : liveLayout;
+  useEffect(() => {
+    if (snapshot && liveLayout.ready && !liveLayout.error && !liveLayout.saving) snapshot.layout = liveLayout.layout;
+  }, [snapshot, liveLayout.ready, liveLayout.error, liveLayout.saving, liveLayout.layout]);
   const [layoutAnnouncement, setLayoutAnnouncement] = useState('');
   const panelTrigger = useRef<HTMLButtonElement>(null);
   const inlineCell = useRef<HTMLElement | null>(null);
@@ -427,7 +435,9 @@ function NoteProperties({ note, scopeKey = note?.id ?? 'new', savedProperties, s
         const value = await request<Properties>('getNoteProperties', {...(note?.contentHash ? {id:note.id} : {}),...(vaultBinding ? {vaultBinding} : {}),deferWhileIndexing:true});
         if (!active) return;
         hasPropertyData.current = dataScope;
-        setData({...value,properties:value.properties.map(listAsMultiSelect),...(!note?.contentHash ? {tagProperty:{name:'tags',type:'list',value:JSON.parse(inheritedKey) as string[],editable:true}} : {})});
+        const normalized = {...value,properties:value.properties.map(listAsMultiSelect)};
+        if (snapshot && value.contentHash === snapshot.note.contentHash) snapshot.properties = normalized;
+        setData(note?.contentHash ? normalized : {...normalized,tagProperty:{name:'tags',type:'list',value:JSON.parse(inheritedKey) as string[],editable:true}});
       } catch (cause) {
         if (!active) return;
         if (cause && typeof cause === 'object' && 'code' in cause && cause.code === 'INDEXING') {
@@ -440,7 +450,7 @@ function NoteProperties({ note, scopeKey = note?.id ?? 'new', savedProperties, s
     }
     void load();
     return () => { active = false; clearTimeout(retry); };
-  }, [note?.id, note?.contentHash, canRead, savedProperties, readRevision, inheritedKey, dataScope, vaultBinding, setData]);
+  }, [note?.id, note?.contentHash, canRead, savedProperties, readRevision, inheritedKey, dataScope, vaultBinding, setData, snapshot]);
   useEffect(() => {
     if (!canRead) return;
     let active = true;

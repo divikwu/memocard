@@ -231,6 +231,7 @@ class InlineTagTextView: UITextView {
         storage.addLayoutManager(layout)
         layout.addTextContainer(container)
         super.init(frame: .zero, textContainer: container)
+        hideScrollIndicators()
     }
 
     required init?(coder: NSCoder) { nil }
@@ -460,6 +461,7 @@ private struct CaptureTagTable: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> UITableView {
         let table = UITableView(frame: .zero, style: .plain)
+        table.hideScrollIndicators()
         table.backgroundColor = .clear
         table.rowHeight = rowHeight
         table.separatorStyle = .none

@@ -17,6 +17,7 @@ import { createId } from "./uuid";
 import { subscribeToOpenNotes } from "./open-note";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { isIOSNative } from "./ios-mode";
+import { RecentNotes, type RecentNote } from "./recent-note";
 import { recentNoteTags } from "./recent-note-tags";
 
 type View = "home" | "notes" | "tags" | "settings" | "trash";
@@ -77,6 +78,8 @@ export type AppViewState = {
 export function App({ renderView = renderWebApp, preloadEditor = preloadWebEditor }: { renderView?: (state: AppViewState) => React.ReactNode; preloadEditor?: () => Promise<unknown> } = {}) {
   const isMobile = useIsMobile() || isIOSNative;
   const [view, setView] = useState<View>(getView);
+  // Full Web collection pages form complete rows at every supported grid width (1–4 columns).
+  const notePageSize = !isIOSNative && (view === "home" || view === "notes") ? 36 : 30;
   const [trashVersion,setTrashVersion] = useState(0);
   const returnView = useRef<View>(getView() === "settings" || getView() === "trash" || getView() === "tags" ? "notes" : getView());
   const [homeTab, setHomeTab] = useState<"recent" | "pinned">("recent");
@@ -166,7 +169,12 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
   const [error, setError] = useState<unknown>("");
   const [notice, setNotice] = useState("");
   const [selectionNotice, setSelectionNotice] = useState("");
-  const [editing, setEditing] = useState<(Draft & { note?: Note }) | null>(null);
+  const [editing, setEditing] = useState<(Draft & { note?: Note; recentNote?: RecentNote }) | null>(null);
+  const cacheScope = status?.connected && status.vaultId && !isIOSNative
+    ? JSON.stringify([status.vaultId, environment?.vaultBinding]) : null;
+  const recentNotes = useMemo(() => cacheScope ? new RecentNotes() : null, [cacheScope]);
+  const activeCache = useRef(recentNotes);
+  useLayoutEffect(() => { activeCache.current = recentNotes; }, [recentNotes]);
   const [pendingOpenNote, setPendingOpenNote] = useState<string | null>(null);
   const generation = useRef(0);
   const refreshCount = useRef(0);
@@ -189,24 +197,26 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
     if (returnToList) window.history.replaceState(window.history.state, '', `#/${returnView.current}`);
     return true;
   }, []);
+  const [restoreRevision, setRestoreRevision] = useState(0);
   const restoreListPosition = useCallback(() => {
     if (isMobile && searchNoteReturn.current && searchNoteReturn.current === status?.vaultId) {
       searchNoteReturn.current = null;
       setSearchPresentation("open");
       return;
     }
-    const activeAtReturn = document.activeElement;
-    requestAnimationFrame(() => {
-      const container = scrollContainer.current;
-      if (container) container.scrollTop = returnScroll.current;
-      const active = document.activeElement;
-      if (active !== activeAtReturn && active !== document.body && active !== container) return;
-      const previous = returnFocus.current;
-      const id = returnNoteId.current;
-      const row = id && container ? Array.from(container.querySelectorAll<HTMLElement>('[data-note-id]')).find(item => item.dataset.noteId === id) : undefined;
-      (previous?.isConnected ? previous : row?.querySelector<HTMLElement>('.ui-note-open'))?.focus({ preventScroll: true });
-    });
+    setRestoreRevision(revision => revision + 1);
   }, [isMobile,status?.vaultId]);
+  useLayoutEffect(() => {
+    if (!restoreRevision || editorHash.current) return;
+    const container = scrollContainer.current;
+    if (!container) return;
+    container.scrollTop = returnScroll.current;
+    const previous = returnFocus.current;
+    const id = returnNoteId.current;
+    const row = id ? Array.from(container.querySelectorAll<HTMLElement>('[data-note-id]')).find(item => item.dataset.noteId === id) : undefined;
+    const target = row?.querySelector<HTMLElement>('.ui-note-open') ?? previous;
+    if (target?.isConnected) target.focus({ preventScroll: true });
+  }, [restoreRevision]);
   const capabilities = useMemo(() => new Set([...(status?.capabilities ?? []), ...(environment?.capabilities ?? [])]), [status, environment]);
   const sharedTagPreferencesEnabled = capabilities.has('getTagPreferences') && capabilities.has('setTagPreferences');
   useEffect(() => {
@@ -273,7 +283,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
             const refreshed: Note[] = [];
             for (let index = 0; index < pageCount; index++) {
               if (current !== generation.current) return null;
-              page = await request<NotePage>("queryNotes", { query: "", ...(!resetFilters && view !== "home" && activeTags.length ? {tags: activeTags, exactTags: true, ...(activeTags.length > 1 && {tagMatch: "any"})} : {tags: []}), ...(quickFilters.length && !resetFilters && view !== "home" ? (quickFilter ? { quickFilter } : { quickFilters }) : {}), ...(view === "home" ? { sort: homeTab === "pinned" ? "pinnedAt" : "updatedAt", ...(homeTab === "pinned" ? { pinned: true } : {}) } : {}), ...((view === "home" || view === "notes") && { includeCardPreview: true }), limit: 30, ...(nextCursor ? {cursor: nextCursor} : {}) });
+              page = await request<NotePage>("queryNotes", { query: "", ...(!resetFilters && view !== "home" && activeTags.length ? {tags: activeTags, exactTags: true, ...(activeTags.length > 1 && {tagMatch: "any"})} : {tags: []}), ...(quickFilters.length && !resetFilters && view !== "home" ? (quickFilter ? { quickFilter } : { quickFilters }) : {}), ...(view === "home" ? { sort: homeTab === "pinned" ? "pinnedAt" : "updatedAt", ...(homeTab === "pinned" ? { pinned: true } : {}) } : {}), ...((view === "home" || view === "notes") && { includeCardPreview: true }), limit: notePageSize, ...(nextCursor ? {cursor: nextCursor} : {}) });
               refreshed.push(...page.notes);
               nextCursor = page.nextCursor;
               if (!nextCursor) break;
@@ -299,7 +309,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
         registry, pinsResult,
       ]);
       if (current !== generation.current) return;
-      if (background && !editingRef.current && scrollContainer.current && scrollContainer.current.scrollTop > 0) {
+      if (background && !editorHash.current && !editingRef.current && scrollContainer.current && scrollContainer.current.scrollTop > 0) {
         const container = scrollContainer.current;
         const top = container === document.scrollingElement ? 0 : container.getBoundingClientRect().top;
         const row = Array.from(container.querySelectorAll<HTMLElement>("[data-note-id]")).find(item => item.getBoundingClientRect().bottom > top);
@@ -332,7 +342,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
         if (pendingRefresh.current && !loadingMore.current && !selectingVault.current) void refresh(true);
       }
     }
-  }, [activeTags, quickFilters, quickFilter, filterScope, view, homeTab]);
+  }, [activeTags, quickFilters, quickFilter, filterScope, view, homeTab, notePageSize]);
 
   const invalidateRequests = useCallback(() => { generation.current++; }, []);
   useEffect(() => { void refresh(); return invalidateRequests; }, [refresh, invalidateRequests]);
@@ -433,13 +443,13 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
     finally { setWorking(false); }
   }
 
-  const showEditor = useCallback((draft: Draft, note?: Note) => {
+  const showEditor = useCallback((draft: Draft, note?: Note, recentNote?: RecentNote) => {
     editorGeneration.current++;
     if (openingLink.current && openingLink.current !== draft.id) setPendingOpenNote(openingLink.current);
     openingLink.current = null;
     if (!editingRef.current && !editorHash.current) { returnView.current = view === 'settings' || view === 'trash' || view === 'tags' ? 'notes' : view; returnScroll.current = scrollContainer.current?.scrollTop ?? 0; rememberReturnFocus(document.activeElement as HTMLElement); }
-    requestAnimationFrame(() => { if (scrollContainer.current) scrollContainer.current.scrollTop = 0; });
     const hash = `#/notes/${draft.baseHash ? draft.id : 'new'}`;
+    requestAnimationFrame(() => { if (editorHash.current === hash && scrollContainer.current) scrollContainer.current.scrollTop = 0; });
     editorHash.current = hash;
     if (draft.baseHash && window.location.hash === '#/notes/new' && window.history.state?.memocardDraft === draft.id) {
       window.history.replaceState(window.history.state, '', hash);
@@ -450,7 +460,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
     editorPosition.current = window.history.state?.memocardPosition;
     setView(returnView.current);
     editingRef.current = draft;
-    setEditing({ ...draft, note });
+    setEditing({ ...draft, note, recentNote });
     setPendingNoteId(null);
     setWorking(false);
   }, [view, status?.vaultId]);
@@ -464,32 +474,64 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
     }
     if (openingLink.current && openingLink.current !== id && !fromLink) setPendingOpenNote(openingLink.current);
     openingLink.current = fromLink ? id : null;
-    const currentRequest = ++editorGeneration.current;
+    let currentRequest = ++editorGeneration.current;
     if (!wasDetail) { returnView.current = view === 'settings' || view === 'trash' || view === 'tags' ? 'notes' : view; returnScroll.current = scrollContainer.current?.scrollTop ?? 0; rememberReturnFocus(searchOpen ? searchReturnFocus.current : document.activeElement as HTMLElement); }
     const hash = unsavedPage ? '#/notes/new' : `#/notes/${id}`;
     editorHash.current = hash; attemptedRoute.current = hash;
     pushPage(hash);
     setPendingNoteId(id); setView(returnView.current); setMenuOpen(false);
-    requestAnimationFrame(() => { if (scrollContainer.current) scrollContainer.current.scrollTop = 0; });
+    requestAnimationFrame(() => { if (editorHash.current === hash && scrollContainer.current) scrollContainer.current.scrollTop = 0; });
     const candidates = drafts.filter(item => item.id === id && !item.unscoped);
     const pending = draft ?? (candidates.length === 1 ? candidates[0] : undefined);
     void preloadEditor().catch(() => undefined);
     setWorking(true); setError("");
+    const cached = !pending && !unsavedPage && status?.vaultId === loadedVaultId.current
+      ? recentNotes?.match(notes.find(note => note.id === id)) : undefined;
+    const asDraft = (note: RecentNote['note']): Draft => ({
+      ...(pending ? { ...pending, updatedAt: pending.updatedAt ?? new Date().toISOString() }
+        : { id: note.id, title: note.title, body: note.body, tags: note.tags, baseHash: note.contentHash }),
+      relativePath: note.relativePath,
+      ...(isBrowserVault ? { vaultBinding: pending?.vaultBinding ?? note.vaultBinding ?? environment?.vaultBinding } : {}),
+    });
+    if (cached) {
+      showEditor(asDraft(cached.note), cached.note, cached);
+      currentRequest = editorGeneration.current;
+    }
+    const isCurrent = () => currentRequest === editorGeneration.current && activeCache.current === recentNotes
+      && (!cached || editingRef.current?.baseHash === cached.note.contentHash);
     try {
       const prefetched = routeNoteRequest.current;
       routeNoteRequest.current = null;
-      const current = await (prefetched?.id === id && prefetched.generation === generation.current ? prefetched.promise : request<Note & { vaultBinding?: string }>("getNote", { id }));
-      if (currentRequest !== editorGeneration.current) return;
-      showEditor({ ...(pending ? { ...pending, updatedAt: pending.updatedAt ?? new Date().toISOString() } : { id: current.id, ...(current.title === undefined ? {} : { title: current.title }), body: current.body, tags: current.tags, baseHash: current.contentHash }), relativePath: current.relativePath, ...(isBrowserVault ? { vaultBinding: pending?.vaultBinding ?? current.vaultBinding ?? environment?.vaultBinding } : {}) }, current);
+      const fresh = await (prefetched?.id === id && prefetched.generation === generation.current
+        ? prefetched.promise : request<RecentNote['note']>("getNote", { id }));
+      if (!isCurrent()) return;
+      const entry = recentNotes?.remember(fresh);
+      if (!cached) showEditor(asDraft(fresh), fresh, entry);
+      else if (entry !== cached) {
+        if (editorHandle.current?.canReplaceFromRead() === false) setNotice("笔记已有外部更新，已保留当前编辑");
+        else {
+          const draft = asDraft(fresh);
+          editingRef.current = draft;
+          setEditing({ ...draft, note: fresh, recentNote: entry });
+        }
+      }
     } catch (cause) {
-      if (currentRequest !== editorGeneration.current) return;
-      if (pending) showEditor({ ...pending, updatedAt: pending.updatedAt ?? new Date().toISOString() });
+      if (!isCurrent()) return;
+      if (cached) {
+        recentNotes?.forget(id);
+        if (bridgeErrorCode(cause) === "NOTE_NOT_FOUND" && editorHandle.current?.canReplaceFromRead() !== false) {
+          editingRef.current = null; setEditing(null); setPendingNoteId(id); setError(cause);
+        } else setNotice("暂时无法校验笔记，已保留当前内容");
+      } else if (pending) showEditor({ ...pending, updatedAt: pending.updatedAt ?? new Date().toISOString() });
       else if (unsavedPage && bridgeErrorCode(cause) === 'NOTE_NOT_FOUND') showEditor(unsavedPage);
       else setError(cause);
     } finally {
-      if (currentRequest === editorGeneration.current) { setWorking(false); openingLink.current = null; }
+      if (currentRequest === editorGeneration.current) {
+        if (!cached && activeCache.current !== recentNotes) setError(new Error("笔记库连接已变化，请重试打开笔记。"));
+        setWorking(false); openingLink.current = null;
+      }
     }
-  }, [drafts, showEditor, environment?.vaultBinding, leaveEditor, view, searchOpen, preloadEditor]);
+  }, [drafts, notes, recentNotes, status?.vaultId, showEditor, environment?.vaultBinding, leaveEditor, view, searchOpen, preloadEditor]);
 
   useEffect(() => () => { editorGeneration.current++; }, []);
 
@@ -498,11 +540,13 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
     return unsubscribe;
   }, [openNote]);
 
-  function finishEditing(_saved?:Note, deleted = false) {
+  function finishEditing(saved?:Note, deleted = false) {
     const destination = `#/${returnView.current}`;
     const previous = window.history.state?.memocardPrevious;
-    if (quickFilters.length) loadedPages.current = 1;
-    void refresh(true);
+    if (saved || deleted) {
+      if (refreshCount.current || loadingMore.current) pendingRefresh.current = true;
+      else void refresh(true);
+    }
     if (!deleted && !pendingOpenNote && previous === destination && window.location.hash === editorHash.current) {
       window.history.back();
       return;
@@ -531,7 +575,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
     setPaging(true);
     const current = generation.current;
     try {
-      const page = await request<NotePage>("queryNotes", { query: "", ...(view !== "home" && activeTags.length ? {tags: activeTags, exactTags: true, ...(activeTags.length > 1 && {tagMatch: "any"})} : {tags: []}), ...(quickFilters.length && view !== "home" ? (quickFilter ? { quickFilter } : { quickFilters }) : {}), ...(view === "home" ? { sort: homeTab === "pinned" ? "pinnedAt" : "updatedAt", ...(homeTab === "pinned" ? { pinned: true } : {}) } : {}), ...((view === "home" || view === "notes") && { includeCardPreview: true }), limit: 30, cursor });
+      const page = await request<NotePage>("queryNotes", { query: "", ...(view !== "home" && activeTags.length ? {tags: activeTags, exactTags: true, ...(activeTags.length > 1 && {tagMatch: "any"})} : {tags: []}), ...(quickFilters.length && view !== "home" ? (quickFilter ? { quickFilter } : { quickFilters }) : {}), ...(view === "home" ? { sort: homeTab === "pinned" ? "pinnedAt" : "updatedAt", ...(homeTab === "pinned" ? { pinned: true } : {}) } : {}), ...((view === "home" || view === "notes") && { includeCardPreview: true }), limit: notePageSize, cursor });
       if (generation.current !== current) return;
       setNotes((previous) => [...previous, ...page.notes.filter((note) => !previous.some((item) => item.id === note.id))]); setCursor(page.nextCursor);
       loadedPages.current++;
@@ -769,7 +813,11 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
           else await openNote(noteId);
         } else {
           setView(getView()); setMenuOpen(false);
-          if (getView() === 'home') { setCaptureOpened(true); setActiveTags([]); setQuickFilters([]); }
+          if (getView() === 'home') {
+            setCaptureOpened(true);
+            setActiveTags(current => current.length ? [] : current);
+            setQuickFilters(current => current.length ? [] : current);
+          }
           if (requested === '#/notes' || requested === '#/home' || requested === '#/trash') restoreListPosition();
         }
       })().finally(() => { if (routeLoading.current === requested) routeLoading.current = ''; });
@@ -813,10 +861,11 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
   const changeRecoveryOpen = (open:boolean) => {if(deletingDraft.current)return;setRecoveryOpen(open);setRecoveryError(null);if(!open)setDraftToDelete(null);};
   const refreshCurrentView = () => { if(view === "trash")setTrashVersion(value=>value+1);void refresh(); };
   const editorProps: EditorProps | null = editing ? {
-    initial: editing, initialNote: editing.note, onTagsChanged: () => { void refresh(true); }, handle: editorHandle,
+    initial: editing, initialNote: editing.note, recentNote: editing.recentNote, onTagsChanged: () => { void refresh(true); }, handle: editorHandle,
     capabilities, pendingLink: Boolean(pendingOpenNote), onClose: finishEditing, onSaved: finishEditing,
     onTitleChange: title => setEditing(current => current?.id === editing.id && current.title !== title ? { ...current, title } : current),
     onCommitted: note => {
+      recentNotes?.remember(note);
       // Save responses omit list-only preview properties. Keep the last cover until the list refreshes.
       setNotes(current => current.map(item => item.id === note.id ? {...note, cardPreview: note.cardPreview ?? item.cardPreview} : item));
       setEditing(current => current ? { ...current, id: note.id, baseHash: note.contentHash, note } : current);
@@ -872,9 +921,9 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
       const target = noteToDelete; setNoteToDelete(null);
       if (editingRef.current?.id !== target.id || loadedVaultId.current !== target.vaultId) return;
       setNotes(items => items.filter(item => item.id !== target.id));
+      recentNotes?.forget(target.id);
       searchSession.current?.removeNote(target.id);
       loadedPages.current = 1; setNotice("笔记已移入回收目录");
-      if (refreshCount.current > 0 || loadingMore.current) pendingRefresh.current = true;
       finishEditing(undefined, true);
     },
   } : null;

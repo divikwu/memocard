@@ -6,6 +6,7 @@ import { Tabs as TabsPrimitive, TabsList as TabsListPrimitive, TabsPanel, TabsTa
 import { renderElement } from "@ui-sdk/react/primitive"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn, cnState } from "../lib/utils"
+import { Button } from "./button"
 
 function Tabs({
   className,
@@ -76,6 +77,10 @@ function TabsTrigger({ className, render, ...props }: React.ComponentProps<typeo
   )
 }
 
+function TabsPillTrigger(props: Omit<React.ComponentProps<typeof TabsTrigger>, "className" | "render">) {
+  return <TabsTrigger {...props} render={<Button variant="ghost" />} className={cn(tabsPillTriggerStyles, "transition-[color,translate]")} />
+}
+
 function TabsContent({ className, ...props }: React.ComponentProps<typeof TabsPanel>) {
   return (
     <TabsPanel
@@ -88,4 +93,4 @@ function TabsContent({ className, ...props }: React.ComponentProps<typeof TabsPa
   )
 }
 
-export { Tabs, TabsList, TabsTrigger, TabsContent, tabsListVariants, tabsPillTriggerStyles, tabsTriggerStyles }
+export { Tabs, TabsList, TabsTrigger, TabsPillTrigger, TabsContent, tabsListVariants, tabsPillTriggerStyles, tabsTriggerStyles }

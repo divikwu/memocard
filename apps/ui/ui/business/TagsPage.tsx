@@ -24,7 +24,7 @@ import { Textarea } from "../components/textarea";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/table";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/empty";
 import { useHoverMenu, DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../components/dropdown-menu";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/tabs";
+import { Tabs, TabsContent, TabsList, TabsPillTrigger, TabsTrigger } from "../components/tabs";
 import { useThemeScopeProps } from "../components/theme-scope";
 import { useSlidingHover } from "../components/sliding-hover";
 import { SidebarIcon } from "./sidebar-icons";
@@ -40,6 +40,10 @@ const TagEditor = recoverableLazy(() => import("./tag-navigation-editor").then(m
 const TabsIndicator = recoverableLazy(() => import("../components/tabs-indicator"), "选中指示器", () => null);
 
 const groupIcon = <HugeiconsIcon icon={FoldersIcon} className="size-4 shrink-0" strokeWidth={2} aria-hidden="true" />;
+const tagViews = [
+  { id: "all", title: "全部", icon: <TagIcon /> },
+  { id: "groups", title: "标签群组", icon: groupIcon },
+];
 const viewTabStyles = "group/view-tab flex-none gap-1.5 md:bg-control font-normal text-primary hover:bg-[color-mix(in_oklch,var(--color-background-control),var(--color-text-primary)_5%)] data-active:font-medium data-active:hover:bg-tab-active";
 const viewTabIconStyles = "text-secondary group-data-active/view-tab:text-primary group-hover/view-tab:text-inherit";
 
@@ -69,6 +73,7 @@ export function TagsPage({ tags: indexedTags, heading, vaultId, loading, connect
   const { "data-interface-theme": interfaceTheme, "data-workspace-layout": layout } = useThemeScopeProps();
   const classicTheme = interfaceTheme === "classic" && layout !== "sidebar";
   const minimalTheme = interfaceTheme === "minimal" && layout !== "sidebar";
+  const useNoteTabStyles = minimalTheme && layout === "topbar";
   const hasCreateMenu = classicTheme || minimalTheme;
   const viewTabClassName = classicTheme ? "group/view-tab gap-1.5" : viewTabStyles;
   const { preferences, error, togglePinned, saveAppearance, updatePreferences } = useTagPreferences(vaultId);
@@ -310,9 +315,10 @@ export function TagsPage({ tags: indexedTags, heading, vaultId, loading, connect
       <div className="ui-tag-directory-tab-header">
         {isIOSNative ? <IOSInlineSegments title="标签视图" value={view}
           options={[{ id: "all", title: "全部" }, { id: "groups", title: "标签群组" }]} onChange={changeView} /> : <TabsList ref={tabs} variant={classicTheme ? "default" : "pill"} aria-label="标签视图"
-          data-transparent-inactive={!classicTheme || undefined} className={classicTheme ? "w-full" : "gap-2"}>
-          <TabsTrigger value="all" className={viewTabClassName}><span className={viewTabIconStyles}><TagIcon /></span>全部</TabsTrigger>
-          <TabsTrigger value="groups" className={viewTabClassName}><span className={viewTabIconStyles}>{groupIcon}</span>标签群组</TabsTrigger>
+          data-transparent-inactive={!classicTheme || undefined} className={classicTheme ? "w-full" : useNoteTabStyles ? "ui-collection-tabs" : "gap-2"}>
+          {tagViews.map(({ id, title, icon }) => useNoteTabStyles
+            ? <TabsPillTrigger key={id} value={id}>{icon}{title}</TabsPillTrigger>
+            : <TabsTrigger key={id} value={id} className={viewTabClassName}><span className={viewTabIconStyles}>{icon}</span>{title}</TabsTrigger>)}
           <Suspense fallback={null}><TabsIndicator /></Suspense>
         </TabsList>}
         {minimalTheme && !docked && searchActions}

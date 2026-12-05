@@ -104,13 +104,9 @@ struct NativeDesignedPanel: View {
                 searchContent
                     .foregroundStyle(color("foreground"))
                     .safeAreaPadding(.bottom, searchBottomInset)
-                    .background(color("background"))
                     .clipShape(shape)
                     .background {
-                        floatingPanelShadow(
-                            shape
-                                .fill(color("background"))
-                        ).ignoresSafeArea(.keyboard, edges: .bottom)
+                        shape.fill(color("background")).ignoresSafeArea(.keyboard, edges: .bottom)
                     }
                     .overlay(alignment: .top) {
                         Button { if searchFocused { searchFocused = false } else { send("close") } } label: {
@@ -230,53 +226,71 @@ struct NativeDesignedPanel: View {
         section("query")?.fields?.first(where: { $0.id == "scope" }).flatMap { IOSSearchScope(rawValue: $0.value) }
     }
 
+    private var bottomSearch: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+
     private var searchContent: some View {
-        let bottomSearch = UIDevice.current.userInterfaceIdiom == .phone
+        let rowInset: CGFloat = 12
         return VStack(spacing: 16) {
             if !bottomSearch { searchControls.padding(.top, 24) }
             ScrollViewReader { proxy in
-                ScrollView {
+                let results = ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        Color.clear.frame(height: 0).id("top")
+                        Color.clear.frame(height: 12).accessibilityHidden(true).id("top")
                         if let message = surface?.message {
                             if surface?.loading == true {
-                                ProgressView(message).frame(maxWidth: .infinity).padding(.vertical, 40)
+                                ProgressView(message).frame(maxWidth: .infinity)
                             } else {
                                 IOSLibraryEmptyState(appearance: host.appearance, art: query.isEmpty ? "EmptyDrawer" : "EmptyLoupe", title: message,
                                     detail: query.isEmpty && searchScope == .tags ? "笔记中的标签会显示在这里。" : query.isEmpty ? "可按标题、正文或标签搜索。" : "试试其他关键词。",
-                                    showsBackground: false)
+                                    showsBackground: false, verticalPadding: 0)
                             }
                         }
                         ForEach(Array((surface?.sections ?? []).filter { $0.id != "query" && $0.id != "more" }.enumerated()), id: \.element.id) { index, group in
-                            if let title = group.title { Text(title).fontWeight(.medium).foregroundStyle(color("muted-foreground")).padding(.horizontal, 12).padding(.top, index == 0 ? 12 : 20).padding(.bottom, 8) }
+                            if index > 0 { Color.clear.frame(height: 16).accessibilityHidden(true) }
+                            if let title = group.title {
+                                Text(title).fontWeight(.medium).foregroundStyle(color("muted-foreground"))
+                                    .padding(.horizontal, rowInset).padding(.bottom, 8)
+                            }
                             ForEach(group.actions ?? []) { item in
                                 Button { send(item.id) } label: {
                                     HStack(spacing: 8) {
                                         NativeSidebarIcon(symbol: item.id.hasPrefix("tag:") ? "hash" : "tag-file", size: 16)
                                             .foregroundStyle(color("icon-secondary"))
-                                        highlighted(item.title).fontWeight(.medium).lineLimit(1)
+                                        highlighted(item.title).lineLimit(1)
                                     }
-                                        .frame(height: 20)
-                                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 10)
-                                        .background(item.selected == true ? color("accent") : .clear, in: RoundedRectangle(cornerRadius: theme.corners.element))
-                                        .contentShape(Rectangle())
+                                    .padding(.horizontal, rowInset).padding(.vertical, 8)
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                    .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain).disabled(item.disabled == true).id(item.id)
+                                .buttonStyle(IOSRowHighlightStyle(radius: theme.corners.element, selectedFill: item.selected == true ? color("accent") : .clear))
+                                .disabled(item.disabled == true).id(item.id)
                                 .accessibilityLabel(item.id.hasPrefix("tag:") ? "标签 \(item.title)" : item.title)
                                 .accessibilityAddTraits(item.selected == true ? .isSelected : [])
                             }
                         }
                         if let error = surface?.error, !error.isEmpty {
-                            Text(error).foregroundStyle(host.appearance.errorText).padding(12)
+                            Text(error).foregroundStyle(host.appearance.errorText)
+                                .padding(.horizontal, rowInset).padding(.vertical, 12)
                         }
                         ForEach((section("more")?.actions ?? []).filter { $0.id == "more" || $0.id == "retry" }) { item in
                             Button(item.title) { send(item.id) }.disabled(item.disabled == true)
-                                .frame(maxWidth: .infinity).padding(12)
+                                .frame(maxWidth: .infinity).padding(.horizontal, rowInset).padding(.vertical, 12)
                         }
-                        if let message = section("more")?.message { Text(message).foregroundStyle(color("muted-foreground")).padding(12) }
+                        if let message = section("more")?.message {
+                            Text(message).foregroundStyle(color("muted-foreground"))
+                                .padding(.horizontal, rowInset).padding(.vertical, 12)
+                        }
                     }
-                    .scrollTargetLayout().padding(.vertical, 8)
+                    .scrollTargetLayout().padding(.bottom, 8)
                 }
+                Group {
+                    if #available(iOS 26, *) {
+                        results.scrollEdgeEffectHidden(true, for: .bottom)
+                    } else {
+                        results
+                    }
+                }
+                .accessibilityIdentifier("search-results")
                 .scrollPosition(id: $searchPosition, anchor: .top)
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: query) { searchPosition = nil; proxy.scrollTo("top", anchor: .top) }
@@ -285,8 +299,10 @@ struct NativeDesignedPanel: View {
                     if previous != nil, let selected { proxy.scrollTo(selected, anchor: .center) }
                 }
             }
-            .padding(.horizontal, surface?.message == nil ? 16 : IOSLibraryView.pageMargin)
+            .padding(.horizontal, 8)
             .padding(.top, bottomSearch ? 20 : 0)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 16) {
             if bottomSearch { searchControls.padding(.bottom, 8) }
         }
     }
@@ -341,9 +357,14 @@ struct NativeDesignedPanel: View {
     }
 
     private func highlighted(_ title: String) -> Text {
-        var text = AttributedString(title)
-        if !query.isEmpty, let range = text.range(of: query, options: .caseInsensitive) { text[range].backgroundColor = color("primary").opacity(0.15) }
-        return Text(text)
+        let query = self.query
+        guard !query.isEmpty, let range = title.range(of: query, options: .caseInsensitive) else {
+            return Text(verbatim: title).fontWeight(.medium)
+        }
+        let prefix = Text(verbatim: String(title[..<range.lowerBound])).fontWeight(.medium)
+        let match = Text(verbatim: String(title[range])).bold()
+        let suffix = Text(verbatim: String(title[range.upperBound...])).fontWeight(.medium)
+        return Text("\(prefix)\(match)\(suffix)")
     }
 
     private func captureContent(extraTextHeight: CGFloat) -> some View {

@@ -57,7 +57,7 @@ export function WebDetailNavigation(p: WorkspaceNavigationProps) {
     if (!open && openSearch.current) { openSearch.current = false; trigger.current?.focus(); actions.search.run(); }
   }}>
     <DropdownMenuTrigger {...menu.trigger} render={<Button ref={trigger} variant="ghost" size="icon" className="web-header-icon" aria-label="导航菜单" />}><HugeiconsIcon icon={Menu01Icon} strokeWidth={2} aria-hidden="true" /></DropdownMenuTrigger>
-    <DropdownMenuContent aria-label="导航菜单" className="ui-slide-hover" {...hover} onPointerEnter={menu.enter} onPointerLeave={() => { hover.onPointerLeave(); menu.leave(); }}
+    <DropdownMenuContent aria-label="导航菜单" finalFocus={() => trigger.current} className="ui-slide-hover" {...hover} onPointerEnter={menu.enter} onPointerLeave={() => { hover.onPointerLeave(); menu.leave(); }}
       onKeyDownCapture={hover.onPointerLeave}>
       <DropdownMenuItem onSelect={actions.home.run}><SidebarIcon name="home" />主页</DropdownMenuItem>
       <DropdownMenuItem onSelect={actions.notes.run}><SidebarIcon name="notebook" />笔记</DropdownMenuItem>

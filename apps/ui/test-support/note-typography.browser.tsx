@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { createPortal } from "react-dom";
-import { page, userEvent } from "vitest/browser";
+import { commands, page, userEvent } from "vitest/browser";
 import type { Editor } from "@tiptap/react";
 import { AllSelection } from "@tiptap/pm/state";
 import { BlockRangeSelection } from "../src/rich-block-selection";
@@ -45,6 +45,56 @@ async function outlineFixture(body: string, web = true) {
   const field = await view.findByRole("textbox", { name: "笔记内容" });
   return { ...view, field, onChange, editor: (field as HTMLElement & { editor: Editor }).editor, scroller: view.container.querySelector<HTMLElement>(".note-page-scroll")! };
 }
+
+test("the Web block handle follows the pointer, holds across the gutter and fades after leaving", async () => {
+  await commands.setReducedMotion("no-preference");
+  const { field, editor, scroller, getByRole, findByRole, onChange } = await outlineFixture("## Heading\n\nSecond\n\nThird");
+  const grip = getByRole("button", { name: "内容块操作" });
+  const controls = grip.parentElement!;
+  const heading = field.querySelector("h2")!;
+  const second = within(field).getByText("Second");
+  const transitions: string[] = [];
+  controls.addEventListener("transitionrun", event => { if (event.target === controls) transitions.push(event.propertyName); });
+
+  await userEvent.hover(heading);
+  await waitFor(() => expect(getComputedStyle(controls).opacity).toBe("1"));
+  const firstTop = controls.style.top;
+  await userEvent.hover(second);
+  expect(controls.style.top).not.toBe(firstTop);
+  await waitFor(() => expect(transitions).toContain("top"));
+  await waitFor(() => expect(getComputedStyle(controls).top).toBe(controls.style.top));
+  expect(controls.querySelectorAll("button")).toHaveLength(1);
+  expect(grip).toHaveAttribute("draggable", "true");
+
+  const leave = () => {
+    const { left, top } = scroller.getBoundingClientRect();
+    fireEvent.mouseMove(scroller, { clientX: left + 5, clientY: top + 5 });
+  };
+  leave();
+  expect(controls).toHaveAttribute("data-block-hovered");
+  // Cross the gutter within the grace period, independent of Playwright command latency.
+  const gripBounds = grip.getBoundingClientRect();
+  fireEvent.mouseMove(grip, { clientX: gripBounds.x + gripBounds.width / 2, clientY: gripBounds.y + gripBounds.height / 2 });
+  await new Promise(resolve => window.setTimeout(resolve, 250));
+  expect(getComputedStyle(controls).opacity).toBe("1");
+  expect(controls).toHaveAttribute("data-block-hovered");
+
+  transitions.length = 0;
+  leave();
+  expect(getComputedStyle(controls).opacity).toBe("1");
+  await waitFor(() => expect(controls).not.toHaveAttribute("data-block-hovered"));
+  await waitFor(() => expect(transitions).toContain("opacity"));
+  await waitFor(() => expect(getComputedStyle(controls).opacity).toBe("0"));
+  expect(onChange).not.toHaveBeenCalled();
+
+  await userEvent.hover(heading);
+  await userEvent.hover(second);
+  await waitFor(() => expect(getComputedStyle(controls).top).toBe(controls.style.top));
+  await userEvent.click(grip);
+  const actions = await findByRole("menu", { name: "内容块操作菜单" });
+  expect(within(actions).getByRole("menuitem", { name: "在下方插入" })).toBeTruthy();
+  expect(editor.state.doc.nodeAt(editor.state.selection.from)?.textContent).toBe("Second");
+});
 
 test("floating note outline follows heading edits, duplicate titles, and its two-heading threshold", async () => {
   const { editor, queryByRole, findByRole } = await outlineFixture("## One\n\nBody");

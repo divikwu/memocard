@@ -16,6 +16,10 @@
 .web-app[data-workspace-layout=topbar] > .web-app-shell { grid-area: 2 / 1; height: auto; }
 .web-topbar { grid-area: 1 / 1; background: var(--color-background-body); }
 .web-app-main { --color-background-glass: var(--color-background-body); min-width: 0; min-height: 0; overflow: hidden; background: var(--color-background-body); }
+.web-app[data-web-client][data-interface-theme=minimal][data-ui-theme=light][data-detail] .web-app-main {
+  --color-background-glass: var(--color-background-surface);
+  background: var(--color-background-surface);
+}
 /* Sidebar-10 slots, retaining the existing MemoCard responsive layout. */
 .web-app-main { container-type: inline-size; }
 .web-app-header { --spacing-glass-fade: calc(var(--spacing-1) * 2); position: absolute; inset-inline: 0; top: 0; z-index: 20; display: flex; flex: 0 0 auto; align-items: center; height: calc(var(--spacing-1) * 14); gap: calc(var(--spacing-1) * 2); }
@@ -30,7 +34,13 @@
 .web-sidebar-logo { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; width: var(--size-element-md); height: var(--size-element-md); }
 .ui-sidebar-brand-header.web-sidebar-logo .ui-sidebar-logo-trigger { inset-inline-start: 0; }
 :where(.web-app[data-web-client]) .ui-note-collection, :where(.web-app[data-native-chrome]) .ui-note-collection:where([data-layout=list]) { row-gap: calc(var(--spacing-1) * 3); }
+:where(.web-app[data-web-client][data-interface-theme=minimal]) .ui-tag-directory > .ui-tag-directory-tabs { row-gap: calc(var(--spacing-1) * 3); }
 :where(.web-app[data-web-client]) .ui-collection-search-input { background: var(--color-background-surface); border-color: var(--color-border); }
+:where(.web-app:is([data-web-client], [data-native-chrome]) .web-page-content:is([data-view=home], [data-view=notes]):not([data-detail])) :is(.ui-note-cards .ui-note-card, .ui-note-list),
+:where(.web-app[data-web-client]) .ui-tag-directory-panel,
+:where(.web-app[data-web-client]) .web-settings-panel > section > [data-slot=card] {
+  --radius-card: calc(var(--radius-element) * 2);
+}
 :where(.web-app:is([data-web-client], [data-native-chrome])) .ui-note-list { border-radius: var(--radius-card); background: var(--color-background-collection); }
 :where(.web-app:is([data-web-client], [data-native-chrome])) .ui-note-list-card { background: transparent; }
 @media (hover: none) {
@@ -82,7 +92,7 @@ button.web-collection-tag-icon:not(:disabled):is(:hover, [aria-expanded=true]) {
   :where(.web-app[data-web-client]) .web-app-main > .web-app-header:not(:has(button)) ~ .web-app-scroll .web-collection-heading { min-height: calc(var(--size-element-md) + var(--spacing-1)); padding: 0; padding-inline-start: var(--collection-heading-inset, 0px); }
   :where(.web-app[data-web-client]) .web-app-main > .web-app-header:not(:has(button)) ~ .web-app-scroll .ui-trash > header { min-height: calc(var(--size-element-md) + var(--spacing-1) * 4); }
   :where(.web-app[data-web-client]) .web-page-content:has(> .web-collection-heading) > .ui-note-collection { padding-block-start: calc(var(--spacing-1) * 2); }
-  :where(.web-app[data-web-client]) .web-page-content > section.ui-note-collection { row-gap: calc(var(--spacing-1) * 4); }
+  :where(.web-app[data-web-client]:not([data-interface-theme=minimal])) .web-page-content > section.ui-note-collection { row-gap: calc(var(--spacing-1) * 4); }
   :where(.web-app[data-web-client]) .web-page-content > .ui-tag-directory { row-gap: calc(var(--spacing-1) * 4); }
   :where(.web-app[data-web-client]) .web-page-content:has(> .web-collection-heading) .ui-note-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: calc(var(--spacing-1) * 2) calc(var(--spacing-1) * 4); }
   :where(.web-app[data-web-client]) .web-page-content:has(> .web-collection-heading) .ui-collection-search { width: 100%; max-width: calc(var(--spacing-1) * 80); }
@@ -90,15 +100,15 @@ button.web-collection-tag-icon:not(:disabled):is(:hover, [aria-expanded=true]) {
   :where(.web-app[data-web-client]) .ui-business-sidebar[data-slot=sidebar-container] { padding: var(--spacing-1); border: 0; }
   :where(.web-app[data-web-client]) .ui-business-sidebar [data-slot=sidebar-inner] { border-radius: var(--radius-page); background: var(--color-background-surface); }
   :where(.web-app[data-web-client]) .ui-business-sidebar [data-slot=sidebar-rail]::after { transform: translateX(-50%); }
-  :where(.web-app[data-web-client]) .web-app-main:has(> .web-app-scroll[data-detail]) { margin: var(--spacing-1); border-radius: var(--radius-page); }
+  :where(.web-app[data-web-client]) .web-app-main:has(> .web-app-scroll[data-detail]) { margin: var(--spacing-1); border-radius: calc(var(--radius-element) * 2); }
   :where(.web-app[data-web-client]) [data-slot=sidebar][data-state=expanded] ~ .web-app-main:has(> .web-app-scroll[data-detail]) { margin-inline-start: 0; }
   :where(.web-app[data-web-client]) .web-app-shell:has(> .web-app-main > .web-app-scroll[data-detail]) > [data-slot=sidebar][data-state=expanded] [data-slot=sidebar-rail]::after { transform: translateX(calc(-50% - var(--spacing-1) / 2)); }
   .web-app-main::after { content: ""; position: absolute; inset-inline: 0; bottom: 0; z-index: 20; height: var(--spacing-glass-fade); pointer-events: none; mask-image: linear-gradient(to top, var(--color-black), transparent); }
   .web-page-content { padding-block: calc(var(--spacing-1) * 8); }
   .web-app[data-web-client] .web-page-content[data-detail] { padding-block-start: calc(var(--spacing-1) * 8); }
   .web-app-scroll[data-detail] { --note-rail: calc(var(--spacing-1) * 12); }
-  :where(.web-app[data-web-client]) .web-page-content:has(.ui-note-collection[data-layout=list], .ui-tag-directory, .web-settings) { display: flex; flex-direction: column; min-height: 100%; padding-block-end: 0; }
-  :where(.web-app[data-web-client]) .web-page-content:has(.ui-note-collection[data-layout=list], .ui-tag-directory, .web-settings) > * { flex-shrink: 0; }
+  :where(.web-app[data-web-client]) .web-page-content:has(.ui-note-collection[data-layout=list]:where(:not([hidden])), .ui-tag-directory, .web-settings) { display: flex; flex-direction: column; min-height: 100%; padding-block-end: 0; }
+  :where(.web-app[data-web-client]) .web-page-content:has(.ui-note-collection[data-layout=list]:where(:not([hidden])), .ui-tag-directory, .web-settings) > * { flex-shrink: 0; }
   :where(.web-app[data-web-client]) .web-page-content > :is(.ui-tag-directory, .web-settings) { flex: 1; }
   :where(.web-app[data-web-client]) .web-page-content > .ui-note-collection[data-layout=list] { flex: 1; }
   :where(.web-app[data-web-client]) .ui-note-collection[data-layout=list] :is([data-slot=tabs-content]:not([hidden]), .ui-note-results) { display: flex; flex-direction: column; flex: 1; }
@@ -232,7 +242,9 @@ button.web-collection-tag-icon:not(:disabled):is(:hover, [aria-expanded=true]) {
 .web-app[data-native-chrome="true"] { padding: 0; }
 
 @media (min-width: 768px) {
-  :where(.web-app[data-web-client]) .web-page-content:is([data-view=home], [data-view=notes], [data-view=tags], [data-view=settings]):not([data-detail]) { padding-block-end: calc(var(--spacing-1) * 4); }
+  :where(.web-app[data-web-client]) .web-page-content[data-view=home]:not([data-detail]) { padding-block-end: calc(var(--spacing-1) * 12); }
+  :where(.web-app[data-web-client]) .web-page-content:is([data-view=notes], [data-view=tags], [data-view=settings]):not([data-detail]) { padding-block-end: calc(var(--spacing-1) * 4); }
+  :where(.web-app[data-web-client][data-interface-theme=minimal]) .web-page-content[data-view=settings]:not([data-detail]) { padding-block-end: calc(var(--spacing-1) * 8); }
 }
 
 /* Skeletons already extend to the scrollport's bottom inset. */

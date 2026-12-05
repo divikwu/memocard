@@ -52,15 +52,29 @@ struct IOSCollectionFailure: Equatable {
 }
 
 @MainActor
+struct IOSNoteOpeningPhoto {
+    let target: String
+    let thumbnail: UIImage?
+    let aspectRatio: CGFloat?
+    let aboveTitle: Bool
+}
+
+@MainActor
 final class IOSLibraryEditorRoute: Hashable {
-    let noteID: String
-    let showsImagePlaceholder: Bool
+    let summary: IOSNote
+    var noteID: String { summary.id }
+    let cardState: IOSLibraryCardState
+    var transitionSource: IOSLibraryTransitionSource {
+        IOSLibraryTransitionSource(noteID: noteID, cellID: cardState.displayedCellID)
+    }
+    let photo: IOSNoteOpeningPhoto?
     let libraryChrome: NativeSurface?
     var session: IOSEditSession?
 
-    init(noteID: String, showsImagePlaceholder: Bool, libraryChrome: NativeSurface?) {
-        self.noteID = noteID
-        self.showsImagePlaceholder = showsImagePlaceholder
+    init(summary: IOSNote, cardState: IOSLibraryCardState, photo: IOSNoteOpeningPhoto?, libraryChrome: NativeSurface?) {
+        self.summary = summary
+        self.cardState = cardState
+        self.photo = photo
         self.libraryChrome = libraryChrome
     }
 
@@ -96,6 +110,7 @@ final class NativeHost: ObservableObject {
     private(set) var resultQuery: IOSCollectionQuery?
     private enum CachedPageState { case launchPreview, loaded, needsRefresh }
     private var recentPages: [(query: IOSCollectionQuery, page: IOSPage, state: CachedPageState)] = []
+    private var recentDetails: [IOSEditSession.RecentDetail] = []
     @Published private(set) var collectionLoad: IOSCollectionLoad?
     @Published private(set) var collectionFailure: IOSCollectionFailure?
     var loading: Bool { collectionLoad != nil }
@@ -356,6 +371,7 @@ final class NativeHost: ObservableObject {
         homeScroll = IOSCollectionScrollPosition()
         notesScroll = IOSCollectionScrollPosition()
         recentPages.removeAll()
+        recentDetails.removeAll()
         editRequest = UUID()
         editorTrail = []
         editor = nil
@@ -540,6 +556,7 @@ final class NativeHost: ObservableObject {
     }
 
     func removeDeletedNoteFromLists(_ id: String) {
+        recentDetails.removeAll { $0.note.id == id }
         allNotesWarmup?.cancel()
         allNotesWarmup = nil
         cancelCollectionRead()
@@ -738,26 +755,51 @@ final class NativeHost: ObservableObject {
         render()
         if id == "search", searchScope != .tags { Task { await loadSearch() } }
     }
-    func openLibraryNote(_ note: IOSNote, imageLed: Bool? = nil) {
-        guard !busy, collectionMatchesSelection, editor == nil, libraryEditor == nil,
-              result.notes.contains(where: { $0.id == note.id }) else { return }
+    func openLibraryNote(_ note: IOSNote, from cardState: IOSLibraryCardState, photoIndex: Int = 0, thumbnail: UIImage? = nil) {
+        guard let vault, !busy, collectionMatchesSelection, editor == nil, libraryEditor == nil,
+              let summary = result.notes.first(where: { $0.id == note.id }) else { return }
         returnToSearch = overlay == "search"
         present(nil)
-        let showsImage = imageLed ?? note.indexedCardContent?.imageLed ?? (note.contentTypeOverride == "image")
-        libraryEditor = IOSLibraryEditorRoute(noteID: note.id, showsImagePlaceholder: showsImage,
-                                              libraryChrome: nativeSurfaces["chrome"])
+        let photo: IOSNoteOpeningPhoto?
+        if let content = note.indexedCardContent, content.images.indices.contains(photoIndex) {
+            let target = content.images[photoIndex]
+            let image = thumbnail ?? vault.cachedCardImage(path: note.relativePath, target: target)
+            let ratios = content.images.compactMap { key -> CGFloat? in
+                let cached = key == target ? image : vault.cachedCardImage(path: note.relativePath, target: key)
+                guard let size = cached?.size, size.height > 0 else { return nil }
+                return size.width / size.height
+            }
+            photo = IOSNoteOpeningPhoto(target: target, thumbnail: image,
+                                        aspectRatio: ratios.min().map { max(IOSNoteImages.minimumAspectRatio, $0) },
+                                        aboveTitle: content.imageLed)
+        } else { photo = nil }
+        let route = IOSLibraryEditorRoute(summary: note, cardState: cardState, photo: photo, libraryChrome: nativeSurfaces["chrome"])
+        if let index = recentDetails.firstIndex(where: { $0.note.id == summary.id }) {
+            let detail = recentDetails.remove(at: index)
+            if detail.note.contentHash == summary.contentHash, detail.note.relativePath == summary.relativePath {
+                recentDetails.append(detail)
+                route.session = detail.open(in: vault, revision: revision)
+                if note.contentHash == summary.contentHash { route.session?.openingPhoto = photo }
+            }
+        }
+        libraryEditor = route
+        if let session = route.session { editor = session; render() }
     }
 
     func loadLibraryEditor(_ route: IOSLibraryEditorRoute) async throws {
-        guard let vault, libraryEditor === route, editor == nil else { return }
+        guard let vault, libraryEditor === route, editor === route.session else { return }
+        let initial = editor
+        let startingHash = initial?.hash
         let request = editRequest
         func isCurrent() -> Bool {
-            !Task.isCancelled && self.vault === vault && libraryEditor === route && editRequest == request && editor == nil
+            !Task.isCancelled && self.vault === vault && libraryEditor === route && editRequest == request && editor === initial
         }
 
         do {
             let note = try await vault.libraryNote(id: route.noteID)
             guard isCurrent() else { return }
+            if let initial, initial.hash == note.contentHash, initial.path == note.relativePath,
+               initial.coverImages == (note.cardPreview?.images ?? []) { return }
             let preparation = Task.detached(priority: .userInitiated) {
                 try Task.checkCancellation()
                 return IOSEditSession.PreparedNote(note)
@@ -767,13 +809,42 @@ final class NativeHost: ObservableObject {
             } onCancel: { preparation.cancel() }
             guard isCurrent() else { return }
             let session = IOSEditSession(vault: vault, note: note, prepared: prepared)
-            await session.prepareLeadingImage()
-            guard isCurrent() else { return }
+            guard initial?.hash == startingHash else { return }
+            if let initial, initial.hasLocalEdits || initial.isEditingContent {
+                initial.failure = "笔记已在其他位置修改。当前编辑已保留。"
+                return
+            }
+            if note.contentHash == route.summary.contentHash, note.relativePath == route.summary.relativePath { session.openingPhoto = route.photo }
+            session.preparingOpeningImages = session.imageLed
+            recentDetails.removeAll { $0.note.id == note.id }
+            recentDetails.append(.init(note: note, prepared: prepared, session: session, imageRevision: revision))
+            if recentDetails.count > 8 { recentDetails.removeFirst() }
             route.session = session
             editor = session
             render()
+            if session.preparingOpeningImages {
+                defer { session.preparingOpeningImages = false }
+                let imageRevision = revision
+                await session.prepareLeadingImage()
+                if !Task.isCancelled, self.vault === vault, editor === session, !session.hasLocalEdits, revision == imageRevision,
+                   let index = recentDetails.firstIndex(where: { $0.note.id == note.id && $0.note.contentHash == note.contentHash }) {
+                    recentDetails[index] = .init(note: note, prepared: prepared, session: session, imageRevision: imageRevision)
+                }
+            }
         } catch {
-            if isCurrent() { throw error }
+            guard isCurrent() else { return }
+            if let initial {
+                if (error as? VaultError)?.code == "NOTE_NOT_FOUND" {
+                    recentDetails.removeAll { $0.note.id == route.noteID }
+                    if !initial.hasLocalEdits && !initial.isEditingContent {
+                        route.session = nil
+                        editor = nil
+                        throw error
+                    }
+                }
+                if initial.hasLocalEdits { initial.failure = error.localizedDescription }
+                else { problem = error.localizedDescription }
+            } else { throw error }
         }
     }
 
@@ -806,23 +877,24 @@ final class NativeHost: ObservableObject {
         guard self.editor === editor else { return }
         exitEditor()
     }
-    func exitEditor() {
+    func exitEditor(deleted: Bool = false) {
+        if let editor, editor.hasLocalEdits { recentDetails.removeAll { $0.note.id == editor.id } }
+        if deleted || editor?.hash != editor?.openedHash { refresh() }
         if let previous = editorTrail.popLast() {
             self.editor = previous
             render()
             return
         }
-        let needsRefresh = editor != nil
         self.editor = nil
         libraryEditor = nil
         present(returnToSearch ? "search" : nil)
         returnToSearch = false
-        if needsRefresh { refresh() }
     }
 
     func dismissLibraryEditor() {
         guard let route = libraryEditor else { return }
         guard let editor else { exitEditor(); return }
+        if editor.hasLocalEdits { recentDetails.removeAll { $0.note.id == editor.id } }
         let trail = editorTrail
         editorTrail.removeAll()
         self.editor = nil
@@ -832,7 +904,7 @@ final class NativeHost: ObservableObject {
         run {
             do {
                 try await editor.flush()
-                if self.vault === editor.vault { self.refresh() }
+                if self.vault === editor.vault, editor.hash != editor.openedHash { self.refresh() }
             } catch {
                 if self.vault === editor.vault, self.editRequest == request, self.editor == nil {
                     self.editorTrail = trail

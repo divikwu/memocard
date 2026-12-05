@@ -36,6 +36,7 @@ function clearCardPress(event: PointerEvent<HTMLButtonElement>) {
 export type NoteCollectionProps = {
   home?: { tab: "recent" | "pinned"; pinnedCount: number; onTabChange: (tab: "recent" | "pinned") => void };
   heading?: ReactNode;
+  hidden?: boolean;
   notes: Note[];
   activeTag?: string | null;
   recentTags?: string[];
@@ -150,7 +151,7 @@ function CollectionSkeleton({ cards }: { cards: boolean }) {
   </div>;
 }
 
-export function NoteCollection({ home, heading, notes, activeTag, recentTags, loading = false, tagFiltersDisabled, filters, children, hasMore, paging, loadMoreDisabled, canOpen, canCreate, showCreateInToolbar = true, onNewNote, onOpen, onSelectTag, onSelectRecentTag = onSelectTag, onSelectAll, onLoadMore, onError, formatDate }: NoteCollectionProps) {
+export function NoteCollection({ home, heading, hidden, notes, activeTag, recentTags, loading = false, tagFiltersDisabled, filters, children, hasMore, paging, loadMoreDisabled, canOpen, canCreate, showCreateInToolbar = true, onNewNote, onOpen, onSelectTag, onSelectRecentTag = onSelectTag, onSelectAll, onLoadMore, onError, formatDate }: NoteCollectionProps) {
   const [layout, changeLayout] = useCollectionLayout();
   const recentTagScroller = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -207,18 +208,18 @@ export function NoteCollection({ home, heading, notes, activeTag, recentTags, lo
         <EmptyHeader><EmptyIllustration kind={home?.tab === "pinned" ? "rail" : "drawer"} /><EmptyTitle>{home?.tab === "pinned" ? "把常用笔记固定在这里" : "记下第一条笔记"}</EmptyTitle><EmptyDescription>{home?.tab === "pinned" ? "在笔记详情中固定后，可以从主页快速打开。" : "一句想法、一段发现，不必想好标题。"}</EmptyDescription></EmptyHeader>
         {home?.tab !== "pinned" && <EmptyContent><CreateButton disabled={!canCreate} onClick={onNewNote}>新建笔记</CreateButton></EmptyContent>}
       </Empty>}
-      {hasMore && <div className="ui-note-pagination"><Button variant="outline" size="sm" aria-label="加载更多" aria-busy={paging} onClick={onLoadMore} disabled={loadMoreDisabled || paging}>{paging ? <Spinner aria-hidden="true" /> : <HugeiconsIcon icon={ArrowDown01Icon} aria-hidden="true" strokeWidth={2} />}{paging ? "正在加载…" : "加载更多"}</Button>{paging && <span role="status" className="sr-only">正在加载更多笔记…</span>}</div>}
+      {hasMore && <div className="ui-note-pagination"><Button variant="secondary" aria-label="加载更多" aria-busy={paging} onClick={onLoadMore} disabled={loadMoreDisabled || paging}>{paging ? <Spinner aria-hidden="true" /> : <HugeiconsIcon icon={ArrowDown01Icon} aria-hidden="true" strokeWidth={2} />}{paging ? "正在加载…" : "加载更多"}</Button>{paging && <span role="status" className="sr-only">正在加载更多笔记…</span>}</div>}
     </div>
   </TooltipHints>;
 
-  if (home) return <Tabs value={home.tab} onValueChange={value => { if (value === "recent" || value === "pinned") home.onTabChange(value); }} className="ui-note-collection" data-slot="note-collection" data-layout={layout}>
+  if (home) return <Tabs hidden={hidden} value={home.tab} onValueChange={value => { if (value === "recent" || value === "pinned") home.onTabChange(value); }} className="ui-note-collection" data-slot="note-collection" data-layout={layout}>
     <div className="ui-note-toolbar"><div className="ui-note-home-tabs">{isIOSNative ? <IOSInlineSegments title="主页内容" value={home.tab}
       options={[{ id: "recent", title: "最近更新" }, { id: "pinned", title: `已固定 ${home.pinnedCount}` }]} onChange={home.onTabChange} /> : <TabsList variant="line" aria-label="主页内容"><TabsTrigger value="recent"><HugeiconsIcon icon={Clock03Icon} aria-hidden="true" strokeWidth={2} />最近更新</TabsTrigger><TabsTrigger value="pinned"><HugeiconsIcon icon={PinIcon} aria-hidden="true" strokeWidth={2} />已固定<span className="text-xs text-secondary tabular-nums">{home.pinnedCount}</span></TabsTrigger><Suspense fallback={null}><TabsIndicator /></Suspense></TabsList>}</div><div className="ui-note-actions">{loading && notes.length > 0 && <Spinner aria-hidden="true" className="text-icon-secondary" />}{layoutButtons}</div></div>
     <TabsContent value={home.tab}>{content}</TabsContent>
   </Tabs>;
 
   const typeTab = filters?.quickFilters.length === 1 ? filters.quickFilters[0] : filters?.quickFilters.length ? "custom" : "all";
-  return <Tabs render={<section aria-label="笔记集合" />} className="ui-note-collection" data-slot="note-collection" data-layout={layout} value={typeTab}
+  return <Tabs hidden={hidden} render={<section aria-label="笔记集合" />} className="ui-note-collection" data-slot="note-collection" data-layout={layout} value={typeTab}
     onValueChange={value => {
       if (filters && (value === "all" || value === "untagged" || value === "images" || value === "links")) filters.onChange(filters.activeTags, value === "all" ? [] : [value]);
     }}>

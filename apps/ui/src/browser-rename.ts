@@ -1,32 +1,12 @@
 import type { Note } from '@memocard/contracts';
 import { encodeObsidianNote, encodeBrowserNote, noteTitleOverride, parseObsidianNote, parseBrowserNote, type ParsedBrowserNote } from './browser-files';
 import { rewriteNoteLinks } from './note-files';
-import { propertyDefinitionPath } from './property-definitions';
-import { BrowserVaultError, fileAt, readBytes, sha256, type BrowserDirectoryHandle } from './browser-files';
+import { BrowserVaultError, fileAt, sha256, type BrowserDirectoryHandle } from './browser-files';
 import type { BrowserVaultStorage, RenameJournal } from './browser-storage';
 import type { FileIdentity } from './browser-files';
 import { readNotePins } from './browser-note-pins';
-import { trashFile } from './browser-trash-files';
-
-const decode = (bytes: Uint8Array) => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-async function transactionFile(root:BrowserDirectoryHandle, path:string, compatible:boolean, create = false) {
-  if (path.startsWith('.memocard/trash/')) return trashFile(root,path.slice('.memocard/trash/'.length),create);
-  if (path === propertyDefinitionPath) return (await root.getDirectoryHandle('.memocard',{create})).getFileHandle('property-definitions.json',{create});
-  if (path === '.memocard/pins.json') return (await root.getDirectoryHandle('.memocard',{create})).getFileHandle('pins.json',{create});
-  return fileAt(root,path,compatible ? 'vault' : 'notes',create);
-}
-export async function renameSource(root: BrowserDirectoryHandle, path: string, compatible: boolean, exactName = false): Promise<string | null> {
-  if (exactName) {
-    const parts = path.split('/');
-    let parent = root;
-    for (const part of parts.slice(0, -1)) parent = await parent.getDirectoryHandle(part);
-    let found = false;
-    for await (const [name] of parent.entries()) if (name === parts.at(-1)) { found = true; break; }
-    if (!found) return null;
-  }
-  try { return decode(await readBytes(await transactionFile(root,path,compatible))); }
-  catch (error) { if (error instanceof Error && error.name === 'NotFoundError') return null; throw error; }
-}
+import { decodeSource, renameSource, transactionFile } from './browser-transaction-files';
+export { renameSource } from './browser-transaction-files';
 
 async function write(root: BrowserDirectoryHandle, path: string, before: string | null, after: string | null, compatible: boolean, active: () => Promise<unknown>) {
   const verify = async () => {
@@ -108,7 +88,7 @@ export async function renameNote(root: BrowserDirectoryHandle, compatible: boole
   if (!compatible) original.frontmatter.set('updatedAt', now());
   const title = noteTitleOverride(save.title, original, path);
   const encoded = compatible ? encodeObsidianNote(original, save.body, title) : encodeBrowserNote(original.frontmatter, save.body, title);
-  const after = rewriteNoteLinks(decode(encoded), old, paths, { [old]: path });
+  const after = rewriteNoteLinks(decodeSource(encoded), old, paths, { [old]: path });
   if (textBytes(after).length > 8 * 1024 * 1024) throw new BrowserVaultError('NOTE_TOO_LARGE', '单条 Markdown 最大支持 8 MiB。');
   const changes: import('./browser-storage').RenameJournal['changes'] = [{ path, before: null, after, ...(caseOnly && {exactName:true}) }];
   for (const item of notes) {

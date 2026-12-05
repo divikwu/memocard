@@ -54,7 +54,7 @@ export async function sampleSidebarPreviewPalette() {
     const radii = await page.evaluate(() => {
       const theme = document.getElementById("palette-theme");
       theme.style.setProperty("--radius-element", "1px");
-      const radii = Object.fromEntries(["compact", "inner", "card", "page"].map(role => {
+      const radii = Object.fromEntries(["compact", "inner"].map(role => {
         const factor = window.sidebarPaletteSampler.readIOSThemeRadius(role);
         if (!(factor > 0)) throw new Error(`Missing radius role: ${role}`);
         return [role, factor];
@@ -104,6 +104,8 @@ export async function sampleSidebarPreviewPalette() {
       "struct IOSCornerRadii {",
       "    let element: CGFloat",
       ...Object.entries(radii).map(([role, factor]) => `    var ${role}: CGFloat { element * ${factor} }`),
+      "    var card: CGFloat { element * 2 }",
+      "    var page: CGFloat { card }",
       "}",
       "",
       "struct IOSThemeSurfaces {",

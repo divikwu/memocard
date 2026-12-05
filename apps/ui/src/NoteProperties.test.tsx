@@ -711,6 +711,21 @@ it('saves inline number input on blur and discards changes on Escape like text i
  expect(onApply).toHaveBeenCalledTimes(1);
 });
 
+it('keeps cached row visibility when a reopened note cannot refresh its layout',async () => {
+ const layout:PropertyLayout={order:[],visibility:{'property:摘要':'hidden'},contentHash:'1'.repeat(64)};
+ vi.mocked(request).mockImplementation(async operation => {
+  if(operation === 'getPropertyLayout') throw new Error('布局读取失败');
+  if(operation === 'getPropertyLabels') return {labels:{},contentHash:'labels-hash'};
+  return {properties,writable:true,contentHash:note.contentHash};
+ });
+ render(<NoteProperties note={note} recentNote={{note,checkedAt:Date.now(),layout}} layoutConnection={{vaultId:'vault',read:true,write:true}}
+  tags={[]} canEdit busy={false} onApply={vi.fn()} />);
+ await screen.findByText('布局读取失败');
+ expect(screen.queryByRole('button',{name:'编辑属性 摘要'})).toBeNull();
+ await userEvent.click(screen.getByRole('button',{name:'更多属性'}));
+ expect(screen.getByRole('button',{name:'编辑属性 摘要'})).toBeTruthy();
+});
+
 function visibilityBridge(source = properties, pickImage?:()=>Promise<unknown>) {
  let layout:PropertyLayout={order:[],visibility:{},contentHash:'0'.repeat(64)};
  vi.mocked(request).mockImplementation(async operation => operation === 'getStatus' ? {vaultId:'vault',capabilities:['getPropertyLayout','setPropertyLayout']}

@@ -1,6 +1,13 @@
 import CoreText
 import SwiftUI
 
+extension UIScrollView {
+    func hideScrollIndicators() {
+        showsVerticalScrollIndicator = false
+        showsHorizontalScrollIndicator = false
+    }
+}
+
 enum IOSTypography {
     static let fontSize: CGFloat = 16
     static let lineHeight: CGFloat = 24
@@ -207,6 +214,22 @@ extension Color {
 
 struct IOSDivider: View {
     var body: some View { Divider().hidden().overlay(Color.iosDivider) }
+}
+
+struct IOSRowHighlightStyle: ButtonStyle {
+    let radius: CGFloat
+    var selectedFill = Color.clear
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .circular)
+        configuration.label.background {
+            shape.fill(selectedFill).overlay {
+                if configuration.isPressed {
+                    shape.fill(Color(uiColor: IOSSemanticColors.pressed))
+                }
+            }
+        }
+    }
 }
 
 struct IOSForm<Content: View>: View {

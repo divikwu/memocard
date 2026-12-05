@@ -197,7 +197,9 @@ return forwardRef<HTMLDivElement, RichEditorProps>(function RichMarkdownEditor(p
   // Menu exit focus runs after the picker opens, including after the menu unmounts.
   const calloutIconOpen = useRef(false); calloutIconOpen.current = calloutIcon !== null;
   const isMobile = useIsMobile();
-  const [toolbar, setToolbar] = useState<{ top: number; pos: number; blockLeft?: number }>({ top: 14, pos: 0 });
+  const [toolbar, setToolbar] = useState<{ top: number; pos: number; blockLeft?: number; follow?: boolean }>({ top: 14, pos: 0 });
+  const [blockControlsActive, setBlockControlsActive] = useState(false);
+  const blockControlsLeave = useRef<number | undefined>(undefined);
   const toolbarTarget = useRef<{ position: number; pointer: { clientX: number; clientY: number; buttons: number } | null }>({ position: 0, pointer: null });
   const [, setRevision] = useState(0);
   const [dropTop, setDropTop] = useState<number | null>(null);
@@ -419,7 +421,7 @@ return forwardRef<HTMLDivElement, RichEditorProps>(function RichMarkdownEditor(p
     if (!e.state.selection.eq(selection)) e.view.dispatch(e.state.tr.setSelection(selection));
     e.view.dom.blur();
   }
-  function positionToolbar(e: TiptapEditor, pos = e.state.selection.from) {
+  function positionToolbar(e: TiptapEditor, pos = e.state.selection.from, follow = false) {
     if (!root.current) return;
     const selection = e.state.selection;
     const image = isLayoutImage(e.state.doc.nodeAt(pos));
@@ -455,13 +457,13 @@ return forwardRef<HTMLDivElement, RichEditorProps>(function RichMarkdownEditor(p
       // A selected list paints one outer frame. Keep each item's first-line alignment.
       const selectedListFrame = listItem && blockSelection ? element.parentElement?.closest<HTMLElement>(selectedRichBlockSelector) : null;
       const blockLeft = (selectedListFrame ? richBlockBounds(selectedListFrame, 'highlight').left : frame.left) - host.left;
-      setToolbar(current => current.pos === from && current.top === top && current.blockLeft === blockLeft ? current : { pos: from, top, blockLeft });
+      setToolbar(current => current.pos === from && current.top === top && current.blockLeft === blockLeft ? current : { pos: from, top, blockLeft, follow });
     }
   }
-  function positionFoldToolbar(e: TiptapEditor, target: EventTarget | null) {
+  function positionFoldToolbar(e: TiptapEditor, target: EventTarget | null, follow = false) {
     const heading = target instanceof Element ? target.closest('.rich-heading-fold-widget')?.closest('.rich-foldable-heading') : null;
     if (!heading || !e.view.dom.contains(heading)) return false;
-    positionToolbar(e, e.view.posAtDOM(heading, 0));
+    positionToolbar(e, e.view.posAtDOM(heading, 0), follow);
     return true;
   }
   function revealCaret(e: TiptapEditor) {
@@ -559,10 +561,17 @@ return forwardRef<HTMLDivElement, RichEditorProps>(function RichMarkdownEditor(p
     if (root.current) observer.observe(root.current); return () => observer.disconnect();
   }, [editor]);
   useEffect(() => {
-    const cancel = () => { if (dragging.current) stopDrag(true); stopRangeSelection(true); };
+    const cancel = () => {
+      toolbarTarget.current.pointer = null;
+      window.clearTimeout(blockControlsLeave.current); blockControlsLeave.current = undefined;
+      setBlockControlsActive(false);
+      if (dragging.current) stopDrag(true);
+      stopRangeSelection(true);
+    };
     const hidden = () => { if (document.visibilityState === 'hidden') cancel(); };
     window.addEventListener('blur', cancel); document.addEventListener('visibilitychange', hidden);
     return () => {
+      window.clearTimeout(blockControlsLeave.current); blockControlsLeave.current = undefined;
       cancelAnimationFrame(frame.current);
       cancelAnimationFrame(caretFrame.current); caretFrame.current = 0;
       stopRangeSelection();
@@ -574,6 +583,7 @@ return forwardRef<HTMLDivElement, RichEditorProps>(function RichMarkdownEditor(p
   }, [activeIndex, filter]);
   useEffect(() => {
     if (!editor) return;
+    const webBlockControls = Boolean(root.current?.closest('.web-app[data-web-client]'));
     const start = (event: PointerEvent) => {
       ignoreRangeClick.current = false;
       const target = event.target, element = root.current;
@@ -612,31 +622,48 @@ return forwardRef<HTMLDivElement, RichEditorProps>(function RichMarkdownEditor(p
       editor.view.focus();
       frame.current = requestAnimationFrame(scrollDrag);
     };
+    const showBlockControls = () => {
+      if (!webBlockControls) return;
+      window.clearTimeout(blockControlsLeave.current); blockControlsLeave.current = undefined;
+      if (!blockControlsActive) setBlockControlsActive(true);
+    };
+    const leaveBlockControls = () => {
+      if (!blockControlsActive || blockControlsLeave.current !== undefined) return;
+      blockControlsLeave.current = window.setTimeout(() => {
+        blockControlsLeave.current = undefined;
+        setBlockControlsActive(false);
+      }, 220);
+    };
     const followPointer = (event: Pick<MouseEvent, 'target' | 'buttons' | 'clientX' | 'clientY'>) => {
       const target = event.target, element = root.current;
       if (element?.contains(target as Node)) setTyping(false);
-      if (!(target instanceof Element) || !element || menu || rangeGesture.current || dragging.current || isImageDragging(editor) || event.buttons || root.current?.hasAttribute('data-menu-open') || target.closest('.block-controls, .rich-menu, .rich-table-tools, .rich-inline-tools')) return;
-      if (positionFoldToolbar(editor, target)) return;
+      if (target instanceof Element && controlsRef.current?.contains(target)) { showBlockControls(); return; }
+      if (!(target instanceof Element) || !element || menu || rangeGesture.current || dragging.current || isImageDragging(editor) || event.buttons || element.hasAttribute('data-menu-open') || target.closest('.block-controls, .rich-menu, .rich-table-tools, .rich-inline-tools')) { leaveBlockControls(); return; }
+      if (positionFoldToolbar(editor, target, blockControlsActive)) { showBlockControls(); return; }
       const controls = controlsRef.current?.getBoundingClientRect();
-      if (controls && !editor.view.dom.contains(target) && event.clientY >= controls.top && event.clientY <= controls.bottom && event.clientX >= controls.left && event.clientX <= controls.right + 12) return;
+      if (controls && !editor.view.dom.contains(target) && event.clientY >= controls.top && event.clientY <= controls.bottom && event.clientX >= controls.left && event.clientX <= controls.right + 12) { showBlockControls(); return; }
       const image = target.closest('.rich-image');
-      if (image && editor.view.dom.contains(image)) { positionToolbar(editor, editor.view.posAtDOM(image, 0)); return; }
+      if (image && editor.view.dom.contains(image)) { positionToolbar(editor, editor.view.posAtDOM(image, 0), blockControlsActive); showBlockControls(); return; }
       const rect = editor.view.dom.getBoundingClientRect();
+      if (webBlockControls && rect.height && (event.clientY < rect.top || event.clientY > rect.bottom)) { leaveBlockControls(); return; }
       if (!element.contains(target)) {
         let surface = element.parentElement;
         while (surface && !/auto|scroll/.test(getComputedStyle(surface).overflowY)) surface = surface.parentElement;
-        if (!surface?.contains(target)) return;
+        if (!surface?.contains(target)) { leaveBlockControls(); return; }
         const bounds = surface.getBoundingClientRect();
-        if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom || event.clientY < rect.top || event.clientY > rect.bottom) return;
+        if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom || event.clientY < rect.top || event.clientY > rect.bottom) { leaveBlockControls(); return; }
       }
       const left = rect.width ? Math.max(rect.left + 1, Math.min(event.clientX, rect.right - 1)) : event.clientX;
       const position = editor.view.posAtCoords({ left, top: event.clientY });
-      if (position) positionToolbar(editor, position.pos);
+      if (!position) { leaveBlockControls(); return; }
+      positionToolbar(editor, position.pos, blockControlsActive);
+      showBlockControls();
     };
     const hover = (event: MouseEvent) => {
       toolbarTarget.current.pointer = { clientX: event.clientX, clientY: event.clientY, buttons: event.buttons };
       followPointer(event);
     };
+    const leaveDocument = () => { toolbarTarget.current.pointer = null; leaveBlockControls(); };
     const scrollHover = () => {
       const pointer = toolbarTarget.current.pointer;
       if (pointer) followPointer({ ...pointer, target: document.elementFromPoint(pointer.clientX, pointer.clientY) });
@@ -658,9 +685,10 @@ return forwardRef<HTMLDivElement, RichEditorProps>(function RichMarkdownEditor(p
     // Page margins belong to the scroll surface, so they do not bubble through the editor.
     document.addEventListener('pointerdown', start, true);
     document.addEventListener('mousemove', hover);
+    document.addEventListener('mouseleave', leaveDocument);
     document.addEventListener('scroll', scrollHover, true);
     document.addEventListener('click', continueWriting);
-    return () => { document.removeEventListener('pointerdown', start, true); document.removeEventListener('mousemove', hover); document.removeEventListener('scroll', scrollHover, true); document.removeEventListener('click', continueWriting); };
+    return () => { document.removeEventListener('pointerdown', start, true); document.removeEventListener('mousemove', hover); document.removeEventListener('mouseleave', leaveDocument); document.removeEventListener('scroll', scrollHover, true); document.removeEventListener('click', continueWriting); };
   });
   function handleInsertKey(event: { key: string; preventDefault: () => void; isComposing?: boolean; keyCode?: number }) {
     if (event.isComposing || event.keyCode === 229 || editorRef.current?.view.composing) return false;
@@ -823,7 +851,7 @@ return forwardRef<HTMLDivElement, RichEditorProps>(function RichMarkdownEditor(p
     }}
     onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as globalThis.Node | null)) { cancelAnimationFrame(frame.current); frame.current = 0; setDropTop(null); } }}
   >
-    <div ref={controlsRef} className="block-controls" data-heading={richBlockAt(editor, toolbar.pos)?.node.type.name === 'heading' && richSectionEnd(editor.state.doc, toolbar.pos) > toolbar.pos + editor.state.doc.nodeAt(toolbar.pos)!.nodeSize || undefined} style={{ top: toolbar.top, '--editor-block-left': toolbar.blockLeft == null ? undefined : `${toolbar.blockLeft}px` } as CSSProperties}>
+    <div ref={controlsRef} className="block-controls" data-block-hovered={blockControlsActive || undefined} data-follow={blockControlsActive && toolbar.follow || undefined} data-heading={richBlockAt(editor, toolbar.pos)?.node.type.name === 'heading' && richSectionEnd(editor.state.doc, toolbar.pos) > toolbar.pos + editor.state.doc.nodeAt(toolbar.pos)!.nodeSize || undefined} style={{ top: toolbar.top, '--editor-block-left': toolbar.blockLeft == null ? undefined : `${toolbar.blockLeft}px` } as CSSProperties}>
       <button ref={gripRef} type="button" aria-label="内容块操作" disabled={props.disabled} draggable={!props.disabled} aria-haspopup="menu" aria-expanded={menu === 'block'} onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); openBlockMenu(); } }} onDragStart={event => {
         if (editor.view.composing) { event.preventDefault(); return; }
         const selected = selectedRichBlocks(editor, toolbar.pos), row = isLayoutImage(editor.state.doc.nodeAt(toolbar.pos)) ? imageRow(editor, toolbar.pos) : null;
