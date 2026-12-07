@@ -41,13 +41,7 @@ extension NativeHost {
                 refresh, settings, drafts,
                 NativeAction(id: "trash", title: "垃圾箱", icon: "trash", disabled: !available),
             ]))
-            if page == .tags {
-                menu = [layout == "cards"
-                    ? NativeAction(id: "list", title: "以列表形式查看", icon: "list.bullet")
-                    : NativeAction(id: "cards", title: "以标签形式显示", icon: "tag")]
-            } else {
-                menu = []
-            }
+            menu = []
         } else {
             menu = [
                 refresh, NativeAction(id: "vault", title: "笔记库", icon: "folder"),

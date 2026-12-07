@@ -1268,33 +1268,38 @@ private struct NativeToolbarButtonPair<Content: View>: UIViewRepresentable {
     func updateUIView(_ view: UIView, context: Context) { (view as? UIContentView)?.configuration = configuration }
 }
 
-private struct NativeCollectionLayoutMenu: View {
+struct NativeCollectionLayoutMenu: View {
     @ObservedObject var host: NativeHost
     let chrome: NativeSurface
 
     var body: some View {
         Section("布局") {
             Picker("布局", selection: Binding(get: { host.layout }, set: { host.nativeAction(chrome, $0) })) {
-                Label("网格", systemImage: "square.grid.2x2").tag("cards")
-                Label("列表", systemImage: "list.bullet").tag("list")
+                if host.page == .tags {
+                    Label("标签布局", systemImage: "tag").tag("cards")
+                    Label("列表布局", systemImage: "list.bullet").tag("list")
+                } else {
+                    Label("网格", systemImage: "square.grid.2x2").tag("cards")
+                    Label("列表", systemImage: "list.bullet").tag("list")
+                }
             }
             .pickerStyle(.inline)
             .labelsHidden()
         }
-        if host.layout == "cards" {
-            Menu("网格列数") {
+        if host.page != .tags && host.layout == "cards" {
+            Menu("网格列数", systemImage: "rectangle.split.2x1") {
                 Picker("网格列数", selection: $host.gridColumns) {
-                    Text("1").tag(1)
-                    Text("2").tag(2)
+                    Label("1", systemImage: "rectangle").tag(1)
+                    Label("2", systemImage: "rectangle.split.2x1").tag(2)
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
             }
             if host.gridColumns == 2 {
-                Menu("尺寸") {
+                Menu("尺寸", systemImage: "ruler") {
                     Picker("尺寸", selection: $host.adaptiveGridHeight) {
-                        Text("固定高度").tag(false)
-                        Text("自适应高度").tag(true)
+                        Label("固定高度", systemImage: "square").tag(false)
+                        Label("自适应高度", systemImage: "arrow.up.and.down").tag(true)
                     }
                     .pickerStyle(.inline)
                     .labelsHidden()
