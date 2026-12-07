@@ -29,6 +29,16 @@ struct IOSPage: Decodable {
     var quickFilterTagCounts: [String: Int] = [:]
 }
 
+struct IOSFilterProperty: Decodable {
+    struct Option: Decodable { let name, color: String }
+    let name, type: String
+    let options: [Option]?
+    var label: String?
+    var icon: String { type == "multiSelect" ? "checklist" : "layers" }
+    var categoryID: String { "property:" + name }
+    func optionID(_ option: String) -> String { "choice:\(name.utf8.count):\(name):\(option)" }
+}
+
 struct IOSStatus: Codable {
     let vaultId, vaultName: String
     struct Coverage: Codable {
@@ -183,7 +193,7 @@ final class IOSVault {
 
     func notePage(_ filters: [String: Any], prepareCards: Bool = true) async throws -> IOSPage {
         var params = filters
-        params["limit"] = 50
+        params["limit"] = params["limit"] ?? 50
         params["includeCardPreview"] = true
         var page: IOSPage = try await read("queryNotes", params)
         if prepareCards {
@@ -269,6 +279,18 @@ final class IOSVault {
         let preferences: IOSTagPreferences = try await read("getTagPreferences")
         let pins: IOSPins = try await read("getNotePins")
         return (indexed.tags, preferences, pins)
+    }
+
+    func filterProperties() async throws -> [IOSFilterProperty] {
+        struct Schema: Decodable { let properties: [IOSFilterProperty] }
+        struct Labels: Decodable { let labels: [String: String] }
+        let schema: Schema = try await read("getNoteProperties")
+        let labels: Labels = try await read("getPropertyLabels")
+        return schema.properties.filter { $0.type == "select" || $0.type == "multiSelect" }.map {
+            var field = $0
+            field.label = labels.labels[field.categoryID] ?? field.name
+            return field
+        }
     }
 
     func object(_ operation: String, _ params: [String: Any] = [:]) async throws -> [String: Any] {

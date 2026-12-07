@@ -297,18 +297,25 @@ final class SidebarPerformanceTests: XCTestCase {
         let results = app.scrollViews["search-results"]
         let query = app.textFields["搜索笔记或标签"]
         func checkResultInsets() {
-            XCTAssertEqual(results.frame.minX - app.frame.minX, 8, accuracy: 1)
-            XCTAssertEqual(app.frame.maxX - results.frame.maxX, 8, accuracy: 1)
+            let panelMinX = phone ? app.frame.minX : query.frame.minX - 16
+            let panelMaxX = phone ? app.frame.maxX : app.buttons["退出搜索"].frame.maxX + 16
+            XCTAssertEqual(results.frame.minX - panelMinX, 12, accuracy: 1)
+            XCTAssertEqual(panelMaxX - results.frame.maxX, 12, accuracy: 1)
             if phone { XCTAssertGreaterThanOrEqual(results.frame.maxY, query.frame.maxY) }
         }
         checkResultInsets()
-        XCTAssertGreaterThanOrEqual(results.buttons.firstMatch.frame.height, 44)
+        XCTAssertEqual(groups.firstMatch.frame.minX - results.frame.minX, 12, accuracy: 0.5)
+        XCTAssertEqual(results.buttons.firstMatch.frame.height, 44, accuracy: 0.5)
         keepScreenshot("搜索 · 最近搜索")
         let keyboard = app.keyboards.firstMatch
         if keyboard.exists {
             app.buttons["收起键盘"].tap()
             XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
             XCTAssertTrue(query.isHittable)
+            if phone {
+                let atBottom = NSPredicate { _, _ in self.app.frame.maxY - query.frame.maxY < 64 }
+                XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: atBottom, object: nil)], timeout: 5), .completed)
+            }
             checkResultInsets()
             keepScreenshot("搜索 · 键盘收起")
         }
@@ -323,16 +330,48 @@ final class SidebarPerformanceTests: XCTestCase {
         XCTAssertTrue(groups.firstMatch.waitForExistence(timeout: 5))
         query.tap()
         query.typeText(" Field note 17 ")
-        let result = app.buttons["Field note 17"]
+        let result = results.buttons["Field note 17"]
+        XCTAssertTrue(groups.firstMatch.waitForNonExistence(timeout: 6))
         XCTAssertTrue(result.waitForExistence(timeout: 6))
         XCTAssertTrue(result.isSelected)
-        XCTAssertFalse(groups.firstMatch.exists)
         checkResultInsets()
-        XCTAssertGreaterThanOrEqual(result.frame.height, 44)
+        XCTAssertEqual(result.frame.height, 44, accuracy: 0.5)
+        XCTAssertEqual(result.frame.minX, results.frame.minX, accuracy: 0.5)
+        XCTAssertEqual(result.frame.maxX, results.frame.maxX, accuracy: 0.5)
         XCTAssertEqual(result.frame.minY - results.frame.minY, 12, accuracy: 1)
         keepScreenshot("搜索 · 有结果")
         result.tap()
         XCTAssertTrue(app.textViews["editor-body"].waitForExistence(timeout: 5))
+    }
+
+    func testPhoneSearchScrollsNoteAndTagResults() throws {
+        try XCTSkipUnless(phone, "Uses the iPhone search sheet.")
+        launchToNavigation()
+        try openRegisteredQAVault()
+        app.buttons["tab-notes"].tap()
+        for tags in [false, true] {
+            if tags { selectPhoneDestination("tags") }
+            app.buttons["tab-search"].tap()
+            let results = app.scrollViews["search-results"]
+            let first = results.buttons.firstMatch
+            XCTAssertTrue(first.waitForExistence(timeout: 5))
+            if app.keyboards.firstMatch.exists {
+                app.buttons["收起键盘"].tap()
+                XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+            }
+            XCTAssertTrue(first.isSelected)
+            XCTAssertEqual(first.label.hasPrefix("标签 "), tags)
+            let row = results.buttons[first.label]
+            let initial = row.frame
+            XCTAssertEqual(initial.height, 44, accuracy: 0.5)
+            XCTAssertEqual(initial.minX - app.frame.minX, 12, accuracy: 0.5)
+            XCTAssertEqual(app.frame.maxX - initial.maxX, 12, accuracy: 0.5)
+            keepScreenshot(tags ? "标签搜索 · 选中行" : "笔记搜索 · 选中行")
+            results.swipeUp()
+            XCTAssertTrue(results.exists)
+            XCTAssertTrue(!row.exists || !row.isHittable || row.frame.minY < initial.minY - 8)
+            app.buttons["退出搜索"].tap()
+        }
     }
 
     func testNewPageFromTagInheritsSelection() throws {
@@ -364,7 +403,17 @@ final class SidebarPerformanceTests: XCTestCase {
         XCTAssertEqual(capture.label, initialCaptureLabel)
     }
 
-    func testInlineTypeKeepsTagAndRecoversFromEmptyResults() throws {
+    private func dismissFilterSheet(options: Bool = false) {
+        let search = app.textFields[options ? "collection-filter-option-search" : "collection-filter-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        let top = app.coordinate(withNormalizedOffset: .zero)
+        let handleY = options ? app.buttons["完成"].frame.minY - 4 : search.frame.midY - 31
+        let handle = top.withOffset(CGVector(dx: app.frame.midX, dy: handleY))
+        handle.press(forDuration: 0.12, thenDragTo: handle.withOffset(CGVector(dx: 0, dy: app.frame.height * 0.6)))
+        XCTAssertTrue(search.waitForNonExistence(timeout: 5))
+    }
+
+    func testContentTypeKeepsTagAndRecoversFromEmptyResults() throws {
         launchToNavigation()
         try openRegisteredQAVault()
         app.buttons["tab-search"].tap()
@@ -374,34 +423,71 @@ final class SidebarPerformanceTests: XCTestCase {
         let tag = app.buttons["标签 topic17"]
         XCTAssertTrue(tag.waitForExistence(timeout: 6))
         tag.tap()
-        let chip = app.buttons["有图片"]
+        let chip = app.buttons["图片"]
         XCTAssertTrue(chip.waitForExistence(timeout: 5))
         chip.tap()
         XCTAssertTrue(app.staticTexts["没有找到相关笔记"].waitForExistence(timeout: 5))
         XCTAssertTrue(chip.isSelected)
         app.buttons["筛选笔记"].tap()
-        XCTAssertTrue(app.scrollViews["collection-filter-options"].buttons["有图片"].isSelected)
-        app.buttons["完成"].tap()
+        XCTAssertTrue(app.buttons["filter-edit-tags"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["filter-edit-types"].exists)
+        XCTAssertFalse(app.buttons["filter-edit-features"].exists)
+        dismissFilterSheet()
         app.buttons["查看所有笔记"].tap()
         XCTAssertTrue(app.buttons["全部类型"].isSelected)
         XCTAssertEqual(app.buttons["筛选笔记"].value as? String, "已选 0 项")
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "打开 ")).firstMatch.waitForExistence(timeout: 6))
+
+        let filter = app.buttons["筛选笔记"]
+        filter.tap()
+        let filterSearch = app.textFields["collection-filter-search"]
+        filterSearch.tap()
+        filterSearch.typeText("topic17")
+        let tagOption = app.buttons["filter-option-tag:topic17"]
+        XCTAssertTrue(tagOption.waitForExistence(timeout: 5))
+        tagOption.tap()
+        let appliedTag = app.buttons["filter-edit-tags"]
+        XCTAssertTrue(appliedTag.waitForExistence(timeout: 5))
+        appliedTag.tap()
+        XCTAssertTrue(tagOption.waitForExistence(timeout: 5))
+        XCTAssertTrue(tagOption.isSelected)
+        XCTAssertTrue(app.navigationBars["标签"].buttons["完成"].isHittable)
+        let tagSearch = app.textFields["collection-filter-option-search"]
+        tagSearch.tap()
+        tagSearch.typeText("topic17")
+        XCTAssertEqual(app.buttons.matching(identifier: "filter-option-tag:topic17").count, 1)
+        XCTAssertTrue(tagOption.isSelected)
+        app.buttons["完成"].tap()
+        app.buttons["filter-category-features"].tap()
+        app.buttons["filter-option-links"].tap()
+        app.buttons["完成"].tap()
+        dismissFilterSheet()
+        XCTAssertEqual(filter.value as? String, "已选 2 项")
+        filter.tap()
+        app.buttons["filter-remove-features"].tap()
+        XCTAssertTrue(app.buttons["filter-edit-tags"].exists)
+        XCTAssertFalse(app.buttons["filter-remove-features"].exists)
+        app.buttons["filter-remove-tags"].tap()
+        XCTAssertFalse(app.buttons["filter-edit-tags"].exists)
+        dismissFilterSheet()
+        XCTAssertEqual(filter.value as? String, "已选 0 项")
     }
 
-    func testPhoneQuickFiltersScrollIndependentlyOfFilterButton() throws {
-        try XCTSkipUnless(phone, "Checks the compact horizontal filter bar.")
+    func testPhoneContentTypeTabsAreIndependentOfFilters() throws {
+        try XCTSkipUnless(phone, "Checks the iPhone content type tabs.")
         launchToNavigation()
         app.buttons["tab-notes"].tap()
-        let all = app.buttons["全部类型"]
+        let all = app.buttons["全部类型"], text = app.buttons["文字"], images = app.buttons["图片"]
         try XCTSkipUnless(all.waitForExistence(timeout: 6), "Requires a connected QA library.")
-        all.tap()
         let filter = app.navigationBars.buttons["筛选笔记"]
         let menu = app.navigationBars.buttons["页面操作"]
-        let strip = app.scrollViews["quick-filter-strip"]
+        let strip = app.scrollViews["content-type-tabs"]
         let initialFrame = filter.frame
+        XCTAssertTrue(all.isSelected)
         XCTAssertEqual(all.frame.height, 40, accuracy: 0.5)
-        XCTAssertEqual(app.buttons["无标签"].frame.height, 40, accuracy: 0.5)
-        XCTAssertEqual(app.buttons["无标签"].frame.minX - all.frame.maxX, 8, accuracy: 0.5)
+        XCTAssertEqual(text.frame.height, 40, accuracy: 0.5)
+        XCTAssertEqual(text.frame.minX - all.frame.maxX, 8, accuracy: 0.5)
+        XCTAssertEqual(images.frame.minX - text.frame.maxX, 8, accuracy: 0.5)
         XCTAssertEqual(all.frame.minX, 12, accuracy: 0.5)
         XCTAssertEqual(app.frame.width - strip.frame.maxX, 12, accuracy: 0.5)
         XCTAssertEqual(menu.frame.midX - initialFrame.midX, 44, accuracy: 0.5)
@@ -409,28 +495,102 @@ final class SidebarPerformanceTests: XCTestCase {
         XCTAssertEqual(initialFrame.midY, menu.frame.midY, accuracy: 1)
         XCTAssertLessThanOrEqual(initialFrame.maxY, strip.frame.minY)
         XCTAssertGreaterThanOrEqual(initialFrame.height, 44)
-        let untagged = app.buttons["无标签"]
-        for _ in 0..<3 {
-            untagged.tap()
-            XCTAssertTrue(untagged.isSelected)
-            all.tap()
-            XCTAssertTrue(all.isSelected)
+        for tab in [text, images, all] {
+            tab.tap()
+            XCTAssertTrue(tab.isSelected)
+            XCTAssertEqual(filter.value as? String, "已选 0 项")
         }
-        let start = app.buttons["有图片"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: all.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)))
-        let links = app.buttons["有链接"]
-        XCTAssertTrue(links.isHittable)
+
+        filter.tap()
+        app.buttons["filter-category-features"].tap()
+        let links = app.buttons["filter-option-links"]
+        XCTAssertTrue(links.waitForExistence(timeout: 5))
         links.tap()
-        XCTAssertTrue(links.isSelected)
-        XCTAssertFalse(all.isSelected)
+        app.buttons["完成"].tap()
+        dismissFilterSheet()
+        images.tap()
+        XCTAssertTrue(images.isSelected)
+        XCTAssertEqual(filter.value as? String, "已选 1 项")
         XCTAssertEqual(filter.frame, initialFrame)
+        filter.tap()
+        let appliedLink = app.buttons["filter-edit-features"]
+        XCTAssertTrue(appliedLink.waitForExistence(timeout: 5))
+        appliedLink.tap()
+        XCTAssertTrue(links.isSelected)
+        dismissFilterSheet(options: true)
+        XCTAssertFalse(app.buttons["filter-edit-types"].exists)
+        app.buttons["filter-remove-features"].tap()
+        dismissFilterSheet()
+        XCTAssertTrue(images.isSelected)
+        XCTAssertEqual(filter.value as? String, "已选 0 项")
+
         let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "所有笔记玻璃筛选栏"
+        shot.name = "所有笔记内容类型"
         shot.lifetime = .keepAlways
         add(shot)
+    }
+
+    func testLibraryChoicePropertiesAppearAndFilterNotes() throws {
+        launchToNavigation()
+        try openRegisteredQAVault()
+        app.buttons["tab-notes"].tap()
+        let filter = app.navigationBars.buttons["筛选笔记"]
         filter.tap()
-        XCTAssertTrue(app.scrollViews["collection-filter-options"].buttons["有链接"].isSelected)
+        let stage = app.buttons["filter-category-property:stage"]
+        try XCTSkipUnless(stage.waitForExistence(timeout: 5), "Requires the choice-property QA fixtures.")
+        XCTAssertEqual(stage.label, "进度")
+        stage.tap()
+        XCTAssertTrue(app.navigationBars["进度"].buttons["完成"].waitForExistence(timeout: 5))
+        let open = app.buttons["filter-option-choice:5:stage:Open"]
+        let done = app.buttons["filter-option-choice:5:stage:Done"]
+        open.tap()
+        done.tap()
+        XCTAssertTrue(open.isSelected && done.isSelected)
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "单选属性可按多个值筛选"
+        capture.lifetime = .keepAlways
+        add(capture)
         app.buttons["完成"].tap()
+        dismissFilterSheet()
+        let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-note-"))
+        XCTAssertTrue(cards.element(boundBy: 2).waitForExistence(timeout: 5))
+        filter.tap()
+        app.buttons["filter-edit-property:stage"].tap()
+        XCTAssertTrue(open.isSelected && done.isSelected)
+        open.tap()
+        XCTAssertFalse(open.isSelected)
+        XCTAssertTrue(done.isSelected)
+        XCTAssertGreaterThan(open.frame.minY - done.frame.maxY, 4)
+        app.buttons["完成"].tap()
+        XCTAssertEqual(app.buttons["filter-edit-property:stage"].value as? String, "Done")
+        let search = app.textFields["collection-filter-search"]
+        search.tap()
+        search.typeText("Travel")
+        app.buttons["filter-option-choice:6:topics:Travel"].tap()
+        app.buttons["filter-edit-property:topics"].tap()
+        app.buttons["filter-option-choice:6:topics:Design"].tap()
+        XCTAssertTrue(app.buttons["filter-option-choice:6:topics:Travel"].isSelected)
+        app.buttons["完成"].tap()
+        let topics = app.buttons["filter-edit-property:topics"]
+        XCTAssertTrue(topics.waitForExistence(timeout: 5))
+        XCTAssertEqual(Set((topics.value as? String ?? "").components(separatedBy: "、")), ["Design", "Travel"])
+        keepScreenshot("applied-library-choice-filters")
+        dismissFilterSheet()
+        XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(cards.count, 1)
+        XCTAssertTrue(cards.firstMatch.label.contains("Choice match"))
+        filter.tap()
+        topics.tap()
+        app.buttons["filter-option-choice:6:topics:Design"].tap()
+        app.buttons["完成"].tap()
+        XCTAssertEqual(topics.value as? String, "Travel")
+        dismissFilterSheet()
+        XCTAssertTrue(app.staticTexts["没有找到相关笔记"].waitForExistence(timeout: 5))
+        filter.tap()
+        app.buttons["filter-remove-property:topics"].tap()
+        app.buttons["filter-remove-property:stage"].tap()
+        dismissFilterSheet()
+        XCTAssertTrue(cards.element(boundBy: 1).waitForExistence(timeout: 5))
     }
 
     func testPhoneNoteGridMarginsAndGaps() throws {
@@ -452,7 +612,7 @@ final class SidebarPerformanceTests: XCTestCase {
             XCTAssertEqual(next.minY - left.minY - left.width, 6, accuracy: 0.5)
             if tab == "tab-notes" {
                 XCTAssertEqual(app.buttons["全部类型"].frame.minX, left.minX, accuracy: 0.5)
-                XCTAssertEqual(app.scrollViews["quick-filter-strip"].frame.maxX, right.maxX, accuracy: 0.5)
+                XCTAssertEqual(app.scrollViews["content-type-tabs"].frame.maxX, right.maxX, accuracy: 0.5)
                 let shot = XCTAttachment(screenshot: app.screenshot())
                 shot.name = "所有笔记筛选栏与卡片对齐"
                 shot.lifetime = .keepAlways
@@ -518,6 +678,52 @@ final class SidebarPerformanceTests: XCTestCase {
         }
     }
 
+    func testAdaptiveWaterfallSpacingAfterFastScroll() throws {
+        try XCTSkipUnless(phone, "Uses the iPhone two-column library.")
+        app.launchArguments = ["-ios.collection.layout", "cards", "-ios.collection.gridColumns", "2",
+                               "-ios.collection.adaptiveGridHeight", "YES"]
+        launchToNavigation()
+        app.buttons["tab-notes"].tap()
+        let collection = app.collectionViews["library-collection"]
+        let cards = collection.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-note-"))
+        try XCTSkipUnless(cards.element(boundBy: 3).waitForExistence(timeout: 6), "Requires a populated library.")
+
+        func visibleCards() throws -> [XCUIElementSnapshot] {
+            func collect(_ node: XCUIElementSnapshot) -> [XCUIElementSnapshot] {
+                if node.identifier.hasPrefix("library-note-") { return [node] }
+                return node.children.flatMap(collect)
+            }
+            let snapshot = try collection.snapshot()
+            return collect(snapshot).filter { $0.frame.intersects(snapshot.frame) }
+        }
+        func checkSpacing(_ visible: [XCUIElementSnapshot]) {
+            for card in visible {
+                XCTAssertLessThanOrEqual(card.frame.height, card.frame.width * 16 / 9 + 1, card.label)
+            }
+            let columns = Dictionary(grouping: visible) { $0.frame.midX.rounded() }
+            XCTAssertEqual(columns.count, 2)
+            var pairs = 0
+            for column in columns.values {
+                let ordered = column.sorted { $0.frame.minY < $1.frame.minY }
+                for (upper, lower) in zip(ordered, ordered.dropFirst()) {
+                    XCTAssertEqual(lower.frame.minY - upper.frame.maxY, 6, accuracy: 1, "\(upper.label) → \(lower.label)")
+                    pairs += 1
+                }
+            }
+            XCTAssertGreaterThan(pairs, 0)
+        }
+        let initial = try visibleCards()
+        checkSpacing(initial)
+        collection.swipeUp(velocity: .fast)
+        let afterFling = try visibleCards()
+        XCTAssertNotEqual(Set(initial.map(\.identifier)), Set(afterFling.map(\.identifier)))
+        checkSpacing(afterFling)
+        collection.swipeUp(velocity: .fast)
+        checkSpacing(try visibleCards())
+        collection.swipeDown(velocity: .fast)
+        checkSpacing(try visibleCards())
+    }
+
     func testAdaptiveWaterfallRepeatedSelections() throws {
         try XCTSkipUnless(phone, "Uses the iPhone tab bar and type strip.")
         app.launchArguments = ["-ios.collection.layout", "cards", "-ios.collection.gridColumns", "2",
@@ -525,7 +731,7 @@ final class SidebarPerformanceTests: XCTestCase {
         launchToNavigation()
         let home = app.buttons["tab-home"], notes = app.buttons["tab-notes"]
         notes.tap()
-        let all = app.buttons["全部类型"], images = app.buttons["有图片"]
+        let all = app.buttons["全部类型"], images = app.buttons["图片"]
         try XCTSkipUnless(images.waitForExistence(timeout: 6), "Requires a populated library.")
         XCTAssertTrue(app.collectionViews["library-collection"].exists)
         let cards = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "打开 "))
@@ -600,7 +806,7 @@ final class SidebarPerformanceTests: XCTestCase {
         XCTAssertTrue(collection.buttons["home-mascot"].exists)
         try app.performAccessibilityAudit(for: [.trait, .sufficientElementDescription])
         app.buttons["tab-notes"].tap()
-        let filter = collection.buttons["有图片"]
+        let filter = collection.buttons["图片"]
         filter.tap()
         XCTAssertTrue(filter.isSelected)
         XCTAssertFalse(collection.buttons["home-mascot"].exists)
@@ -678,7 +884,7 @@ final class SidebarPerformanceTests: XCTestCase {
         let homeTab = app.buttons["tab-home"], notesTab = app.buttons["tab-notes"]
         let home = try scrollAndRememberCard(drags: 1)
         notesTab.tap()
-        let images = app.buttons["有图片"], all = app.buttons["全部类型"]
+        let images = app.buttons["图片"], all = app.buttons["全部类型"]
         for button in [images, all, images, all] { button.tap() }
         XCTAssertTrue(all.isSelected)
         let notes = try scrollAndRememberCard(drags: 2)
@@ -706,7 +912,7 @@ final class SidebarPerformanceTests: XCTestCase {
         try XCTSkipUnless(cards.element(boundBy: 2).waitForExistence(timeout: 6), "Requires the populated Native QA vault.")
         let oldCard = cards.firstMatch.label
         app.buttons["tab-notes"].tap()
-        app.buttons["有图片"].tap()
+        app.buttons["图片"].tap()
         app.buttons["笔记库菜单"].tap()
         app.buttons["切换笔记库"].tap()
         if app.buttons["Unlink QA"].exists { app.buttons["Unlink QA"].tap() }
@@ -765,7 +971,7 @@ final class SidebarPerformanceTests: XCTestCase {
         }
     }
 
-    func testAdaptivePhotoUsesTheSameRatioInBothColumnCounts() throws {
+    func testAdaptivePhotoCapsTheCoverRatioInTwoColumns() throws {
         try XCTSkipUnless(phone, "Compares the iPhone adaptive grids.")
         app.launchArguments = ["-ios.collection.layout", "cards", "-ios.collection.gridColumns", "2",
                                "-ios.collection.adaptiveGridHeight", "YES"]
@@ -787,7 +993,7 @@ final class SidebarPerformanceTests: XCTestCase {
         }, object: card)
         XCTAssertEqual(XCTWaiter.wait(for: [wide], timeout: 5), .completed)
         let one = card.frame
-        XCTAssertEqual(two.height, two.width * one.height / one.width, accuracy: 1)
+        XCTAssertEqual(two.height, two.width * min(one.height / one.width, 16 / 9), accuracy: 1)
         let oneColumnPhoto = XCTAttachment(screenshot: card.screenshot())
         oneColumnPhoto.name = "Single-column photo"
         oneColumnPhoto.lifetime = .keepAlways
@@ -845,7 +1051,7 @@ final class SidebarPerformanceTests: XCTestCase {
         launchToNavigation()
         try openRegisteredQAVault()
         app.buttons["tab-notes"].tap()
-        app.buttons["有图片"].tap()
+        app.buttons["图片"].tap()
 
         let firstPage = "第 1 张图片，共 2 张"
         let secondPage = "第 2 张图片，共 2 张"
@@ -871,6 +1077,68 @@ final class SidebarPerformanceTests: XCTestCase {
         XCTAssertEqual(cover.value as? String, firstPage)
     }
 
+    func testDetailGalleryPinchAndPan() throws {
+        try XCTSkipUnless(phone, "Uses the iPhone photo gallery.")
+        app.launchArguments = ["-ios.collection.layout", "cards", "-ios.collection.gridColumns", "2"]
+        launchToNavigation()
+        app.buttons["tab-notes"].tap()
+        let first = "第 1 张图片，共 2 张"
+        let second = "第 2 张图片，共 2 张"
+        try visibleTwoPhotoCard(first).tap()
+        let preview = app.buttons["预览图片"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        let originalFrame = preview.frame
+
+        func zoomAndPan(_ photo: XCUIElement) {
+            let initial = photo.screenshot().pngRepresentation
+            photo.pinch(withScale: 2.5, velocity: 2)
+            let zoomed = photo.screenshot().pngRepresentation
+            XCTAssertNotEqual(initial, zoomed, "Pinching should visibly enlarge the photo.")
+            let middle = photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let upperRight = photo.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.35))
+            middle.press(forDuration: 0.05, thenDragTo: upperRight)
+            XCTAssertNotEqual(zoomed, photo.screenshot().pngRepresentation, "Dragging should move the enlarged image.")
+            photo.swipeLeft()
+            XCTAssertTrue(photo.exists)
+            XCTAssertTrue(photo.label == first || photo.value as? String == first)
+            photo.pinch(withScale: 0.25, velocity: -3)
+        }
+
+        preview.pinch(withScale: 2.5, velocity: 0.8)
+        XCTAssertFalse(app.buttons["关闭图片"].exists)
+        XCTAssertEqual(preview.frame.minY, originalFrame.minY, accuracy: 1)
+        XCTAssertEqual(preview.value as? String, first)
+        preview.swipeLeft()
+        let didPage = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", second), object: preview)
+        XCTAssertEqual(XCTWaiter.wait(for: [didPage], timeout: 5), .completed)
+        preview.pinch(withScale: 1.6, velocity: 0.8)
+        XCTAssertEqual(preview.frame, originalFrame)
+        preview.tap()
+        let fullSecond = app.descendants(matching: .any)[second].firstMatch
+        XCTAssertTrue(fullSecond.waitForExistence(timeout: 5))
+        let close = app.buttons["关闭图片"]
+        let count = app.staticTexts["full-screen-photo-page"]
+        XCTAssertTrue(count.waitForExistence(timeout: 3))
+        XCTAssertEqual(count.label, "2/2")
+        XCTAssertEqual(count.frame.midX, app.frame.midX, accuracy: 2)
+        XCTAssertEqual(count.frame.midY, close.frame.midY, accuracy: 3)
+        XCTAssertLessThan(close.frame.midX, app.frame.width / 4)
+        fullSecond.swipeRight()
+        let fullFirst = app.descendants(matching: .any)[first].firstMatch
+        XCTAssertTrue(fullFirst.waitForExistence(timeout: 5))
+        XCTAssertTrue(count.wait(for: \.label, toEqual: "1/2", timeout: 3))
+        XCTAssertEqual(fullFirst.frame.minY, app.frame.minY, accuracy: 1)
+        XCTAssertEqual(fullFirst.frame.maxY, app.frame.maxY, accuracy: 1)
+        zoomAndPan(fullFirst)
+        fullFirst.swipeLeft()
+        XCTAssertTrue(fullSecond.waitForExistence(timeout: 5))
+        XCTAssertTrue(count.wait(for: \.label, toEqual: "2/2", timeout: 3))
+        close.tap()
+        XCTAssertEqual(preview.value as? String, second)
+        preview.swipeUp()
+        XCTAssertLessThan(preview.frame.minY, originalFrame.minY - 10)
+    }
+
     func testPhoneCardEditorReturnsToTheSamePhotoAndCollection() throws {
         try XCTSkipUnless(phone, "Checks the iPhone card editor.")
         guard #available(iOS 18, *) else { throw XCTSkip("Requires the native zoom transition.") }
@@ -879,7 +1147,7 @@ final class SidebarPerformanceTests: XCTestCase {
         launchToNavigation()
         try openRegisteredQAVault()
         app.buttons["tab-notes"].tap()
-        app.buttons["有图片"].tap()
+        app.buttons["图片"].tap()
         let firstPhoto = "第 1 张图片，共 2 张"
         let secondPhoto = "第 2 张图片，共 2 张"
         let card = try visibleTwoPhotoCard(firstPhoto)
@@ -2648,6 +2916,61 @@ final class SidebarPerformanceTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", title)).firstMatch
     }
 
+    func testNoteFontMenusSelectAndRestoreOverrides() throws {
+        let title = "Font choices " + UUID().uuidString.prefix(8)
+        let heading = app.buttons["标题字体"], body = app.buttons["正文字体"]
+        let panel = app.navigationBars["外观和布局"]
+
+        func openPanel() {
+            app.buttons["页面操作"].tap()
+            app.buttons["外观和布局"].tap()
+            XCTAssertTrue(panel.waitForExistence(timeout: 5))
+            XCTAssertEqual(heading.frame.height, 52, accuracy: 1)
+        }
+
+        func choose(_ font: String, for field: XCUIElement) {
+            field.tap()
+            let option = app.buttons[font]
+            XCTAssertTrue(option.waitForExistence(timeout: 5))
+            keepScreenshot("字体选项-" + font)
+            option.tap()
+            XCTAssertTrue(option.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(panel.buttons["完成"].isHittable)
+            XCTAssertEqual(field.value as? String, font)
+        }
+
+        app.launchArguments = ["-ios.appearance", "{interfaceTheme = classic; theme = light;}"]
+        let editor = try openNamedEditor(title)
+        editor.typeText("Font preview")
+        app.buttons["editor-finish"].tap()
+        openPanel()
+        XCTAssertEqual(heading.value as? String, "跟随全局设置")
+        choose("衬线体", for: heading)
+        XCTAssertEqual(body.value as? String, "跟随全局设置")
+        choose("等宽体", for: body)
+        keepScreenshot("经典-笔记外观和布局")
+        panel.buttons["完成"].tap()
+        app.buttons["返回"].tap()
+        app.terminate()
+
+        app.launchArguments = ["-ios.appearance", "{interfaceTheme = minimal; theme = dark;}"]
+        launchToNavigation()
+        if phone { app.buttons["tab-notes"].tap() }
+        let note = app.buttons["打开 " + title]
+        XCTAssertTrue(note.waitForExistence(timeout: 6))
+        note.tap()
+        openPanel()
+        XCTAssertEqual(heading.value as? String, "衬线体")
+        XCTAssertEqual(body.value as? String, "等宽体")
+        keepScreenshot("轻简-笔记外观和布局")
+        choose("跟随全局设置", for: body)
+        XCTAssertEqual(heading.value as? String, "衬线体")
+        panel.buttons["完成"].tap()
+        app.buttons["页面操作"].tap()
+        app.buttons["删除笔记"].tap()
+        app.alerts.buttons["移入回收站"].tap()
+    }
+
     func testDetailOutlineLayoutAndEditingVisibility() throws {
         let title = "Outline " + UUID().uuidString.prefix(8)
         let body = try openNamedEditor(title)
@@ -2991,7 +3314,7 @@ final class SidebarPerformanceTests: XCTestCase {
             XCTAssertEqual(row.frame.minX, inset, accuracy: 1)
             XCTAssertEqual(app.frame.width - row.frame.maxX, inset, accuracy: 1)
             XCTAssertEqual(row.frame.height, 44, accuracy: 1)
-            let strip = app.scrollViews["quick-filter-strip"]
+            let strip = app.scrollViews["content-type-tabs"]
             XCTAssertEqual(app.buttons["全部类型"].frame.minX, 12, accuracy: 0.5)
             XCTAssertEqual(app.frame.width - strip.frame.maxX, 12, accuracy: 0.5)
             XCTAssertEqual(row.frame.minY - strip.frame.maxY, theme == "minimal" ? 20 : 12, accuracy: 1)
@@ -3912,6 +4235,14 @@ final class SidebarPerformanceTests: XCTestCase {
         XCTAssertLessThan(bottom - input.maxY, 64)
         close.tap()
         XCTAssertTrue(navigation.isSelected)
+        search.tap()
+        let handle = app.buttons["收起键盘"]
+        XCTAssertTrue(handle.waitForExistence(timeout: 5))
+        handle.tap()
+        let grip = app.buttons["关闭搜索"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        grip.press(forDuration: 0.12, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: app.frame.height * 0.65)))
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(navigation.isSelected)
     }
 
     func testTagDirectorySearchAndCreationMenus() throws {
@@ -3935,9 +4266,22 @@ final class SidebarPerformanceTests: XCTestCase {
         app.buttons["tab-search"].tap()
         let search = app.textFields["搜索标签"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
+        let menu = app.buttons["搜索范围"]
+        func checkScopePosition(in field: XCUIElement) {
+            let aligned = NSPredicate { _, _ in
+                abs(menu.frame.midY - field.frame.midY) <= 0.5
+            }
+            let settled = XCTNSPredicateExpectation(predicate: aligned, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed)
+            XCTAssertEqual(menu.frame.width, 44, accuracy: 0.5)
+            XCTAssertEqual(menu.frame.maxX, field.frame.maxX, accuracy: 0.5)
+            XCTAssertEqual(menu.frame.midY, field.frame.midY, accuracy: 0.5)
+        }
+        checkScopePosition(in: search)
         search.typeText("missing-tag-qa")
         XCTAssertTrue(app.staticTexts["没有找到相关标签"].waitForExistence(timeout: 5))
-        let menu = app.buttons["搜索范围"]
+        checkScopePosition(in: search)
+        keepScreenshot("搜索范围 · 标签")
         let keyboardVisible = app.keyboards.firstMatch.exists
         for scope in ["笔记", "全部", "标签"] {
             menu.tap()
@@ -3945,11 +4289,13 @@ final class SidebarPerformanceTests: XCTestCase {
             let prompt = scope == "全部" ? "搜索笔记或标签" : "搜索" + scope
             XCTAssertEqual(app.textFields[prompt].value as? String, "missing-tag-qa")
             XCTAssertEqual(menu.value as? String, scope)
+            checkScopePosition(in: app.textFields[prompt])
             if keyboardVisible { XCTAssertTrue(app.keyboards.firstMatch.exists) }
         }
         search.typeText("2")
         XCTAssertEqual(search.value as? String, "missing-tag-qa2")
         app.buttons["清除搜索"].tap()
+        checkScopePosition(in: search)
         app.buttons["退出搜索"].tap()
         XCTAssertTrue(navigation.isSelected)
     }
@@ -4012,6 +4358,14 @@ final class SidebarPerformanceTests: XCTestCase {
         }
     }
 
+    private func rgb(in image: CGImage, at point: CGPoint) throws -> [UInt8] {
+        let pixel = try XCTUnwrap(image.cropping(to: CGRect(origin: point, size: CGSize(width: 1, height: 1))))
+        let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return Array(UnsafeBufferPointer(start: context.data!.assumingMemoryBound(to: UInt8.self), count: 3))
+    }
+
     func testPhonePagesShareHomeBackground() throws {
         try XCTSkipUnless(phone, "Checks the phone pages in the populated QA library.")
         for (style, mode, neutral) in [("classic", "light", "neutral"), ("minimal", "light", "slate"),
@@ -4029,11 +4383,7 @@ final class SidebarPerformanceTests: XCTestCase {
                 add(attachment)
                 let image = try XCTUnwrap(shot.image.cgImage)
                 let rect = CGRect(x: 4, y: image.height / 2, width: 1, height: 1)
-                let pixel = try XCTUnwrap(image.cropping(to: rect))
-                let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-                context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-                return Array(UnsafeBufferPointer(start: context.data!.assumingMemoryBound(to: UInt8.self), count: 3))
+                return try rgb(in: image, at: rect.origin)
             }
 
             let home = try gutter("home")
@@ -4075,22 +4425,126 @@ final class SidebarPerformanceTests: XCTestCase {
             XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "已索引笔记")).firstMatch.exists)
             status.tap()
         }
-        for label in ["经典", "轻简"] {
+        for label in ["经典", "轻简", "经典"] {
             theme.tap()
-            app.buttons[label].tap()
-            XCTAssertTrue(theme.waitForExistence(timeout: 5))
-            XCTAssertTrue(theme.label.contains(label) || (theme.value as? String)?.contains(label) == true)
+            let choice = app.buttons[label]
+            XCTAssertTrue(choice.waitForExistence(timeout: 5))
+            keepScreenshot("界面主题选择-" + label)
+            choice.tap()
+            XCTAssertTrue(choice.waitForNonExistence(timeout: 5))
+            XCTAssertEqual(theme.value as? String, label)
+            if label == "轻简" {
+                let palette = app.buttons["settings-palette"]
+                let group = app.cells.containing(.button, identifier: "settings-palette").firstMatch
+                XCTAssertEqual(palette.frame.minX, group.frame.minX, accuracy: 1)
+                XCTAssertEqual(palette.frame.maxX, group.frame.maxX, accuracy: 1)
+                keepScreenshot("轻简设置")
+                palette.tap()
+                XCTAssertTrue(app.buttons["黑白"].waitForExistence(timeout: 5))
+                keepScreenshot("轻简设置主题色菜单")
+                app.buttons["黑白"].tap()
+            }
+        }
+        let heading = app.staticTexts["外观"]
+        let colorMode = app.buttons["settings-theme"]
+        XCTAssertEqual(theme.frame.height, 52, accuracy: 1)
+        XCTAssertEqual(colorMode.frame.minY, theme.frame.maxY, accuracy: 1)
+        XCTAssertEqual(heading.frame.minX, theme.frame.minX + 16, accuracy: 1)
+        XCTAssertEqual(theme.frame.minY - heading.frame.maxY, 8, accuracy: 1)
+        if status.exists {
+            status.tap()
+            XCTAssertEqual(status.value as? String, "已展开")
+            XCTAssertTrue(app.staticTexts["已索引笔记"].exists)
+            status.tap()
+            XCTAssertEqual(status.value as? String, "已收起")
         }
         let radius = app.buttons["settings-radius"]
         for label in ["无圆角", "默认 · 8 pt"] {
             radius.tap()
+            if label == "无圆角" { keepScreenshot("经典设置圆角菜单") }
             app.buttons[label].tap()
             XCTAssertEqual(radius.value as? String, label)
         }
         let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "原生设置"
+        screenshot.name = "经典设置"
         screenshot.lifetime = .keepAlways
         add(screenshot)
+    }
+
+    func testAppliedTagFiltersWrapBesideTitle() throws {
+        try XCTSkipUnless(phone && UIScreen.main.bounds.width < 450, "Checks wrapped tags on a compact iPhone.")
+        let title = "Wrap tags " + UUID().uuidString.prefix(8)
+        _ = try openNamedEditor(title)
+        let tags = ["ai", "animation", "component-library", "design-system"]
+        app.typeText(tags.map { "#" + $0 }.joined(separator: " ") + " ")
+        app.buttons["返回"].tap()
+        app.buttons["tab-notes"].tap()
+        app.buttons["筛选笔记"].tap()
+        app.buttons["filter-category-tags"].tap()
+        for tag in tags {
+            app.buttons["filter-option-tag:" + tag].tap()
+        }
+        keepScreenshot("selected-tag-checkboxes")
+        let search = app.textFields["collection-filter-option-search"]
+        let viewport = app.scrollViews.containing(.button, identifier: "filter-option-tag:ai").firstMatch
+        let searchFrame = search.frame
+        XCTAssertEqual(viewport.frame.minY - (searchFrame.midY + 22), 8, accuracy: 1)
+        viewport.swipeUp()
+        XCTAssertEqual(search.frame, searchFrame)
+        keepScreenshot("tag-filter-scrolled")
+        app.buttons["完成"].tap()
+        let applied = app.buttons["filter-edit-tags"]
+        XCTAssertEqual(applied.value as? String, tags.joined(separator: "、"))
+        XCTAssertGreaterThan(applied.frame.height, 54)
+        XCTAssertEqual(applied.frame.midY, app.buttons["filter-remove-tags"].frame.midY, accuracy: 1)
+        keepScreenshot("applied-tags-wrapped")
+        app.buttons["filter-remove-tags"].tap()
+        dismissFilterSheet()
+        app.buttons["打开 " + title].tap()
+        app.buttons["页面操作"].tap()
+        app.buttons["删除笔记"].tap()
+        app.alerts.buttons["移入回收站"].tap()
+    }
+
+    func testFilterSheetsMatchSettingsSurfaces() throws {
+        try XCTSkipUnless(phone, "Checks the phone filter sheets.")
+        launchToNavigation()
+
+        func surfaces(at row: XCUIElement, name: String) throws -> [[UInt8]] {
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            let frame = row.frame
+            let shot = app.screenshot()
+            let attachment = XCTAttachment(screenshot: shot)
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            let image = try XCTUnwrap(shot.image.cgImage)
+            let scale = CGFloat(image.width) / app.frame.width
+            return try [-6, 6].map { offset in
+                try rgb(in: image, at: CGPoint(x: ((frame.minX + CGFloat(offset)) * scale).rounded(.down),
+                                              y: (frame.midY * scale).rounded(.down)))
+            }
+        }
+
+        for (style, mode) in [("经典", "浅色"), ("轻简", "浅色"), ("轻简", "深色"), ("经典", "深色")] {
+            app.buttons["笔记库菜单"].tap()
+            app.buttons["设置"].tap()
+            app.buttons["settings-interfaceTheme"].tap()
+            app.buttons[style].tap()
+            app.buttons["settings-theme"].tap()
+            app.buttons[mode].tap()
+            let expected = try surfaces(at: app.buttons["settings-palette"], name: style + mode + "设置")
+            XCTAssertNotEqual(expected[0], expected[1])
+
+            app.buttons["tab-notes"].tap()
+            app.buttons["筛选笔记"].tap()
+            let category = app.buttons["filter-category-features"]
+            XCTAssertEqual(try surfaces(at: category, name: style + mode + "筛选"), expected)
+            category.tap()
+            XCTAssertEqual(try surfaces(at: app.buttons["filter-option-images"], name: style + mode + "选项"), expected)
+            app.buttons["完成"].tap()
+            dismissFilterSheet()
+        }
     }
 
     func testCollectionFiltersOpenAndReturnToNotes() throws {
@@ -4104,36 +4558,72 @@ final class SidebarPerformanceTests: XCTestCase {
             return
         }
         filter.tap()
-        let done = app.buttons["完成"]
-        XCTAssertTrue(done.waitForExistence(timeout: 8))
-        XCTAssertTrue(done.isHittable)
-        XCTAssertTrue(app.navigationBars["筛选笔记"].exists)
-        let clear = app.buttons["清除筛选"]
-        if clear.isEnabled { clear.tap() }
-        let types = app.scrollViews["collection-filter-options"].buttons
-        let all = types["全部类型"], untagged = types["无标签"]
-        XCTAssertLessThan(all.frame.maxX, untagged.frame.minX)
-        XCTAssertEqual(all.frame.midY, untagged.frame.midY, accuracy: 1)
-        XCTAssertEqual(all.frame.minX, types["有图片"].frame.minX, accuracy: 1)
-        XCTAssertEqual(untagged.frame.minX, types["有链接"].frame.minX, accuracy: 1)
-        types["有图片"].tap()
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: clear)], timeout: 5), .completed)
-        clear.tap()
-        XCTAssertFalse(clear.isEnabled)
+        XCTAssertTrue(app.staticTexts["所有筛选"].waitForExistence(timeout: 8))
+        let labels = app.buttons["filter-category-tags"], features = app.buttons["filter-category-features"]
+        XCTAssertTrue(labels.exists && features.exists)
+        XCTAssertEqual(features.label, "内容类型")
+        XCTAssertFalse(app.buttons["filter-category-types"].exists)
+        XCTAssertLessThan(labels.frame.midY, features.frame.midY)
+        XCTAssertEqual(app.staticTexts["所有筛选"].frame.minX, labels.frame.minX + 16, accuracy: 1)
+        let search = app.textFields["collection-filter-search"]
+        XCTAssertFalse(app.webViews.textFields["collection-filter-search"].exists)
+        search.tap()
+        search.typeText("nomatch7439")
+        XCTAssertTrue(app.staticTexts["没有匹配的筛选条件"].waitForExistence(timeout: 5))
+        app.buttons["清除搜索"].tap()
+        search.typeText("图片")
+        let photo = app.buttons["filter-option-images"]
+        XCTAssertTrue(photo.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["filter-option-type:image"].exists)
+        photo.tap()
+        let applied = app.buttons["filter-edit-features"]
+        XCTAssertTrue(applied.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["已应用"].frame.minX, applied.frame.minX + 16, accuracy: 1)
+        XCTAssertEqual(applied.frame.midY, app.buttons["filter-remove-features"].frame.midY, accuracy: 1)
         let capture = XCTAttachment(screenshot: app.screenshot())
-        capture.name = "原生笔记筛选"
+        capture.name = "已应用的原生笔记筛选"
         capture.lifetime = .keepAlways
         add(capture)
-        let search = app.textFields["搜索筛选标签"]
-        if app.staticTexts["暂无标签"].exists {
-            XCTAssertFalse(search.exists)
-        } else {
-            XCTAssertFalse(app.webViews.textFields["搜索筛选标签"].exists)
-            search.tap()
-            search.typeText("nomatch7439")
-            XCTAssertTrue(app.staticTexts["没有匹配的标签"].waitForExistence(timeout: 5))
-        }
+        applied.tap()
+        let scopedSearch = app.textFields["collection-filter-option-search"]
+        XCTAssertTrue(scopedSearch.waitForExistence(timeout: 5))
+        XCTAssertTrue(photo.isSelected)
+        let bar = app.navigationBars["内容类型"]
+        let title = bar.staticTexts["内容类型"], done = bar.buttons["完成"]
+        XCTAssertEqual(title.frame.midX, bar.frame.midX, accuracy: 2)
+        XCTAssertGreaterThan(done.frame.minX, title.frame.maxX)
+        XCTAssertLessThanOrEqual(done.frame.maxY, scopedSearch.frame.minY)
+        let untagged = app.buttons["filter-option-untagged"], links = app.buttons["filter-option-links"]
+        XCTAssertEqual(photo.frame.height, 48, accuracy: 0.5)
+        XCTAssertEqual(untagged.frame.height, 48, accuracy: 0.5)
+        XCTAssertEqual(links.frame.height, 48, accuracy: 0.5)
+        XCTAssertEqual(links.frame.maxY - untagged.frame.minY, 96, accuracy: 0.5)
+        XCTAssertGreaterThan(untagged.frame.minY - photo.frame.maxY, 4)
+        let grouped = XCTAttachment(screenshot: app.screenshot())
+        grouped.name = "二级筛选已选与未选分组"
+        grouped.lifetime = .keepAlways
+        add(grouped)
+        scopedSearch.tap()
+        scopedSearch.typeText("有")
+        XCTAssertFalse(untagged.exists)
+        XCTAssertEqual(links.frame.height, 48, accuracy: 0.5)
+        XCTAssertGreaterThan(links.frame.minY - photo.frame.maxY, 4)
+        links.tap()
+        XCTAssertTrue(photo.isSelected && links.isSelected)
+        XCTAssertEqual(links.frame.maxY - photo.frame.minY, 96, accuracy: 0.5)
+        XCTAssertEqual(links.frame.minY, photo.frame.maxY, accuracy: 1)
         done.tap()
+        XCTAssertTrue(applied.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons.matching(identifier: "filter-edit-features").count, 1)
+        XCTAssertEqual(applied.value as? String, "有图片、有链接")
+        XCTAssertFalse(app.buttons["清除筛选"].exists)
+        XCTAssertFalse(app.staticTexts["同一条件匹配任一选项，不同条件需同时满足。"].exists)
+        applied.tap()
+        XCTAssertTrue(photo.isSelected && links.isSelected)
+        done.tap()
+        app.buttons["filter-remove-features"].tap()
+        XCTAssertFalse(app.staticTexts["已应用"].exists)
+        dismissFilterSheet()
         XCTAssertTrue(navigation.waitForExistence(timeout: 5))
         XCTAssertTrue(filter.isHittable)
     }

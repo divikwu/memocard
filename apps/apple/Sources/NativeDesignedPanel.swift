@@ -13,29 +13,24 @@ struct NativeDesignedPanel: View {
     @ObservedObject private var appearance: NativeSurfaceAppearanceState
     let id: String
     let instance: String
-    let searchBottomInset: CGFloat
-    let closeSearch: (() -> Void)?
     @State private var snapshot: NativeSurface?
     @State private var values: [String: String] = [:]
     @State private var tagInput = CaptureTagInput()
     @State private var preview: NativeAction?
     @State private var searchPosition: String?
     @State private var searchFocused = false
-    @ScaledMetric(relativeTo: .caption) private var scopeTitleWidth: CGFloat = 30
+    @ScaledMetric(relativeTo: .caption) private var searchHeadingSize: CGFloat = 14
     @ScaledMetric(relativeTo: .body) private var recordFontSize = IOSTypography.fontSize
     @State private var captureTextHeight = CaptureTextView.fourLineHeight(forFontSize: IOSTypography.fontSize) + 16
     @State private var captureExtrasHeight: CGFloat = 0
     @State private var captureToolbarHeight: CGFloat = 44
     @State private var captureExpanded = false
-    @GestureState private var dragOffset: CGFloat = 0
     @State private var closingExpandedHeight: CGFloat?
     @State private var releasedCaptureDrag: CGFloat?
     @GestureState private var captureDrag: CGFloat = 0
 
-    init(host: NativeHost, id: String, instance: String, searchBottomInset: CGFloat = 0, closeSearch: (() -> Void)? = nil) {
+    init(host: NativeHost, id: String, instance: String) {
         self.host = host; self.id = id; self.instance = instance
-        self.searchBottomInset = searchBottomInset
-        self.closeSearch = closeSearch
         surfaceState = host.nativeSurfaceStore.state(for: id)
         appearance = host.nativeSurfaceStore.appearance
         _snapshot = State(initialValue: host.nativeSurfaces[id])
@@ -72,7 +67,6 @@ struct NativeDesignedPanel: View {
         }
     }
     private func send(_ action: String, _ value: String? = nil) {
-        if action == "close", let closeSearch { closeSearch(); return }
         guard let surface else { return }
         host.nativeAction(surface, action, value: value)
     }
@@ -92,6 +86,7 @@ struct NativeDesignedPanel: View {
         })
     }
     private var query: String { section("query")?.fields?.first.map { binding($0).wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines) } ?? "" }
+    private var searchResultQuery: String { surface?.searchResultQuery ?? query }
     private func floatingPanelShadow<Panel: View>(_ panel: Panel) -> some View {
         let shadow = NativeElevation.floatingPanel(dark: colorScheme == .dark)
         return panel.shadow(color: Color(uiColor: IOSSemanticColors.shadow).opacity(shadow.opacity),
@@ -100,25 +95,18 @@ struct NativeDesignedPanel: View {
     var body: some View {
         Group {
             if id == "search" {
-                let shape = UnevenRoundedRectangle(topLeadingRadius: theme.corners.page, topTrailingRadius: theme.corners.page)
                 searchContent
                     .foregroundStyle(color("foreground"))
-                    .safeAreaPadding(.bottom, searchBottomInset)
-                    .clipShape(shape)
-                    .background {
-                        shape.fill(color("background")).ignoresSafeArea(.keyboard, edges: .bottom)
-                    }
+                    .presentationBackground(color("background"))
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.hidden)
                     .overlay(alignment: .top) {
-                        Button { if searchFocused { searchFocused = false } else { send("close") } } label: {
+                        Button { if searchFocused { host.keyWindow?.endEditing(true) } else { send("close") } } label: {
                             Capsule().fill(.secondary.opacity(0.4)).frame(width: 36, height: 5)
                                 .frame(maxWidth: .infinity).frame(height: 20).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain).accessibilityLabel(searchFocused ? "收起键盘" : "关闭搜索")
-                        .simultaneousGesture(DragGesture(coordinateSpace: .global).updating($dragOffset) { value, state, _ in state = max(0, value.translation.height) }
-                            .onEnded { value in if value.translation.height > 80 || value.predictedEndTranslation.height > 160 { send("close") } })
                     }
-                    .offset(y: dragOffset)
-                    .animation(.easeOut(duration: 0.2), value: dragOffset == 0)
                     .accessibilityAction(.escape) { send("close") }
             } else {
                 GeometryReader { geometry in
@@ -237,24 +225,38 @@ struct NativeDesignedPanel: View {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         Color.clear.frame(height: 12).accessibilityHidden(true).id("top")
                         if let message = surface?.message {
-                            if surface?.loading == true {
-                                ProgressView(message).frame(maxWidth: .infinity)
+                            if surface?.loading == true && surface?.searchResultQuery == nil {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Capsule().frame(width: 48, height: 10)
+                                        .frame(height: max(14, searchHeadingSize) * 1.2).padding(.bottom, 8)
+                                    ForEach([192, 144, 216, 168], id: \.self) { width in
+                                        HStack(spacing: 8) {
+                                            RoundedRectangle(cornerRadius: 4).frame(width: 16, height: 16)
+                                            Capsule().frame(maxWidth: CGFloat(width)).frame(height: 12)
+                                        }
+                                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                    }
+                                }
+                                .foregroundStyle(Color(uiColor: IOSSemanticColors.fillSubtle))
+                                .padding(.horizontal, rowInset)
+                                .accessibilityElement(children: .ignore).accessibilityLabel("正在搜索笔记")
                             } else {
-                                IOSLibraryEmptyState(appearance: host.appearance, art: query.isEmpty ? "EmptyDrawer" : "EmptyLoupe", title: message,
-                                    detail: query.isEmpty && searchScope == .tags ? "笔记中的标签会显示在这里。" : query.isEmpty ? "可按标题、正文或标签搜索。" : "试试其他关键词。",
+                                IOSLibraryEmptyState(appearance: host.appearance, art: searchResultQuery.isEmpty ? "EmptyDrawer" : "EmptyLoupe", title: message,
+                                    detail: searchResultQuery.isEmpty && searchScope == .tags ? "笔记中的标签会显示在这里。" : searchResultQuery.isEmpty ? "可按标题、正文或标签搜索。" : "试试其他关键词。",
                                     showsBackground: false, verticalPadding: 0)
                             }
                         }
                         ForEach(Array((surface?.sections ?? []).filter { $0.id != "query" && $0.id != "more" }.enumerated()), id: \.element.id) { index, group in
                             if index > 0 { Color.clear.frame(height: 16).accessibilityHidden(true) }
                             if let title = group.title {
-                                Text(title).fontWeight(.medium).foregroundStyle(color("muted-foreground"))
+                                Text(title).font(.system(size: max(14, searchHeadingSize), weight: .regular)).foregroundStyle(color("muted-foreground"))
                                     .padding(.horizontal, rowInset).padding(.bottom, 8)
                             }
                             ForEach(group.actions ?? []) { item in
+                                let isTag = item.id.hasPrefix("tag:")
                                 Button { send(item.id) } label: {
                                     HStack(spacing: 8) {
-                                        NativeSidebarIcon(symbol: item.id.hasPrefix("tag:") ? "hash" : "tag-file", size: 16)
+                                        NativeSidebarIcon(symbol: isTag ? "hash" : "tag-file", size: 16)
                                             .foregroundStyle(color("icon-secondary"))
                                         highlighted(item.title).lineLimit(1)
                                     }
@@ -262,9 +264,9 @@ struct NativeDesignedPanel: View {
                                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(IOSRowHighlightStyle(radius: theme.corners.element, selectedFill: item.selected == true ? color("accent") : .clear))
+                                .buttonStyle(IOSRowHighlightStyle(radius: nil, selectedFill: item.selected == true ? color("accent") : .clear))
                                 .disabled(item.disabled == true).id(item.id)
-                                .accessibilityLabel(item.id.hasPrefix("tag:") ? "标签 \(item.title)" : item.title)
+                                .accessibilityLabel(isTag ? "标签 \(item.title)" : item.title)
                                 .accessibilityAddTraits(item.selected == true ? .isSelected : [])
                             }
                         }
@@ -282,7 +284,9 @@ struct NativeDesignedPanel: View {
                         }
                     }
                     .scrollTargetLayout().padding(.bottom, 8)
+                    .id(searchResultQuery)
                 }
+                .scrollIndicators(.never)
                 Group {
                     if #available(iOS 26, *) {
                         results.scrollEdgeEffectHidden(true, for: .bottom)
@@ -293,13 +297,13 @@ struct NativeDesignedPanel: View {
                 .accessibilityIdentifier("search-results")
                 .scrollPosition(id: $searchPosition, anchor: .top)
                 .scrollDismissesKeyboard(.interactively)
-                .onChange(of: query) { searchPosition = nil; proxy.scrollTo("top", anchor: .top) }
+                .onChange(of: searchResultQuery) { searchPosition = nil; proxy.scrollTo("top", anchor: .top) }
                 .onChange(of: searchScope) { searchPosition = nil; proxy.scrollTo("top", anchor: .top) }
                 .onChange(of: selectedSearchResult) { previous, selected in
                     if previous != nil, let selected { proxy.scrollTo(selected, anchor: .center) }
                 }
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 12)
             .padding(.top, bottomSearch ? 20 : 0)
         }
         .safeAreaInset(edge: .bottom, spacing: 16) {
@@ -312,12 +316,10 @@ struct NativeDesignedPanel: View {
             HStack(spacing: 12) {
                 let text = binding(field)
                 let showClear = searchFocused && !text.wrappedValue.isEmpty
-                let showScopeTitle = searchScope != nil && searchScope != .all && !text.wrappedValue.isEmpty
-                let scopeWidth: CGFloat = 44 + (showScopeTitle ? scopeTitleWidth : 0)
                 NativeSearchInput(text: text, prompt: field.title, accessibilityName: searchScope?.prompt ?? "搜索笔记", enabled: field.disabled != true,
-                    accessoryWidth: searchScope == nil ? 0 : scopeWidth + (showClear ? 44 : 0),
+                    accessoryWidth: searchScope == nil ? 0 : 44 + (showClear ? 44 : 0),
                     focused: $searchFocused,
-                    submit: { if let selectedSearchResult { send(selectedSearchResult) } },
+                    submit: { if query == searchResultQuery, let selectedSearchResult { send(selectedSearchResult) } },
                     move: { send($0 < 0 ? "up" : "down") })
                     .frame(height: 44)
                     .overlay(alignment: .trailing) {
@@ -334,13 +336,12 @@ struct NativeDesignedPanel: View {
                                         ForEach(IOSSearchScope.allCases, id: \.self) { scope in Text(scope.rawValue).tag(scope) }
                                     }
                                 } label: {
-                                    HStack(spacing: 4) {
-                                        if showScopeTitle { Text(searchScope.rawValue).fontWeight(.medium) }
-                                        Image("Collection-filter").renderingMode(.template).resizable().scaledToFit()
-                                            .frame(width: 18, height: 18)
-                                    }
-                                    .foregroundStyle(searchScope == .all ? theme.secondaryIcon : theme.primaryIcon)
-                                    .frame(width: scopeWidth, height: 44).contentShape(Rectangle())
+                                    Image("Collection-filter").renderingMode(.template).resizable().scaledToFit()
+                                        .frame(width: 18, height: 18)
+                                        .foregroundStyle(searchScope == .all ? theme.secondaryIcon : theme.primaryIcon)
+                                        .padding(.trailing, 12)
+                                        .frame(width: 44, height: 44, alignment: .trailing)
+                                        .contentShape(Rectangle())
                                 }
                                 .menuOrder(.fixed)
                                 .accessibilityLabel("搜索范围")
@@ -357,7 +358,7 @@ struct NativeDesignedPanel: View {
     }
 
     private func highlighted(_ title: String) -> Text {
-        let query = self.query
+        let query = searchResultQuery
         guard !query.isEmpty, let range = title.range(of: query, options: .caseInsensitive) else {
             return Text(verbatim: title).fontWeight(.medium)
         }

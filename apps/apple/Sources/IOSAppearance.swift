@@ -191,13 +191,10 @@ struct IOSAppearance: Equatable {
         return Self.paletteColor("tag-" + (key == "gray" ? "default" : key) + "-fg") ?? foreground.text
     }
     static func tagFill(_ key: String?) -> Color {
-        tagToken(key, role: "bg")
+        tagColor(key).opacity(0.08)
     }
     static func tagColor(_ key: String?) -> Color {
-        tagToken(key, role: "fg")
-    }
-    private static func tagToken(_ key: String?, role: String) -> Color {
-        Color(uiColor: paletteColor("tag-\(key ?? "default")-\(role)") ?? paletteColor("tag-default-\(role)")!)
+        Color(uiColor: paletteColor("tag-\(key ?? "default")-fg") ?? paletteColor("tag-default-fg")!)
     }
     private static func paletteColor(_ token: String) -> UIColor? {
         guard let light = SidebarPreviewPalette.light[token], let dark = SidebarPreviewPalette.dark[token] else { return nil }
@@ -217,11 +214,11 @@ struct IOSDivider: View {
 }
 
 struct IOSRowHighlightStyle: ButtonStyle {
-    let radius: CGFloat
+    let radius: CGFloat?
     var selectedFill = Color.clear
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .circular)
+        let shape = radius.map { AnyShape(RoundedRectangle(cornerRadius: $0, style: .circular)) } ?? AnyShape(Capsule(style: .circular))
         configuration.label.background {
             shape.fill(selectedFill).overlay {
                 if configuration.isPressed {
@@ -229,6 +226,63 @@ struct IOSRowHighlightStyle: ButtonStyle {
                 }
             }
         }
+    }
+}
+
+enum IOSGroupedList {
+    static let rowInset: CGFloat = 16
+    static let rowHeight: CGFloat = 52
+    static let iconSize: CGFloat = 17
+    static let iconColumn: CGFloat = 22
+    static let labelSpacing: CGFloat = 12
+    static let categoryTextInset = rowInset + iconColumn + labelSpacing
+}
+
+struct IOSGroupedSection<Content: View>: View {
+    @Environment(\.iosAppearance) private var theme
+    let heading: String?
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let heading {
+                Text(heading).font(.subheadline).foregroundStyle(theme.secondaryText)
+                    .padding(.leading, IOSGroupedList.rowInset)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            content
+        }
+    }
+}
+
+struct IOSGroupedCard: ViewModifier {
+    @Environment(\.iosAppearance) private var theme
+    var capsule = false
+
+    func body(content: Content) -> some View {
+        let radius = theme.minimal ? theme.corners.card : theme.corners.card + theme.corners.element
+        content.background(theme.minimal ? theme.card : theme.muted)
+            .clipShape(capsule && theme.corners.element > 0
+                ? AnyShape(Capsule(style: .circular))
+                : AnyShape(RoundedRectangle(cornerRadius: radius, style: .continuous)))
+    }
+}
+
+struct IOSGroupedDivider: View {
+    @Environment(\.iosAppearance) private var theme
+    var leadingInset = IOSGroupedList.rowInset
+
+    var body: some View {
+        Group {
+            if theme.minimal {
+                IOSDivider()
+                    .padding(.leading, leadingInset)
+                    .padding(.trailing, IOSGroupedList.rowInset)
+            } else {
+                Rectangle().fill(theme.collection).frame(height: 1)
+            }
+        }
+        .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 

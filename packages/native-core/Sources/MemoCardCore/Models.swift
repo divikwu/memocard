@@ -21,7 +21,7 @@ struct CardPreviewProperties: Encodable {
     var text: String?
 }
 
-enum ContentType: String, Codable {
+public enum ContentType: String, Codable, CaseIterable, Sendable {
     case text, image
 
     static let propertyKey = "memocard:contentTypeOverride"
@@ -152,6 +152,8 @@ struct Query: Codable {
     var tagMatch: TagMatch?
     var quickFilters: [NoteQuickFilter]?
     var quickFilter: NoteQuickFilter?
+    var contentType: ContentType?
+    var propertyFilters: [String: [String]]?
     var from: String?
     var to: String?
     var limit: Int?

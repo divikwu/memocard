@@ -2396,10 +2396,109 @@ final class VaultStoreTests: XCTestCase {
         let untagged = try await call(core, "queryNotes", ["quickFilter": "untagged"])
         XCTAssertEqual(untagged["quickFilterTagCounts"] as? [String: Int], [:])
         XCTAssertEqual(Set((untagged["notes"] as? [[String: Any]])!.compactMap { $0["id"] as? String }), Set([image["id"] as! String, code["id"] as! String]))
+        let either = try await call(core, "queryNotes", ["quickFilters": ["untagged", "links"]])
+        XCTAssertEqual(Set((either["notes"] as? [[String: Any]])!.compactMap { $0["id"] as? String }),
+                       Set([linked, image, code].compactMap { $0["id"] as? String }))
         await expectCode("CURSOR_QUERY_MISMATCH") { _ = try await self.call(core, "queryNotes", ["quickFilter": "links", "limit": 1, "cursor": cursor]) }
         _ = try await save(core, id: linked["id"] as! String, body: "#工作 移除图片和链接", hash: linked["contentHash"] as? String)
         let updated = try await call(core, "queryNotes", ["quickFilter": "links"])
         XCTAssertEqual(updated["filterCounts"] as? [String: Int], ["untagged": 2, "images": 1, "links": 0])
+    }
+
+    func testContentTypeUsesOverridesAndInferenceBeforePagination() async throws {
+        let core = try await store()
+        let photo = UUID().uuidString.lowercased()
+        let forcedImage = UUID().uuidString.lowercased()
+        let forcedText = UUID().uuidString.lowercased()
+        let article = UUID().uuidString.lowercased()
+        _ = try writeNote(id: photo, body: "![photo](photo.png)\n\n#trip")
+        _ = try writeNote(id: forcedImage, body: "No attachment", extra: "memocard:contentTypeOverride: memocard:image\n")
+        _ = try writeNote(id: forcedText, date: "2026-09-02T09:00:00Z", body: "![photo](photo.png)",
+                          extra: "memocard:contentTypeOverride: memocard:text\n")
+        _ = try writeNote(id: article, date: "2026-09-02T09:00:00Z",
+                          body: String(repeating: "字", count: 100) + "\n\n![photo](photo.png)\n\n#trip")
+
+        func ids(_ page: [String: Any]) -> [String] {
+            (page["notes"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+        }
+        let first = try await call(core, "queryNotes", ["contentType": "image", "limit": 1])
+        let cursor = try XCTUnwrap(first["nextCursor"] as? String)
+        let second = try await call(core, "queryNotes", ["contentType": "image", "limit": 1, "cursor": cursor])
+        XCTAssertEqual(ids(first).count, 1)
+        XCTAssertEqual(ids(second).count, 1)
+        XCTAssertEqual(Set(ids(first) + ids(second)), [photo, forcedImage])
+        XCTAssertTrue(second["nextCursor"] is NSNull)
+        await expectCode("CURSOR_QUERY_MISMATCH") {
+            _ = try await self.call(core, "queryNotes", ["contentType": "text", "limit": 1, "cursor": cursor])
+        }
+        let text = try await call(core, "queryNotes", ["contentType": "text"])
+        XCTAssertEqual(Set(ids(text)), [forcedText, article])
+        let filtered = try await call(core, "queryNotes", ["contentType": "text", "quickFilter": "images", "tags": ["trip"]])
+        XCTAssertEqual(ids(filtered), [article])
+        XCTAssertEqual((filtered["filterCounts"] as? [String: Int])?["images"], 3)
+        XCTAssertEqual((filtered["quickFilterTagCounts"] as? [String: Int])?["trip"], 2)
+        let all = try await call(core, "queryNotes")
+        XCTAssertEqual(Set(ids(all)), [photo, forcedImage, forcedText, article])
+    }
+
+    func testChoicePropertyFiltersCombineBeforePagination() async throws {
+        let core = try await store()
+        let first = UUID().uuidString.lowercased(), second = UUID().uuidString.lowercased()
+        let third = UUID().uuidString.lowercased()
+        _ = try writeNote(id: first, body: "#trip https://example.com", extra: "stage: Open\ntopics: [Design, Travel]\n")
+        _ = try writeNote(id: second, body: "#trip", extra: "stage: Open\ntopics: [Work]\n")
+        _ = try writeNote(id: third, body: "#trip", extra: "stage: Done\ntopics: [Design]\n")
+        _ = try writeNote(id: UUID().uuidString.lowercased(), extra: "stage: Open\n")
+        let registry = vault.appendingPathComponent(propertyDefinitionPath)
+        func defineStage(_ type: String) throws {
+            let options = ["Open", "Done"].map { PropertyOption(name: $0, color: "default") }
+            try encode(["stage": PropertyDefinition(type: type, options: type == "select" ? options : nil)]).write(to: registry)
+        }
+        try defineStage("select")
+        let selection = ["stage": ["Open"], "topics": ["Design", "Work"]]
+        let params: [String: Any] = ["propertyFilters": selection, "limit": 1]
+        func ids(_ page: [String: Any]) -> [String] {
+            (page["notes"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+        }
+        let page = try await call(core, "queryNotes", params)
+        let cursor = try XCTUnwrap(page["nextCursor"] as? String)
+        let next = try await call(core, "queryNotes", params.merging(["cursor": cursor]) { _, new in new })
+        XCTAssertEqual(Set(ids(page) + ids(next)), [first, second])
+        XCTAssertTrue(next["nextCursor"] is NSNull)
+        let combined = try await call(core, "queryNotes", ["propertyFilters": selection, "tags": ["trip"], "contentType": "text", "quickFilter": "links"])
+        XCTAssertEqual(ids(combined), [first])
+        let stages = try await call(core, "queryNotes", ["propertyFilters": ["stage": ["Open", "Done"], "topics": ["Design"]]])
+        XCTAssertEqual(Set(ids(stages)), [first, third])
+        let unknown = try await call(core, "queryNotes", ["propertyFilters": ["stage": ["Unavailable"]]])
+        XCTAssertTrue(ids(unknown).isEmpty)
+        await expectCode("CURSOR_QUERY_MISMATCH") {
+            _ = try await self.call(core, "queryNotes", ["propertyFilters": ["stage": ["Done"]], "limit": 1, "cursor": cursor])
+        }
+        try defineStage("text")
+        await expectCode("STALE_CURSOR") {
+            _ = try await self.call(core, "queryNotes", params.merging(["cursor": cursor]) { _, new in new })
+        }
+    }
+
+    func testContentTypeCursorTracksChangesToVisibleCovers() async throws {
+        let core = try await store()
+        let cover = UUID().uuidString.lowercased()
+        let photo = UUID().uuidString.lowercased()
+        _ = try writeNote(id: cover, body: "Short caption", extra: "cover: ./cover.png # memocard:type=image\n")
+        _ = try writeNote(id: photo, body: "![photo](photo.png)")
+        let first = try await call(core, "queryNotes", ["contentType": "image", "limit": 1])
+        let cursor = try XCTUnwrap(first["nextCursor"] as? String)
+        let layout = try await call(core, "getPropertyLayout")
+        _ = try await call(core, "setPropertyLayout", [
+            "order": [], "visibility": ["property:cover": "hidden"], "baseHash": layout["contentHash"]!,
+        ])
+        await expectCode("STALE_CURSOR") {
+            _ = try await self.call(core, "queryNotes", ["contentType": "image", "limit": 1, "cursor": cursor])
+        }
+        let images = try await call(core, "queryNotes", ["contentType": "image"])
+        XCTAssertEqual((images["notes"] as? [[String: Any]])?.compactMap { $0["id"] as? String }, [photo])
+        let text = try await call(core, "queryNotes", ["contentType": "text"])
+        XCTAssertEqual((text["notes"] as? [[String: Any]])?.compactMap { $0["id"] as? String }, [cover])
     }
 
     func testMultipleFilterGroupsBeforePagination() async throws {

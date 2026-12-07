@@ -2,6 +2,15 @@ import MemoCardCore
 import PhotosUI
 import SwiftUI
 
+extension ContentType {
+    var label: String {
+        switch self {
+        case .text: "文字"
+        case .image: "图片"
+        }
+    }
+}
+
 struct PropertyEntry: Identifiable {
     let id: String
     let type: String
@@ -10,7 +19,7 @@ struct PropertyEntry: Identifiable {
     var contentTypeOverride: String?
     var isContentType: Bool { key == "system:contentType" }
 
-    static let contentTypes = [(value: "text", label: "文字"), (value: "image", label: "图片")]
+    static let contentTypes = ContentType.allCases.map { (value: $0.rawValue, label: $0.label) }
     static func contentType(override: String? = nil, inferred: String = "text") -> Self {
         let label = contentTypes.first { $0.value == (override ?? inferred) }?.label ?? "文字"
         return Self(id: "system:contentType", type: "select", raw: [

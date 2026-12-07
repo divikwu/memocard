@@ -78,6 +78,7 @@ public actor VaultStore {
         var sourceStamp: SourceStamp?
         var properties: [NoteProperty]?
         var quickFilters: Set<NoteQuickFilter>?
+        var inferredContentType: (covers: [String], type: ContentType)?
     }
     private struct DirectoryIndex {
         var stamp: SourceStamp
@@ -1154,9 +1155,31 @@ public actor VaultStore {
         // Source hashes cover the whole Markdown; do not encode every body again to fingerprint a page.
         let quickFilters = Set((query.quickFilters ?? []) + (query.quickFilter.map { [$0] } ?? []))
         let previews = (try? cardPreviewProperties(snapshot.notes, in: snapshot.notes)) ?? [:]
-        struct Fingerprint: Encodable { let id: String; let hash: String; let path: String; let source: String; let updatedAt: String?; let hasCover: Bool? }
+        let propertyMatches = try matchingChoiceProperties(query.propertyFilters ?? [:], in: snapshot)
+        var contentTypes: [String: ContentType] = [:]
+        if query.contentType != nil {
+            for item in snapshot.notes {
+                try Task.checkCancellation()
+                let note = item.note
+                contentTypes[note.id] = contentType(of: note, covers: previews[note.id]?.images ?? [])
+            }
+        }
+        struct Fingerprint: Encodable {
+            let id: String
+            let hash: String
+            let path: String
+            let source: String
+            let updatedAt: String?
+            let hasCover: Bool?
+            let contentType: ContentType?
+            let matchesProperties: Bool?
+        }
         let fingerprints = snapshot.notes.map {
-            Fingerprint(id: $0.note.id, hash: $0.note.contentHash, path: $0.note.relativePath, source: $0.note.sourceUrl, updatedAt: byUpdate ? $0.note.updatedAt : nil, hasCover: quickFilters.contains(.images) ? previews[$0.note.id]?.images.isEmpty == false : nil)
+            let note = $0.note
+            return Fingerprint(id: note.id, hash: note.contentHash, path: note.relativePath, source: note.sourceUrl,
+                               updatedAt: byUpdate ? note.updatedAt : nil,
+                               hasCover: quickFilters.contains(.images) ? previews[note.id]?.images.isEmpty == false : nil,
+                               contentType: contentTypes[note.id], matchesProperties: propertyMatches?.contains(note.id))
         }
         let snapshotHash = sha256(try encode(fingerprints) + Data("\(snapshot.coverage.pending):\(snapshot.coverage.issues):\(pins.contentHash)".utf8))
         var cursor: PageCursor?
@@ -1200,6 +1223,8 @@ public actor VaultStore {
             if let folder = query.folder, !folder.isEmpty, !note.relativePath.hasPrefix(folder + "/") { return false }
             if (note.deletedAt != nil) != (query.deleted ?? false) { return false }
             if !quickFilters.isEmpty, quickFilters.isDisjoint(with: filters[note.id]!) { return false }
+            if let contentType = query.contentType, contentTypes[note.id] != contentType { return false }
+            if propertyMatches?.contains(note.id) == false { return false }
             if let text = query.query, !text.isEmpty, ((note.title ?? "") + "\n" + note.body).range(of: text, options: [.caseInsensitive, .literal]) == nil { return false }
             if let tags = query.tags, !tags.isEmpty {
                 let matchesTag: (String) -> Bool = { value in let tag = tagKey(value); return note.tags.contains { $0 == tag || (query.exactTags != true && $0.hasPrefix(tag + "/")) } }
@@ -1250,6 +1275,18 @@ public actor VaultStore {
         result.append(notesData)
         result.append(contentsOf: "}".utf8)
         return result
+    }
+
+    private func contentType(of note: Note, covers: [String]) -> ContentType {
+        if let override = note.contentTypeOverride { return override }
+        let path = note.relativePath
+        let cached = parsedCache[path]
+        if cached?.hash == note.contentHash, let inferred = cached?.inferredContentType, inferred.covers == covers {
+            return inferred.type
+        }
+        let inferred = NoteCardContent.inferredType(body: note.body, tags: note.tags, covers: covers)
+        if cached?.hash == note.contentHash { parsedCache[path]?.inferredContentType = (covers, inferred) }
+        return inferred
     }
 
     private func getNote(id: String, includeCardPreview: Bool = false) throws -> Note {
@@ -1651,6 +1688,35 @@ public actor VaultStore {
     }
     private func libraryProperties(_ snapshot: Snapshot) throws -> [NoteProperty] {
         try snapshot.notes.filter { $0.note.deletedAt == nil }.sorted { $0.note.relativePath < $1.note.relativePath }.flatMap(cachedNoteProperties)
+    }
+    private func matchingChoiceProperties(_ selection: [String: [String]], in snapshot: Snapshot) throws -> Set<String>? {
+        let selected = selection.filter { !$0.value.isEmpty }.mapValues(Set.init)
+        guard !selected.isEmpty else { return nil }
+        let (root, _) = try active()
+        let stored = try readPropertyDefinitions(root).values.filter { selected[$0.key] != nil }
+        let fields = try inheritedProperties(libraryProperties(snapshot).filter { selected[$0.name] != nil }, stored: stored)
+        var conditions: [String: (definition: PropertyDefinition, options: Set<String>)] = [:]
+        for field in fields where field.type == "select" || field.type == "multiSelect" {
+            let options = selected[field.name]!.intersection((field.options ?? []).map(\.name))
+            guard !options.isEmpty else { return [] }
+            conditions[field.name] = (PropertyDefinition(type: field.type, options: field.options), options)
+        }
+        guard conditions.count == selected.count else { return [] }
+        var matches = Set<String>()
+        for item in snapshot.notes {
+            try Task.checkCancellation()
+            let properties = try cachedNoteProperties(item)
+            let match = conditions.allSatisfy { name, condition in
+                guard let raw = properties.first(where: { $0.name == name }), raw.type != "unsupported" else { return false }
+                switch convertedProperty(raw, definition: condition.definition).value {
+                case .text(let value): return condition.options.contains(value)
+                case .list(let values): return !condition.options.isDisjoint(with: values)
+                case .checkbox: return false
+                }
+            }
+            if match { matches.insert(item.note.id) }
+        }
+        return matches
     }
     private func cardPreviewProperties(_ items: [ParsedNote], in library: [ParsedNote]?) throws -> [String: CardPreviewProperties]? {
         let page = items.map { ($0.note.id, (try? cachedNoteProperties($0)) ?? []) }.filter { !$0.1.isEmpty }

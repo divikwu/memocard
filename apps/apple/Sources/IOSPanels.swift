@@ -1,3 +1,4 @@
+import MemoCardCore
 import SwiftUI
 
 extension NativeHost {
@@ -129,49 +130,63 @@ extension NativeHost {
             id: "tag:" + name, title: name, icon: glyph?.hasPrefix("icon:") == true ? String(glyph!.dropFirst(5)) : "hash",
             emoji: glyph?.hasPrefix("icon:") == false ? glyph : nil)
     }
-    var noteTypes: [NativeAction] {
+    private var noteFilterFeatures: [NativeAction] {
         let types = [
-            ("all", "全部类型", "layers"), ("untagged", "无标签", "hash"), ("images", "有图片", "image"), ("links", "有链接", "link"),
+            ("untagged", "无标签", "hash"), ("images", "有图片", "image"), ("links", "有链接", "link"),
         ]
         return types.map {
             NativeAction(
-                id: $0.0, title: $0.1, icon: $0.2, badge: result.filterCounts[$0.0], selected: $0.0 == (quickFilter ?? "all"))
+                id: $0.0, title: $0.1, icon: $0.2, path: "features", badge: result.filterCounts[$0.0], selected: quickFilters.contains($0.0))
         }
     }
-    func selectNoteType(_ id: String) {
-        let next = id == "all" ? nil : id
-        guard next != quickFilter else { return }
-        quickFilter = next
+    func selectNoteFeatures(_ filters: Set<String>) {
+        guard filters != quickFilters else { return }
+        quickFilters = filters
         reloadCollectionSelection()
     }
 
     var filterSurface: NativeSurface {
+        let selected = Set(selectedTags)
+        let colors = tagColors
+        let scopedCounts: [String: Int]? = if !quickFilters.isEmpty, case let .notes(_, resultFilters, _, _) = resultQuery,
+                                            resultFilters == quickFilters {
+            result.quickFilterTagCounts
+        } else { nil }
+        func tagOption(_ name: String, count: Int? = nil) -> NativeAction {
+            var action = tagAction(name)
+            action.path = "tags"
+            action.color = colors[name]
+            action.badge = count
+            action.selected = selected.contains(name)
+            return action
+        }
         let matching = tags.filter {
-            $0.matches(filterQuery)
-                && (quickFilter == nil || result.quickFilterTagCounts[$0.name] != nil || selectedTags.contains($0.name))
+            scopedCounts == nil || scopedCounts?[$0.name] != nil || selected.contains($0.name)
         }
         let groups = Dictionary(grouping: matching) { String($0.sortKey.prefix(1)).uppercased() }
         let sections = groups.keys.sorted().map { key in
             NativeSection(
                 id: "group:" + key, title: key,
-                actions: groups[key]?.map { tag in
-                    var action = tagAction(tag.name)
-                    action.badge = quickFilter == nil ? tag.count : result.quickFilterTagCounts[tag.name]
-                    action.selected = selectedTags.contains(tag.name)
-                    return action
-                })
+                actions: groups[key]?.map { tagOption($0.name, count: quickFilters.isEmpty ? $0.count : scopedCounts?[$0.name]) })
         }
+        let categories = [
+            NativeSection(id: "tags", title: "标签", message: tags.isEmpty ? "暂无标签" : "当前筛选下没有可选标签", icon: "hash"),
+            NativeSection(id: "features", title: "内容类型", actions: noteFilterFeatures, icon: "tag-layers"),
+        ] + filterProperties.map { field in
+            let options = (field.options ?? []).map { option in
+                NativeAction(id: field.optionID(option.name), title: option.name, icon: field.icon, path: field.categoryID,
+                             color: option.color, selected: selectedProperties[field.name]?.contains(option.name) == true)
+            }
+            return NativeSection(id: field.categoryID, title: field.label, message: "暂无选项", actions: options, icon: "tag-" + field.icon)
+        }
+        let applied = selectedTags.map { tagOption($0) } + categories.flatMap { ($0.actions ?? []).filter { $0.selected == true } }
         return NativeSurface(
             id: "collection-filters", instance: overlayInstance, kind: "list", title: "筛选笔记", presented: true,
-            sections: [
-                NativeSection(id: "types", title: "类型", actions: noteTypes),
-                NativeSection(
-                    id: "tags", title: "标签", message: matching.isEmpty ? (filterQuery.isEmpty ? "暂无标签" : "没有匹配的标签") : nil),
-            ] + sections,
-            primary: NativeAction(id: "clear", title: "清除筛选", disabled: selectedTags.isEmpty && quickFilter == nil))
+            error: filterPropertiesError,
+            sections: [NativeSection(id: "applied", actions: applied)] + categories + sections)
     }
     var searchSurface: NativeSurface {
-        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = searchPageQuery ?? searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         var sections = [
             NativeSection(id: "query", fields: [
                 NativeField(id: "query", title: searchScope.prompt, value: searchQuery),
@@ -190,7 +205,8 @@ extension NativeHost {
                 }
             }
         } else {
-            let rankedTags = (searchScope == .notes ? [] : tags).compactMap { tag in
+            let showTags = searchScope == .tags || (searchScope == .all && (!searchLoading || searchPageQuery != nil))
+            let rankedTags = (showTags ? tags : []).compactMap { tag in
                 (query.isEmpty ? 0 : tag.searchRank(query, includeLatinAliases: searchScope == .tags)).map { (tag: tag, rank: $0) }
             }.sorted {
                 if $0.rank != $1.rank { return $0.rank < $1.rank }
@@ -217,7 +233,7 @@ extension NativeHost {
                 id: "more",
                 actions: searchError != nil
                     ? [NativeAction(id: "retry", title: "重试")]
-                    : searchPage.nextCursor == nil ? [] : [NativeAction(id: "more", title: "加载更多结果")]))
+                    : searchLoading || searchPage.nextCursor == nil ? [] : [NativeAction(id: "more", title: "加载更多结果")]))
         let emptyMessage: String
         switch searchScope {
         case .tags: emptyMessage = query.isEmpty ? "还没有标签" : "没有找到相关标签"
@@ -226,7 +242,8 @@ extension NativeHost {
         }
         return NativeSurface(
             id: "search", instance: overlayInstance, kind: "search", title: "搜索", presented: true,
-            loading: searchLoading, message: empty && searchError == nil ? (searchLoading ? "正在搜索笔记…" : emptyMessage) : nil,
+            loading: searchLoading, searchResultQuery: searchScope == .tags ? query : searchPageQuery,
+            message: empty && searchError == nil ? emptyMessage : nil,
             error: searchError, sections: sections)
     }
     var captureSurface: NativeSurface {
@@ -278,27 +295,35 @@ extension NativeHost {
             }
         #endif
         let openingTab = isOpeningVault && surface.id == "chrome" && (action == "home" || action == "notes")
-        guard nativeSurfaces[surface.id]?.instance == surface.instance, !busy || openingTab else { return }
+        let openingSearch = isOpeningVault && surface.id == "search" && ["query", "scope", "close"].contains(action)
+        guard nativeSurfaces[surface.id]?.instance == surface.instance, !busy || openingTab || openingSearch else { return }
         if surface.id == "collection-filters" {
             switch action {
             case "close":
                 present(nil)
                 return
-            case "query":
-                filterQuery = value ?? ""
-                render()
+            case "all", "clear:features":
+                selectNoteFeatures([])
                 return
-            case "clear":
-                selectedTags = []
-                quickFilter = nil
-                filterQuery = ""
-            case "all", "untagged", "images", "links":
-                selectNoteType(action)
+            case "untagged", "images", "links":
+                selectNoteFeatures(quickFilters.symmetricDifference([action]))
                 return
-            default:
-                guard action.hasPrefix("tag:") else { return }
-                let tag = String(action.dropFirst(4))
+            case "clear:tags":
+                selectedTags.removeAll()
+            case let id where id.hasPrefix("clear:property:"):
+                guard let field = filterProperties.first(where: { "clear:" + $0.categoryID == id }) else { return }
+                selectedProperties.removeValue(forKey: field.name)
+            case let id where id.hasPrefix("choice:"):
+                guard let option = surface.sections?.lazy.compactMap({ $0.actions?.first { $0.id == id } }).first,
+                      let field = filterProperties.first(where: { $0.categoryID == option.path }),
+                      field.options?.contains(where: { $0.name == option.title }) == true else { return }
+                var values = selectedProperties[field.name] ?? []
+                values.formSymmetricDifference([option.title])
+                selectedProperties[field.name] = values.isEmpty ? nil : values
+            case let id where id.hasPrefix("tag:"):
+                let tag = String(id.dropFirst("tag:".count))
                 if selectedTags.contains(tag) { selectedTags.removeAll { $0 == tag } } else { selectedTags.append(tag) }
+            default: return
             }
             reloadCollectionSelection()
             return

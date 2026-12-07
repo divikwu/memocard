@@ -1792,14 +1792,23 @@ for (const mode of ["light", "dark"] as const) {
     </main></PreviewModeProvider>);
     const canvas = within(view.container);
     const card = canvas.getByTestId("hover-card");
-    const restingShadow = getComputedStyle(card).boxShadow;
+    const neutral = canvas.getByRole("button", { name: "焦点起点" });
+    await userEvent.hover(neutral);
+    // Measure the CSS endpoints even when a background WebKit page throttles animation frames.
+    function endStyle(surface: Element) {
+      for (const transition of surface.getAnimations()) {
+        if (transition instanceof CSSTransition) transition.finish();
+      }
+      return getComputedStyle(surface);
+    }
+    const restingShadow = endStyle(card).boxShadow;
     const wrapper = canvas.getByTestId("preview-card");
     for (const [trigger, surface] of [[card, card], [wrapper, wrapper.querySelector('[data-slot="card"]')!]]) {
-      const restingSurfaceShadow = getComputedStyle(surface).boxShadow;
+      const restingSurfaceShadow = endStyle(surface).boxShadow;
       await userEvent.hover(trigger);
-      await waitForAnimations(surface);
       await waitFor(() => {
-        const actual = getComputedStyle(surface);
+        expect(trigger.matches(":hover")).toBe(true);
+        const actual = endStyle(surface);
         expect(actual.transform).toBe(width >= 768 && scaleEnabled ? "matrix(1.02, 0, 0, 1.02, 0, 0)" : "none");
         if (width >= 768) expect(actual.transitionDuration.split(",").every(value => parseFloat(value) === 0.6)).toBe(true);
         if (width >= 768 && shadowEnabled) {
@@ -1809,15 +1818,15 @@ for (const mode of ["light", "dark"] as const) {
         }
         else expect(actual.boxShadow).toBe(restingSurfaceShadow);
       });
-      await userEvent.unhover(trigger);
-      await waitForAnimations(surface);
+      await userEvent.hover(neutral);
       await waitFor(() => {
-        expect(getComputedStyle(surface).boxShadow).toBe(restingSurfaceShadow);
-        const transform = getComputedStyle(surface).transform;
+        expect(trigger.matches(":hover")).toBe(false);
+        const { boxShadow, transform } = endStyle(surface);
+        expect(boxShadow).toBe(restingSurfaceShadow);
         expect(transform === "none" || transform === "matrix(1, 0, 0, 1, 0, 0)").toBe(true);
       });
     }
-    await userEvent.click(canvas.getByRole("button", { name: "焦点起点" }));
+    await userEvent.click(neutral);
     await userEvent.tab();
     expect(canvas.getByRole("button", { name: "打开笔记" }).matches(":focus-visible")).toBe(true);
     expect(getComputedStyle(card).boxShadow).toBe(restingShadow);

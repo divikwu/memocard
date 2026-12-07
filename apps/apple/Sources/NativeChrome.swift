@@ -33,6 +33,7 @@ struct NativeSection: Decodable, Identifiable, Equatable {
     var message: String?
     var actions: [NativeAction]?
     var fields: [NativeField]?
+    var icon: String?
 }
 
 struct NativeSegmentAnchor: Decodable, Equatable {
@@ -47,6 +48,7 @@ struct NativeSurface: Decodable, Identifiable, Equatable {
     var presented: Bool?
     var busy: Bool?
     var loading: Bool?
+    var searchResultQuery: String?
     var message: String?
     var error: String?
     var resetKey: String?
@@ -324,7 +326,7 @@ private struct NativeMainChrome: View {
     }
     private var sheet: NativeSurface? {
         if usesBottomNavigation, presentation.value.navigationOpen { return host.nativeSurfaces["navigation"] }
-        return presentation.value.sheet.flatMap { host.nativeSurfaces[$0.id] }
+        return search ?? presentation.value.sheet.flatMap { host.nativeSurfaces[$0.id] }
     }
     private var search: NativeSurface? { host.nativeSurfaces["search"].flatMap { $0.presented == true ? $0 : nil } }
     private var capture: NativeSurface? { host.nativeSurfaces["capture"].flatMap { $0.presented == true ? $0 : nil } }
@@ -414,23 +416,25 @@ private struct NativeMainChrome: View {
                             ToolbarItem(placement: .topBarTrailing) {
                                 if host.page == .notes, host.vault != nil {
                                     let tagCount = host.selectedTags.count
+                                    let filterCount = tagCount + host.quickFilters.count
+                                        + host.selectedProperties.values.reduce(0) { $0 + $1.count }
                                     NativeToolbarButtonPair {
                                         HStack(spacing: 0) {
                                             Button { host.present("collection-filters") } label: {
                                                 HStack(spacing: 3) {
                                                     Image("Collection-filter").renderingMode(.template).resizable().scaledToFit()
                                                         .frame(width: 20, height: 20)
-                                                    if tagCount > 0 {
-                                                        Text("\(tagCount)")
+                                                    if filterCount > 0 {
+                                                        Text("\(filterCount)")
                                                             .font(.caption.weight(.semibold).monospacedDigit())
                                                             .lineLimit(1).minimumScaleFactor(0.7)
                                                     }
                                                 }
-                                                .foregroundStyle(host.appearance.primaryIcon)
+                                                .foregroundStyle(filterCount > 0 ? host.appearance.tint : host.appearance.primaryIcon)
                                                 .frame(width: 44, height: 44).contentShape(Rectangle())
                                             }
                                             .accessibilityLabel("筛选笔记")
-                                            .accessibilityValue(tagCount > 0 ? "已选 \(tagCount) 个标签" : "已选 \(host.quickFilter == nil ? 0 : 1) 项")
+                                            .accessibilityValue(tagCount > 0 && tagCount == filterCount ? "已选 \(tagCount) 个标签" : "已选 \(filterCount) 项")
                                             NativePageMenu(host: host, chrome: chrome, hitSize: 44) {
                                                 NativeCollectionLayoutMenu(host: host, chrome: chrome)
                                             }
@@ -500,13 +504,14 @@ private struct NativeMainChrome: View {
         }
         .accessibilityHidden(search != nil || capture != nil || captureOnScreen || presentation.value.navigationOpen)
         .preferredColorScheme(chrome?.theme == "dark" ? .dark : chrome?.theme == "light" ? .light : nil)
-        .overlay { NativeEdgeSearchOverlay(host: host, surface: search) }
         .overlay { NativeFloatingCaptureOverlay(host: host, surface: capture) { captureOnScreen = $0 } }
         .sheet(item: Binding(get: { sheet }, set: { value in
             if value == nil, let sheet { host.nativeAction(sheet, "close") }
         })) { surface in
             if surface.id == "navigation" {
                 NativeMoreNavigation(host: host)
+            } else if surface.id == "search" {
+                NativeDesignedPanel(host: host, id: surface.id, instance: surface.instance)
             } else if surface.id == "collection-filters" {
                 NativeCollectionFilters(host: host, state: host.nativeSurfaceStore.state(for: surface.id), instance: surface.instance)
             } else {
@@ -1153,69 +1158,6 @@ private struct NativeBottomBar<Bar: View>: ViewModifier {
     }
 }
 
-private struct NativeEdgeSearchOverlay: View {
-    let host: NativeHost
-    let surface: NativeSurface?
-
-    @State private var closing: String?
-
-    private func dismiss(_ surface: NativeSurface, keyboardVisible: Bool) {
-        guard closing == nil else { return }
-        guard keyboardVisible else {
-            host.nativeAction(surface, "close")
-            return
-        }
-
-        // Keep the search field mounted while UIKit slides the software keyboard away.
-        withAnimation(.easeOut(duration: 0.30)) {
-            closing = surface.instance
-        } completion: {
-            guard closing == surface.instance else { return }
-            var transaction = Transaction(animation: nil)
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                host.nativeAction(surface, "close")
-                closing = nil
-            }
-        }
-    }
-
-    var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .bottom) {
-                if let surface {
-                    let dismissing = closing == surface.instance
-                    let windowHeight = host.keyWindow?.bounds.height ?? geometry.size.height
-                    let viewport = geometry.frame(in: .global)
-                    let keyboardVisible = windowHeight - viewport.maxY > (host.keyWindow?.safeAreaInsets.bottom ?? 0)
-                    let travel = min(windowHeight * 0.9, windowHeight - viewport.minY)
-                    Color.black.opacity(dismissing ? 0 : 0.3).ignoresSafeArea()
-                        .onTapGesture { dismiss(surface, keyboardVisible: keyboardVisible) }
-                        .accessibilityHidden(true)
-                        .transition(.opacity)
-                    NativeDesignedPanel(host: host, id: surface.id, instance: surface.instance,
-                                        searchBottomInset: keyboardVisible && UIDevice.current.userInterfaceIdiom == .phone ? 0 : host.keyWindow?.safeAreaInsets.bottom ?? 0,
-                                        closeSearch: { dismiss(surface, keyboardVisible: keyboardVisible) })
-                        .frame(maxWidth: .infinity)
-                        .frame(height: min((geometry.size.height + geometry.safeAreaInsets.top + geometry.safeAreaInsets.bottom) * 0.9, geometry.size.height))
-                        .accessibilityAddTraits(.isModal)
-                        .allowsHitTesting(!dismissing)
-                        .offset(y: dismissing ? travel : 0)
-                        .transition(.move(edge: .bottom))
-                        .zIndex(1)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        }
-        .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
-        .allowsHitTesting(surface != nil)
-        .animation(.easeOut(duration: 0.22), value: surface?.instance)
-        .onChange(of: closing) { _, instance in
-            if instance != nil { host.keyWindow?.endEditing(true) }
-        }
-    }
-}
-
 private struct NativeFloatingCaptureOverlay: View {
     let host: NativeHost
     let surface: NativeSurface?
@@ -1686,8 +1628,13 @@ struct NativeSurfacePreviewCanvas: View {
             ZStack {
                 Color(uiColor: .systemBackground)
                 let surface = surfaceState.surface.flatMap { $0.presented == true ? $0 : nil }
-                if model.kind == .search { NativeEdgeSearchOverlay(host: model.host, surface: surface) }
-                else { NativeFloatingCaptureOverlay(host: model.host, surface: surface) }
+                if model.kind == .search {
+                    if let surface {
+                        NativeDesignedPanel(host: model.host, id: surface.id, instance: surface.instance)
+                    }
+                } else {
+                    NativeFloatingCaptureOverlay(host: model.host, surface: surface)
+                }
             }
         }
         .onAppear { model.resume() }
