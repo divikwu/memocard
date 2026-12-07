@@ -5322,6 +5322,16 @@
     },
     {
       "property": "font",
+      "value": ".system(size: sectionTitleSize, weight: .regular)",
+      "locations": [
+        {
+          "source": "apps/apple/Sources/IOSTags.swift",
+          "line": 76
+        }
+      ]
+    },
+    {
+      "property": "font",
       "value": ".system(size: size == 44 ? 20 : 16)",
       "locations": [
         {
@@ -5412,7 +5422,7 @@
         },
         {
           "source": "apps/apple/Sources/IOSTags.swift",
-          "line": 117
+          "line": 182
         },
         {
           "source": "apps/apple/Sources/NativeDesignedPanel.swift",
@@ -5443,10 +5453,6 @@
         {
           "source": "apps/apple/Sources/IOSProperties.swift",
           "line": 653
-        },
-        {
-          "source": "apps/apple/Sources/IOSTags.swift",
-          "line": 47
         },
         {
           "source": "apps/apple/Sources/NativeChrome.swift",

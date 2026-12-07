@@ -4082,25 +4082,70 @@ final class SidebarPerformanceTests: XCTestCase {
         }
     }
 
+    private func directoryTagButton(named name: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == %@ AND value ENDSWITH %@", name, " 条笔记")).firstMatch
+    }
+
+    func testTagSectionTitleAlignsWithFirstTag() throws {
+        try XCTSkipUnless(phone, "Uses the phone tag directory.")
+        for (theme, layout) in [("minimal", "cards"), ("classic", "cards"), ("classic", "list"), ("minimal", "list")] {
+            app.launchArguments = ["-ios.appearance", "{interfaceTheme = " + theme + ";}", "-ios.collection.layout", layout]
+            launchToNavigation()
+            try XCTSkipUnless(app.buttons["quick-capture"].wait(for: \.isEnabled, toEqual: true, timeout: 20), "Requires a connected vault.")
+            selectPhoneDestination("tags")
+            let tabs = app.segmentedControls.firstMatch
+            tabs.buttons["全部"].tap()
+            let menu = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "管理 ")).firstMatch
+            try XCTSkipUnless(menu.waitForExistence(timeout: 5), "Requires a library with tags.")
+            let tag = directoryTagButton(named: String(menu.label.dropFirst("管理 ".count)))
+            let heading = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[A-Z0-9]|其他")).firstMatch
+            XCTAssertTrue(heading.exists)
+            let moduleInset: CGFloat = theme == "minimal" ? 4 : 0
+            let chipInset: CGFloat = layout == "cards" ? 8 : 0
+            XCTAssertEqual(heading.frame.minX, tabs.frame.minX + moduleInset + chipInset + 12, accuracy: 0.5)
+            XCTAssertEqual(heading.frame.minY, tabs.frame.maxY + 16 + moduleInset + 8, accuracy: 0.5)
+            let titleFontSize = UIFontMetrics(forTextStyle: .subheadline).scaledValue(for: 14)
+            XCTAssertEqual(heading.frame.height, UIFont.systemFont(ofSize: titleFontSize).lineHeight, accuracy: 1)
+            XCTAssertEqual(heading.frame.minX, tag.frame.minX, accuracy: 0.5)
+            if layout == "cards" {
+                XCTAssertEqual(tag.frame.minY + 4, heading.frame.maxY + 8, accuracy: 0.5)
+            }
+            keepScreenshot("标签分组标题-" + theme + "-" + layout)
+            if layout == "list" {
+                XCTAssertEqual(menu.frame.maxX, tabs.frame.maxX - moduleInset - 4, accuracy: 0.5)
+                XCTAssertGreaterThanOrEqual(tag.frame.height, 44)
+                tag.press(forDuration: 2)
+                XCTAssertTrue(app.buttons["tab-notes"].isSelected)
+            }
+            app.terminate()
+        }
+    }
+
     func testPopulatedTagDirectoryMargins() throws {
         try XCTSkipUnless(phone, "Uses the phone tag directory.")
         for theme in ["minimal", "classic"] {
+            let moduleInset: CGFloat = theme == "minimal" ? 4 : 0
             for layout in ["list", "cards"] {
                 app.launchArguments = ["-ios.appearance", "{interfaceTheme = " + theme + ";}", "-ios.collection.layout", layout]
                 launchToNavigation()
+                XCTAssertTrue(app.buttons["quick-capture"].wait(for: \.isEnabled, toEqual: true, timeout: 20), "The QA vault must finish opening before navigation.")
                 selectPhoneDestination("tags")
                 let tabs = app.segmentedControls.firstMatch
-                let cardInset: CGFloat = theme == "minimal" ? 12 : 0
                 XCTAssertEqual(tabs.frame.minX, 12, accuracy: 0.5)
                 XCTAssertEqual(app.frame.width - tabs.frame.maxX, 12, accuracy: 0.5)
+                let listLeading = tabs.frame.minX + moduleInset + 12
+                let listTrailing = tabs.frame.maxX - moduleInset - 4
                 func checkFirstTag() {
                     let menu = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "管理 ")).firstMatch
                     XCTAssertTrue(menu.waitForExistence(timeout: 5))
-                    let tag = app.buttons[String(menu.label.dropFirst("管理 ".count))]
-                    // The directory chip includes a 12 pt leading inset before the tag button.
-                    let chipInset: CGFloat = layout == "cards" ? 12 : 0
-                    XCTAssertEqual(tag.frame.minX, tabs.frame.minX + cardInset + chipInset, accuracy: 0.5)
-                    if layout == "list" { XCTAssertEqual(menu.frame.maxX, tabs.frame.maxX - cardInset, accuracy: 0.5) }
+                    let tag = directoryTagButton(named: String(menu.label.dropFirst("管理 ".count)))
+                    let chipInset: CGFloat = layout == "cards" ? 8 : 0
+                    XCTAssertEqual(tag.frame.minX, listLeading + chipInset, accuracy: 0.5)
+                    if layout == "list" {
+                        XCTAssertEqual(menu.frame.maxX, listTrailing, accuracy: 0.5)
+                        XCTAssertEqual(tag.frame.maxX, menu.frame.minX, accuracy: 0.5)
+                        XCTAssertEqual(menu.frame.size, CGSize(width: 44, height: 44))
+                    }
                 }
                 func capture(_ segment: String) {
                     let shot = XCTAttachment(screenshot: app.screenshot())
@@ -4117,20 +4162,47 @@ final class SidebarPerformanceTests: XCTestCase {
                 checkFirstTag()
 
                 tabs.buttons["标签群组"].tap()
-                let menu = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "群组操作 ")).firstMatch
+                let groupMenus = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "群组操作 "))
+                let menu = groupMenus.firstMatch
                 XCTAssertTrue(menu.waitForExistence(timeout: 5))
-                let group = app.buttons[String(menu.label.dropFirst("群组操作 ".count))]
+                let name = String(menu.label.dropFirst("群组操作 ".count))
+                let group = app.buttons.matching(NSPredicate(format: "label == %@ AND value IN %@", name, ["已展开", "已收起"])).firstMatch
                 XCTAssertFalse(app.textFields["搜索群组或成员"].exists)
                 XCTAssertFalse(app.staticTexts["名称"].exists)
                 XCTAssertFalse(app.staticTexts["笔记数"].exists)
-                XCTAssertEqual(group.frame.minX, tabs.frame.minX + cardInset, accuracy: 0.5)
-                XCTAssertEqual(menu.frame.maxX, tabs.frame.maxX - cardInset, accuracy: 0.5)
-                XCTAssertEqual(group.frame.minY - tabs.frame.maxY, 16 + cardInset, accuracy: 0.5)
+                XCTAssertEqual(group.frame.minX, listLeading, accuracy: 0.5)
+                XCTAssertEqual(menu.frame.maxX, listTrailing, accuracy: 0.5)
+                XCTAssertEqual(menu.frame.width, 44, accuracy: 0.5)
+                XCTAssertEqual(menu.frame.height, 44, accuracy: 0.5)
+                XCTAssertEqual(menu.frame.minX - group.frame.maxX, 44, accuracy: 0.5)
+                XCTAssertEqual(group.frame.minY - tabs.frame.maxY, 16 + moduleInset, accuracy: 0.5)
+                XCTAssertEqual(group.frame.midY, menu.frame.midY, accuracy: 0.5)
+                let childMenu = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "管理 ")).firstMatch
+                XCTAssertTrue(childMenu.exists)
+                let child = directoryTagButton(named: String(childMenu.label.dropFirst("管理 ".count)))
+                if layout == "list" {
+                    XCTAssertEqual(child.frame.minX, group.frame.minX + 28, accuracy: 0.5)
+                    XCTAssertEqual(child.frame.maxX, childMenu.frame.minX, accuracy: 0.5)
+                    XCTAssertEqual(childMenu.frame.midX, menu.frame.midX, accuracy: 0.5)
+                    XCTAssertEqual(childMenu.frame.size, menu.frame.size)
+                    XCTAssertEqual(child.frame.midY, childMenu.frame.midY, accuracy: 0.5)
+                } else {
+                    let parent = try XCTUnwrap(groupMenus.allElementsBoundByIndex.last { $0.frame.midY < child.frame.midY })
+                    XCTAssertEqual(child.frame.minX - 12, group.frame.minX + 28, accuracy: 0.5)
+                    let capsuleTop = child.frame.minY + 4
+                    XCTAssertEqual(capsuleTop - parent.frame.maxY, 4, accuracy: 0.5)
+                }
                 capture("groups")
                 XCTAssertEqual(group.value as? String, "已展开")
-                group.tap()
+                menu.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+                    .withOffset(CGVector(dx: -22, dy: 0)).press(forDuration: 2)
                 XCTAssertEqual(group.value as? String, "已收起")
-                group.tap()
+                menu.tap()
+                app.buttons["编辑群组"].tap()
+                XCTAssertEqual(app.textFields["名称"].value as? String, name)
+                app.buttons["取消"].tap()
+                XCTAssertEqual(group.value as? String, "已收起")
+                group.press(forDuration: 2)
                 XCTAssertEqual(group.value as? String, "已展开")
                 app.terminate()
             }
@@ -4337,10 +4409,18 @@ final class SidebarPerformanceTests: XCTestCase {
 
         selectPhoneDestination("tags")
         actions.tap()
-        app.buttons["以列表形式查看"].tap()
+        assertMenuOrder(["标签布局", "列表布局", "标签排序"])
+        XCTAssertTrue(app.buttons["标签布局"].isSelected)
+        keepScreenshot("标签页 · 标签布局菜单")
+        app.buttons["列表布局"].tap()
         actions.tap()
+        XCTAssertTrue(app.buttons["列表布局"].isSelected)
         XCTAssertFalse(app.buttons["网格列数"].exists)
-        app.buttons["以标签形式显示"].tap()
+        app.buttons["标签布局"].tap()
+        actions.tap()
+        app.buttons["标签排序"].tap()
+        assertMenuOrder(["按名称排序", "按笔记数排序"])
+        app.buttons["按笔记数排序"].tap()
         library.tap()
         if app.buttons["草稿"].isEnabled {
             app.buttons["草稿"].tap()
