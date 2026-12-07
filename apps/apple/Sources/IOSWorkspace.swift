@@ -28,17 +28,19 @@ enum IOSSearchScope: String, CaseIterable {
 
 enum IOSCollectionQuery: Hashable {
     case home(pinned: Bool)
-    case notes(tags: [String], filter: String?)
+    case notes(tags: [String], filters: Set<String>, contentType: ContentType? = nil, properties: [String: Set<String>] = [:])
 
-    static let allNotes = Self.notes(tags: [], filter: nil)
+    static let allNotes = Self.notes(tags: [], filters: [])
 
     var parameters: [String: Any] {
         switch self {
         case .home(let pinned):
             return ["sort": pinned ? "pinnedAt" : "updatedAt"]
-        case .notes(let tags, let filter):
+        case .notes(let tags, let filters, let contentType, let properties):
             var params: [String: Any] = ["tags": tags, "tagMatch": "any", "exactTags": true]
-            params["quickFilter"] = filter
+            if !filters.isEmpty { params["quickFilters"] = filters.sorted() }
+            params["contentType"] = contentType?.rawValue
+            if !properties.isEmpty { params["propertyFilters"] = properties.mapValues { $0.sorted() } }
             return params
         }
     }
@@ -122,7 +124,7 @@ final class NativeHost: ObservableObject {
     var collectionQuery: IOSCollectionQuery? {
         switch page {
         case .home: .home(pinned: homePinned)
-        case .notes: .notes(tags: selectedTags.sorted(), filter: quickFilter)
+        case .notes: .notes(tags: selectedTags.sorted(), filters: quickFilters, contentType: notesContentTypeTab, properties: selectedProperties)
         default: nil
         }
     }
@@ -134,7 +136,12 @@ final class NativeHost: ObservableObject {
     @Published var homePinned = false
     @Published var groupTab = false
     @Published var selectedTags: [String] = []
-    @Published var quickFilter: String?
+    @Published var quickFilters: Set<String> = []
+    @Published private(set) var notesContentTypeTab: ContentType?
+    @Published var selectedProperties: [String: Set<String>] = [:]
+    var filterProperties: [IOSFilterProperty] = []
+    var filterPropertiesError: String?
+    private var filterPropertiesRequest = UUID()
     @Published private(set) var isOpeningVault = false
     @Published var busy = false
     @Published var problem: String?
@@ -157,10 +164,11 @@ final class NativeHost: ObservableObject {
     @Published var revision = 0
     var tagChangeAttempts: [String: Set<String>] = [:]
     var changingTag = false
-    var filterQuery = ""
+    private static let searchPageSize = 30
     private(set) var searchScope = IOSSearchScope.all
     var searchQuery = ""
     var searchPage = IOSPage()
+    private(set) var searchPageQuery: String?
     var searchIndex = 0
     var searchLoading = false
     var searchError: String?
@@ -191,7 +199,7 @@ final class NativeHost: ObservableObject {
         started = true
         guard let data = UserDefaults.standard.data(forKey: "vaultBookmark") else { return }
         let expected = UserDefaults.standard.string(forKey: "ios.vault.id")
-        let previous = (page, homePinned, selectedTags, quickFilter)
+        let previous = (page, homePinned, selectedTags, quickFilters)
         beginOpeningVault()
         let resolution = Task.detached(priority: .userInitiated) { try Self.resolveBookmark(data) }
         Task {
@@ -199,9 +207,10 @@ final class NativeHost: ObservableObject {
             guard !busy, vault == nil else { return }
             await finishBookmarkRestore(result, expected: expected, atLaunch: true)
             if vault == nil && !busy {
-                (page, homePinned, selectedTags, quickFilter) = previous
+                (page, homePinned, selectedTags, quickFilters) = previous
                 isOpeningVault = false
                 reloadCollectionSelection()
+                if overlay == "search" && searchLoading { restartSearch(debounce: false) }
             }
         }
     }
@@ -243,22 +252,26 @@ final class NativeHost: ObservableObject {
 
     private func connect(_ url: URL, expected: String?, create: Bool = false, atLaunch: Bool = false, staleBookmark: Bool = false) async throws {
         guard !busy else { return }
-        let previous = (page, homePinned, selectedTags, quickFilter)
+        let previous = (page, homePinned, selectedTags, quickFilters)
         busy = true
         beginOpeningVault()
         if !atLaunch {
             page = .home
             homePinned = false
             selectedTags = []
-            quickFilter = nil
+            quickFilters = []
         }
         render()
         var connected = false
         defer {
-            if !connected && !atLaunch { (page, homePinned, selectedTags, quickFilter) = previous }
+            if !connected && !atLaunch { (page, homePinned, selectedTags, quickFilters) = previous }
             isOpeningVault = false
             busy = false
             reloadCollectionSelection()
+            if overlay == "search" && searchLoading {
+                if searchPageQuery == nil { resetSearchResults() }
+                restartSearch(debounce: false)
+            }
             refreshDeferredFileChanges()
         }
         if let editor { try await editor.flush() }
@@ -301,7 +314,7 @@ final class NativeHost: ObservableObject {
         UserDefaults.standard.set(try JSONEncoder().encode(entries), forKey: "ios.vault.bookmarks")
         UserDefaults.standard.set(data, forKey: "vaultBookmark")
         UserDefaults.standard.set(info.vaultId, forKey: "ios.vault.id")
-        if !atLaunch { resetLibraryViews(page: page, pinned: homePinned, filter: quickFilter) }
+        if !atLaunch { resetLibraryViews(page: page, pinned: homePinned, filters: quickFilters) }
         vault = candidate
         status = info
         tags = details.tags
@@ -359,7 +372,7 @@ final class NativeHost: ObservableObject {
         isOpeningVault = true
     }
 
-    private func resetLibraryViews(page destination: LibraryPage = .home, pinned: Bool = false, filter: String? = nil) {
+    private func resetLibraryViews(page destination: LibraryPage = .home, pinned: Bool = false, filters: Set<String> = []) {
         refreshTask?.cancel()
         homeIndexWrite?.cancel()
         allNotesWarmup?.cancel()
@@ -383,9 +396,14 @@ final class NativeHost: ObservableObject {
         nativeSearchPosition.removeAll()
         searchInstance = nil
         selectedTags = []
-        quickFilter = filter
+        quickFilters = filters
+        notesContentTypeTab = nil
+        selectedProperties = [:]
+        filterProperties = []
+        filterPropertiesError = nil
         result = IOSPage()
         searchPage = IOSPage()
+        searchPageQuery = nil
         searchQuery = ""
         searchError = nil
         searchIndex = 0
@@ -451,6 +469,10 @@ final class NativeHost: ObservableObject {
             preferences = details.preferences
             pins = details.pins
             revision += 1
+            if overlay == "collection-filters" || !selectedProperties.isEmpty {
+                await loadFilterProperties()
+                guard self.vault === vault, refreshID == request, !Task.isCancelled else { return }
+            }
             allNotesWarmup?.cancel()
             allNotesWarmup = nil
             // Startup collection reads already wait for this reconciliation.
@@ -568,6 +590,41 @@ final class NativeHost: ObservableObject {
         searchPage.notes.removeAll { $0.id == id }
     }
 
+    func selectNotesContentType(_ type: ContentType?) {
+        guard notesContentTypeTab != type else { return }
+        notesContentTypeTab = type
+        reloadCollectionSelection()
+    }
+
+    private func loadFilterProperties() async {
+        guard let vault else { return }
+        let request = UUID()
+        filterPropertiesRequest = request
+        do {
+            let fields = try await vault.filterProperties()
+            guard self.vault === vault, filterPropertiesRequest == request, !Task.isCancelled else { return }
+            filterProperties = fields
+            filterPropertiesError = nil
+            if status?.coverage.complete == true {
+                var valid: [String: Set<String>] = [:]
+                for field in fields {
+                    guard let values = selectedProperties[field.name] else { continue }
+                    let options = (field.options ?? []).map(\.name).filter(values.contains)
+                    if !options.isEmpty { valid[field.name] = Set(options) }
+                }
+                if valid != selectedProperties {
+                    selectedProperties = valid
+                    reloadCollectionSelection()
+                    return
+                }
+            }
+        } catch {
+            guard self.vault === vault, filterPropertiesRequest == request, !Task.isCancelled else { return }
+            filterPropertiesError = error.localizedDescription
+        }
+        render()
+    }
+
     func reloadCollectionSelection() {
         defer { render() }
         guard !isOpeningVault else { return }
@@ -660,17 +717,32 @@ final class NativeHost: ObservableObject {
 
     func selectSearchScope(_ scope: IOSSearchScope) {
         guard scope != searchScope else { return }
+        let switchedTagList = scope == .tags || searchScope == .tags
         searchScope = scope
+        if switchedTagList { resetSearchResults() }
+        searchIndex = 0
         restartSearch(debounce: false)
+    }
+
+    private func resetSearchResults() {
+        searchIndex = 0
+        searchPage = IOSPage()
+        searchPageQuery = nil
+        if searchScope != .tags, searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let recent = recentPages.first(where: { $0.query == .home(pinned: false) }),
+           !recent.page.notes.isEmpty || recent.state == .loaded {
+            // The search read supplies its own pagination cursor.
+            searchPage.notes = Array(recent.page.notes.prefix(Self.searchPageSize))
+            searchPageQuery = ""
+        }
     }
 
     private func restartSearch(debounce: Bool) {
         pendingSearch?.cancel()
         searchRequest = UUID()
-        searchPage = IOSPage()
-        searchIndex = 0
+        if searchScope == .tags { searchIndex = 0 }
         searchError = nil
-        searchLoading = searchScope != .tags
+        searchLoading = searchScope != .tags && (vault != nil || isOpeningVault)
         render()
         guard searchLoading else { return }
         pendingSearch = Task {
@@ -683,28 +755,35 @@ final class NativeHost: ObservableObject {
     }
 
     func loadSearch(more: Bool = false) async {
-        guard let vault, overlay == "search", searchScope != .tags else { return }
+        guard let vault, !isOpeningVault, overlay == "search", searchScope != .tags else { return }
         let request = UUID()
         let query = searchQuery
-        searchRequest = request
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        var params: [String: Any] = ["limit": 30, "sort": trimmed.isEmpty ? "updatedAt" : "relevance", "query": trimmed]
+        var params: [String: Any] = ["limit": Self.searchPageSize, "sort": trimmed.isEmpty ? "updatedAt" : "relevance", "query": trimmed]
         if more {
-            guard let cursor = searchPage.nextCursor else { return }
+            guard !searchLoading, searchPageQuery == trimmed, let cursor = searchPage.nextCursor else { return }
             params["cursor"] = cursor
         }
+        searchRequest = request
         searchLoading = true
         render()
         do {
             var next = try await vault.notePage(params, prepareCards: false)
             guard self.vault === vault, overlay == "search", request == searchRequest, searchQuery == query else { return }
             if more { next.notes = searchPage.notes + next.notes }
+            if searchPageQuery != trimmed { searchIndex = 0 }
             searchPage = next
+            searchPageQuery = trimmed
             searchLoading = false
             searchError = nil
             render()
         } catch {
             if request == searchRequest && self.vault === vault && overlay == "search" && searchQuery == query {
+                if searchPageQuery != trimmed {
+                    searchPage = IOSPage()
+                    searchPageQuery = nil
+                    searchIndex = 0
+                }
                 searchLoading = false
                 searchError = error.localizedDescription
                 render()
@@ -724,7 +803,9 @@ final class NativeHost: ObservableObject {
         page = next
         if next == .notes && !keepNotesFilters {
             selectedTags = tag.map { [$0] } ?? []
-            quickFilter = nil
+            quickFilters = []
+            notesContentTypeTab = nil
+            selectedProperties = [:]
         }
         if changingPage || previousQuery != collectionQuery { reloadCollectionSelection() }
         else { render() }
@@ -742,18 +823,19 @@ final class NativeHost: ObservableObject {
         if overlay != id {
             if id == "search", searchInstance == nil {
                 searchScope = page == .tags ? .tags : .all
-                searchIndex = 0
-                searchPage = IOSPage()
+                resetSearchResults()
                 searchError = nil
             }
             overlayInstance = id == "search" ? searchInstance ?? UUID().uuidString : UUID().uuidString
             if id == "search" { searchInstance = overlayInstance }
         }
         overlay = id
-        if id == "search" { searchLoading = searchScope != .tags }
-        if id == "collection-filters" { filterQuery = "" }
+        if id == "search" {
+            restartSearch(debounce: false)
+            return
+        }
+        if id == "collection-filters" { Task { await loadFilterProperties() } }
         render()
-        if id == "search", searchScope != .tags { Task { await loadSearch() } }
     }
     func openLibraryNote(_ note: IOSNote, from cardState: IOSLibraryCardState, photoIndex: Int = 0, thumbnail: UIImage? = nil) {
         guard let vault, !busy, collectionMatchesSelection, editor == nil, libraryEditor == nil,

@@ -52,8 +52,10 @@ final class IOSLibraryCardState {
             let aspect = try? await vault.core.noteImageAspectRatio(target: link.target, sourcePath: path,
                                                                    wiki: link.wiki, expectedBinding: vault.binding)
             guard let self, !Task.isCancelled else { return }
-            coverHeightRatio = max(Self.minimumCoverHeightRatio, aspect.map { CGFloat(1 / $0) } ?? 0)
             coverSizeTask = nil
+            let ratio = max(Self.minimumCoverHeightRatio, aspect.map { CGFloat(1 / $0) } ?? 0)
+            guard coverHeightRatio != ratio else { return }
+            coverHeightRatio = ratio
             didResolve()
         }
     }
@@ -381,21 +383,6 @@ final class IOSLibraryCollectionLayout: UICollectionViewLayout {
         return fit.height
     }
 
-    func fitResolvedCover(for id: String) {
-        guard mode.usesCoverAspectRatio, let index = indices[id],
-              let original = layoutAttributesForItem(at: IndexPath(item: index, section: 0)),
-              let cell = collectionView?.cellForItem(at: original.indexPath) as? LibraryCollectionCell,
-              cell.noteID == id else { return }
-        // UIKit can keep its square estimate when the final cover matches SwiftUI's initial 16:9 placeholder.
-        let preferred = cell.preferredLayoutAttributesFitting(original)
-        if shouldInvalidateLayout(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original) {
-            invalidateLayout(with: invalidationContext(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original))
-        } else if let height = measuredHeight(preferred) {
-            heights[id] = height
-        }
-        collectionView?.setNeedsLayout()
-    }
-
     func viewportIsMeasured(_ rect: CGRect) -> Bool {
         guard measuredWidth > 0, measuredWidth == rect.width, rect.height > 0 else { return false }
         return mode.fixedSquares || cards(in: rect).allSatisfy { heights[ids[$0.indexPath.item]] != nil }
@@ -441,7 +428,22 @@ final class IOSLibraryCollectionLayout: UICollectionViewLayout {
             heights[ids[index]] = height
             dirtyFrom = min(dirtyFrom, index)
         }
+        let rect = collectionView?.bounds ?? .zero
+        let waterfall = mode == .twoColumns(adaptive: true) && preferred.representedElementKind == nil
+        let oldVisible = waterfall ? cards(in: rect) : []
+        let oldFooter = footerFrame
         arrange()
+        if waterfall {
+            // Include cells entering or leaving the viewport as well as neighbors moving within it.
+            var changed: Set<IndexPath> = [preferred.indexPath]
+            for item in oldVisible + cards(in: rect) where item.indexPath.item > preferred.indexPath.item {
+                changed.insert(item.indexPath)
+            }
+            context.invalidateItems(at: Array(changed))
+            if hasFooter && oldFooter != footerFrame {
+                context.invalidateSupplementaryElements(ofKind: Self.footer, at: [IndexPath(item: 0, section: 0)])
+            }
+        }
         if let anchor, let before, let after = frame(for: anchor.id)?.minY {
             context.contentOffsetAdjustment.y = after - before
         }
@@ -453,6 +455,7 @@ private final class LibraryCollectionCell: UICollectionViewCell {
     var cardState: IOSLibraryCardState?
     var noteID: String?
     var mode = IOSLibraryLayoutMode.list
+    var awaitsCoverSize = false
 
     override func prepareForReuse() {
         super.prepareForReuse()
@@ -465,7 +468,7 @@ private final class LibraryCollectionCell: UICollectionViewCell {
         // On a tab change the reused host may still measure the previous page's header.
         if let kind = attributes.representedElementKind, kind != IOSLibraryCollectionLayout.footer { return attributes }
         if attributes.representedElementKind == nil,
-           mode.fixedSquares || (mode.usesCoverAspectRatio && cardState?.awaitsCoverSize == true) { return attributes }
+           mode.fixedSquares || awaitsCoverSize { return attributes }
         let fitted = attributes.copy() as! UICollectionViewLayoutAttributes
         let width = attributes.size.width
         guard width > 0 else { return fitted }
@@ -527,6 +530,7 @@ struct IOSLibraryCollection<Header: View, Footer: View>: UIViewRepresentable {
         private var inputs: CollectionInputs?
         private var notes: [String: IOSNote] = [:]
         private var states: [String: IOSLibraryCardState] = [:]
+        private var resolvedCovers: Set<String> = []
         private var pendingRestore = false
         private var preparingViewport = false
         private var updating = false
@@ -586,6 +590,22 @@ struct IOSLibraryCollection<Header: View, Footer: View>: UIViewRepresentable {
             return view
         }
 
+        private func coverSizeResolved(for id: String) {
+            let needsUpdate = resolvedCovers.isEmpty
+            resolvedCovers.insert(id)
+            guard needsUpdate else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                var snapshot = dataSource.snapshot()
+                let ids = resolvedCovers.filter { snapshot.indexOfItem($0) != nil }
+                resolvedCovers.removeAll()
+                guard layout.mode.usesCoverAspectRatio, !ids.isEmpty else { return }
+                // Reconfigure before fitting so the host measures the same cover it will display.
+                snapshot.reconfigureItems(Array(ids))
+                dataSource.apply(snapshot, animatingDifferences: false)
+            }
+        }
+
         private func configure(_ cell: LibraryCollectionCell, id: String) {
             guard let parent, let note = notes[id] else { return }
             let state = states[id] ?? IOSLibraryCardState()
@@ -595,10 +615,13 @@ struct IOSLibraryCollection<Header: View, Footer: View>: UIViewRepresentable {
             cell.cardState = state
             cell.mode = parent.mode
             if parent.mode.usesCoverAspectRatio {
-                state.prepareCoverSize(in: parent.host.vault, revision: parent.host.revision) { [weak layout] in
-                    layout?.fitResolvedCover(for: id)
+                state.prepareCoverSize(in: parent.host.vault, revision: parent.host.revision) { [weak self] in
+                    self?.coverSizeResolved(for: id)
                 }
             }
+            let coverRatio = state.coverHeightRatio
+            cell.awaitsCoverSize = parent.mode.usesCoverAspectRatio && state.awaitsCoverSize
+            cell.clipsToBounds = parent.mode.usesCoverAspectRatio
             let contentWidth = parent.width - 2 * IOSLibraryView.pageMargin
             let width = parent.mode.itemWidth(in: contentWidth, listInset: parent.listInset)
             let source = IOSLibraryTransitionSource(noteID: id, cellID: ObjectIdentifier(cell))
@@ -608,7 +631,7 @@ struct IOSLibraryCollection<Header: View, Footer: View>: UIViewRepresentable {
                         IOSNoteRow(host: parent.host, note: note, cardState: state, wide: contentWidth >= 768, width: width)
                     } else {
                         IOSNoteCard(host: parent.host, note: note, imageRevision: parent.host.revision,
-                                    adaptiveWidth: parent.mode.fixedSquares ? nil : width, cardState: state)
+                                    adaptiveWidth: parent.mode.fixedSquares ? nil : width, coverRatio: coverRatio, cardState: state)
                     }
                 }.id(id)
                 if #available(iOS 18, *) {

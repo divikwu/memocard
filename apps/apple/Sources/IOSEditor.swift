@@ -609,6 +609,36 @@ struct IOSEditor<Placeholder: View>: View {
     }
 }
 
+private struct IOSNoteTypographySheet: View {
+    let appearance: IOSAppearance
+    @Binding var fonts: [String: String]
+
+    private let inherited = NativeAction(id: "", title: "跟随全局设置")
+
+    private func selection(for field: NativeField) -> Binding<String> {
+        Binding(get: { field.options?.first { $0.id == fonts[field.id] }?.id ?? inherited.id },
+                set: { fonts[field.id] = $0 == inherited.id ? nil : $0 })
+    }
+
+    var body: some View {
+        let fields = appearance.fields(typography: false).filter { $0.id == "headingFont" || $0.id == "bodyFont" }
+        IOSGroupedSheet(appearance: appearance, title: "外观和布局") {
+            IOSGroupedSheetList {
+                IOSGroupedRows(items: fields, dividerInset: IOSGroupedList.categoryTextInset) { item in
+                    IOSChoiceMenuRow(title: item.title, options: [inherited] + (item.options ?? []),
+                                     selection: selection(for: item)) {
+                        IOSGroupedRowLabel(title: item.title) {
+                            Image(item.id == "headingFont" ? "Settings-Heading" : "Settings-TextFont")
+                                .renderingMode(.template).resizable().scaledToFit()
+                                .frame(width: IOSGroupedList.iconSize, height: IOSGroupedList.iconSize)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 private struct IOSEditorContent: View {
     let host: NativeHost
     @Bindable var session: IOSEditSession
@@ -827,28 +857,12 @@ private struct IOSEditorContent: View {
             }.interactiveDismissDisabled(draft.text != draft.original)
         }
         .sheet(isPresented: $typography) {
-            NavigationStack {
-                IOSForm {
-                    ForEach(["headingFont", "bodyFont"], id: \.self) { key in
-                        Picker(
-                            key == "headingFont" ? "标题字体" : "正文字体",
-                            selection: Binding(
-                                get: { noteFonts[key] ?? "" },
-                                set: {
-                                    noteFonts[key] = $0.isEmpty ? nil : $0
-                                    UserDefaults.standard.set(noteFonts, forKey: fontKey)
-                                })
-                        ) {
-                            Text("跟随全局设置").tag("")
-                            ForEach(IOSAppearance.fonts, id: \.0) { value, label in
-                                Text(label).tag(value)
-                            }
-                        }
-                    }
-                }.navigationTitle("外观和布局").toolbar { Button("完成") { typography = false } }
-            }
-            .presentationDetents([.medium])
-            .presentationCornerRadius(host.appearance.corners.page)
+            IOSNoteTypographySheet(appearance: host.appearance, fonts: Binding(
+                get: { noteFonts },
+                set: { updated in
+                    noteFonts = updated
+                    UserDefaults.standard.set(updated, forKey: fontKey)
+                }))
         }
         .onAppear {
             noteFonts = (UserDefaults.standard.dictionary(forKey: fontKey) as? [String: String] ?? [:]).filter {

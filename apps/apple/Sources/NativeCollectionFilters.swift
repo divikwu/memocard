@@ -5,163 +5,417 @@ struct NativeCollectionFilters: View {
     let host: NativeHost
     @ObservedObject var state: NativeSurfaceState
     let instance: String
-    @State private var query = ""
-    @State private var typesExpanded = true
-    @State private var tagsExpanded = true
-    @Environment(\.dynamicTypeSize) private var textSize
-    @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 16
-
-    private var theme: IOSAppearance { host.appearance }
+    @State private var category: NativeSection?
 
     var body: some View {
-        NavigationStack {
-            if let surface = state.surface, surface.instance == instance {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        if let types = surface.sections?.first(where: { $0.id == "types" }) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                sectionHeader("类型", expanded: $typesExpanded)
-                                if typesExpanded {
-                                    let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: textSize.isAccessibilitySize ? 1 : 2)
-                                    LazyVGrid(columns: columns, spacing: 8) {
-                                        ForEach(types.actions ?? []) { item in
-                                            option(item, in: surface, fillsRow: true)
-                                        }
-                                    }
-                                    .padding(12)
-                                    .background(theme.card, in: RoundedRectangle(cornerRadius: theme.corners.card))
-                                }
+        page(nil)
+            .sheet(item: $category) { section in page(section) }
+    }
+
+    private func page(_ section: NativeSection?) -> some View {
+        IOSGroupedSheet(appearance: host.appearance, title: section.map { $0.title ?? "筛选选项" }) {
+            CollectionFilterPage(host: host, state: state, instance: instance, categoryID: section?.id) {
+                category = $0
+            }
+        }
+    }
+}
+
+struct IOSGroupedSheet<Content: View>: View {
+    @Environment(\.dismiss) private var dismiss
+    let appearance: IOSAppearance
+    let title: String?
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        Group {
+            if let title {
+                NavigationStack {
+                    content
+                        .navigationTitle(title)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("完成") { dismiss() }
                             }
                         }
-                        VStack(alignment: .leading, spacing: 4) {
-                            sectionHeader("标签", expanded: $tagsExpanded)
-                            if tagsExpanded { tags(in: surface) }
+                }
+            } else {
+                content
+            }
+        }
+        .environment(\.iosAppearance, appearance)
+        .tint(appearance.tint)
+        .presentationBackground(appearance.background)
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
+struct IOSGroupedSheetList<Content: View>: View {
+    @Environment(\.iosAppearance) private var theme
+    var spacing: CGFloat = 8
+    var topInset: CGFloat = 12
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: spacing) { content }
+                .padding(.top, topInset)
+                .padding(.bottom, 24)
+                .padding(.horizontal, IOSGroupedList.rowInset)
+                .frame(maxWidth: 600)
+                .frame(maxWidth: .infinity)
+        }
+        .background(theme.background)
+    }
+}
+
+private struct CollectionFilterPage: View {
+    let host: NativeHost
+    @ObservedObject var state: NativeSurfaceState
+    let instance: String
+    let categoryID: String?
+    let presentCategory: (NativeSection) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.iosAppearance) private var theme
+    @State private var query = ""
+    @FocusState private var focused: Bool
+    private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        if let surface = state.surface, surface.instance == instance {
+            let sections = surface.sections ?? []
+            let categories = sections.filter { $0.icon != nil }
+            let category = categories.first { $0.id == categoryID }
+            let matchingCategories = categories.filter { term.isEmpty || $0.title?.localizedCaseInsensitiveContains(term) == true }
+            let matches = optionGroups(matching: categories.filter { categoryID == nil || $0.id == categoryID })
+            let showsTags = categoryID == "tags" || (categoryID == nil && !term.isEmpty)
+            let tags = showsTags ? optionGroups(matching: sections.filter { $0.id.hasPrefix("group:") }) : []
+            let applied = sections.first { $0.id == "applied" }?.actions ?? []
+            VStack(spacing: 0) {
+                search(category)
+                    .padding(.bottom, 8)
+                IOSGroupedSheetList(spacing: categoryID == nil ? 24 : 8, topInset: categoryID == nil ? 24 : 12) {
+                    if let categoryID {
+                        let selected = applied.filter { $0.path == categoryID && matchesSearch($0) }
+                        let remaining = categoryID == "tags" ? tags : matches
+                        if !selected.isEmpty {
+                            options(selected, in: surface, fromSearch: false)
+                                .accessibilityElement(children: .contain)
+                                .accessibilityLabel("已选项")
                         }
+                        if !remaining.isEmpty {
+                            groupedOptions(remaining, in: surface, fromSearch: false)
+                                .accessibilityElement(children: .contain)
+                                .accessibilityLabel("未选项")
+                        } else if selected.isEmpty {
+                            status(term.isEmpty ? category?.message ?? "暂无选项" : "没有匹配的筛选条件")
+                        }
+                    } else if term.isEmpty {
+                        if !applied.isEmpty {
+                            AppliedCollectionFilters(items: applied, categories: categories,
+                                                     open: openCategory,
+                                                     send: { host.nativeAction(surface, $0) })
+                        }
+                        categoryList(categories, title: "所有筛选")
+                    } else {
+                        if !matchingCategories.isEmpty { categoryList(matchingCategories, title: "分类") }
+                        ForEach(matches) { group in
+                            IOSGroupedSection(heading: group.title) {
+                                options(group.actions ?? [], in: surface, fromSearch: true)
+                            }
+                        }
+                        if !tags.isEmpty {
+                            IOSGroupedSection(heading: "标签") {
+                                groupedOptions(tags, in: surface, fromSearch: true)
+                            }
+                        }
+                        if matchingCategories.isEmpty && matches.isEmpty && tags.isEmpty { status("没有匹配的筛选条件") }
                     }
-                    .padding(.horizontal, IOSLibraryView.pageMargin)
-                    .padding(.bottom, 16)
+                    if let error = surface.error { status(error) }
                 }
                 .accessibilityIdentifier("collection-filter-options")
                 .scrollDismissesKeyboard(.interactively)
-                .background(theme.background)
-                .navigationTitle(surface.title)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        if let clear = surface.primary {
-                            Button(clear.title) { query = ""; host.nativeAction(surface, clear.id) }
-                                .disabled(clear.disabled == true)
+            }
+            .background(theme.background)
+            .accessibilityAction(.escape) { dismiss() }
+        }
+    }
+
+    private func openCategory(_ category: NativeSection) {
+        focused = false
+        query = ""
+        presentCategory(category)
+    }
+
+    private func search(_ category: NativeSection?) -> some View {
+        let prompt = category?.title.map { "搜索" + $0 } ?? "搜索筛选条件"
+        return HStack(spacing: 10) {
+            Image(systemName: "line.3.horizontal.decrease")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(theme.primaryIcon)
+                .accessibilityHidden(true)
+            TextField(prompt, text: $query, prompt: Text(prompt).foregroundStyle(theme.secondaryText))
+                .foregroundStyle(theme.primaryText)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .onSubmit { focused = false }
+                .focused($focused)
+                .accessibilityIdentifier(category == nil ? "collection-filter-search" : "collection-filter-option-search")
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill").font(.body)
+                        .foregroundStyle(theme.secondaryIcon)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清除搜索")
+            }
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, query.isEmpty ? 14 : 2)
+        .padding(.vertical, 2)
+        .frame(minHeight: 44)
+        .background(theme.control, in: Capsule())
+        .padding(.top, categoryID == nil ? 18 : 4)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: 600)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func categoryList(_ categories: [NativeSection], title: String) -> some View {
+        IOSGroupedSection(heading: title) {
+            IOSGroupedRows(items: categories, dividerInset: IOSGroupedList.categoryTextInset) { category in
+                Button { openCategory(category) } label: {
+                    IOSGroupedRowLabel(title: category.title ?? "") {
+                        NativeSidebarIcon(symbol: category.icon ?? "tag-layers", size: IOSGroupedList.iconSize)
+                    }
+                    .padding(.horizontal, IOSGroupedList.rowInset)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, minHeight: IOSGroupedList.rowHeight, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("filter-category-" + category.id)
+            }
+        }
+    }
+
+    private func matchesSearch(_ item: NativeAction) -> Bool {
+        if term.isEmpty { return true }
+        if item.path == "tags" { return IOSTag(name: item.title, count: 0).matches(term) }
+        return item.title.localizedCaseInsensitiveContains(term)
+    }
+
+    private func optionGroups(matching sections: [NativeSection]) -> [NativeSection] {
+        sections.compactMap { section in
+            var group = section
+            group.actions = section.actions?.filter { (categoryID == nil || $0.selected != true) && matchesSearch($0) }
+            return group.actions?.isEmpty == false ? group : nil
+        }
+    }
+
+    private func groupedOptions(_ groups: [NativeSection], in surface: NativeSurface, fromSearch: Bool) -> some View {
+        LazyVStack(alignment: .leading, spacing: 12) {
+            ForEach(groups) { group in
+                IOSGroupedSection(heading: groups.count > 1 ? group.title : nil) {
+                    options(group.actions ?? [], in: surface, fromSearch: fromSearch)
+                }
+            }
+        }
+    }
+
+    private func options(_ items: [NativeAction], in surface: NativeSurface, fromSearch: Bool) -> some View {
+        IOSChoiceRows(items: items, identifierPrefix: "filter-option-") { item in
+            host.nativeAction(surface, item.id)
+            if fromSearch {
+                focused = false
+                query = ""
+            }
+        }
+    }
+
+    private func status(_ message: String) -> some View {
+        Text(message).font(.subheadline).foregroundStyle(theme.secondaryText)
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(IOSGroupedCard())
+    }
+}
+
+struct IOSGroupedRowLabel<Icon: View>: View {
+    @Environment(\.iosAppearance) private var theme
+    let title: String
+    @ViewBuilder let icon: Icon
+
+    var body: some View {
+        HStack(spacing: IOSGroupedList.labelSpacing) {
+            icon.foregroundStyle(theme.minimal ? theme.secondaryIcon : theme.primaryIcon)
+                .frame(width: IOSGroupedList.iconColumn, alignment: .leading)
+                .accessibilityHidden(true)
+            Text(title).foregroundStyle(theme.primaryText)
+        }
+    }
+}
+
+struct IOSGroupedRows<Item: Identifiable, Row: View>: View {
+    let items: [Item]
+    var dividerInset = IOSGroupedList.rowInset
+    var capsule = false
+    @ViewBuilder let row: (Item) -> Row
+
+    var body: some View {
+        LazyVStack(spacing: 0) {
+            ForEach(items) { item in
+                row(item).overlay(alignment: .top) {
+                    if item.id != items.first?.id {
+                        IOSGroupedDivider(leadingInset: dividerInset)
+                    }
+                }
+            }
+        }
+        .buttonStyle(FilterRowButtonStyle())
+        .modifier(IOSGroupedCard(capsule: capsule))
+    }
+}
+
+private struct FilterRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+
+private struct AppliedCollectionFilters: View {
+    @Environment(\.iosAppearance) private var theme
+    @ScaledMetric(relativeTo: .body) private var tagHeight = IOSTypography.lineHeight
+    @ScaledMetric(relativeTo: .body) private var tagVerticalSpacing = IOSTypography.tagVerticalSpacing
+    let items: [NativeAction]
+    let categories: [NativeSection]
+    let open: (NativeSection) -> Void
+    let send: (String) -> Void
+
+    var body: some View {
+        let selected = Dictionary(grouping: items, by: \.path)
+        IOSGroupedSection(heading: "已应用") {
+            IOSGroupedRows(items: categories.filter { selected[$0.id] != nil }) { category in
+                let values = selected[category.id] ?? []
+                let title = category.title ?? ""
+                HStack(spacing: 0) {
+                    Button { open(category) } label: {
+                        HStack(alignment: .top, spacing: IOSTypography.tagHorizontalSpacing) {
+                            Text(title).foregroundStyle(theme.primaryText)
+                                .frame(minHeight: tagHeight)
+                            NativeTagFlow(spacing: IOSTypography.tagHorizontalSpacing, verticalSpacing: tagVerticalSpacing) {
+                                ForEach(values) { item in
+                                    PropertyPill(value: item.title, color: item.color)
+                                }
+                            }
+                        }
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, IOSGroupedList.rowInset)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("编辑\(title)筛选")
+                    .accessibilityValue(values.map(\.title).joined(separator: "、"))
+                    .accessibilityIdentifier("filter-edit-" + category.id)
+                    Button {
+                        send("clear:" + category.id)
+                    } label: {
+                        Image(systemName: "xmark").font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.secondaryIcon)
+                            .frame(width: 48, height: 48)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("移除\(title)筛选")
+                    .accessibilityIdentifier("filter-remove-" + category.id)
+                }
+            }
+        }
+        .accessibilityIdentifier("collection-filters-applied")
+    }
+}
+
+private struct IOSChoiceRows: View {
+    @ScaledMetric(relativeTo: .body) private var checkboxSize: CGFloat = 20
+    let items: [NativeAction]
+    let identifierPrefix: String
+    let select: (NativeAction) -> Void
+
+    var body: some View {
+        let iconInset = CollectionFilterOption.iconWidth + CollectionFilterOption.labelSpacing
+        let inset = IOSGroupedList.rowInset + checkboxSize + CollectionFilterOption.checkboxSpacing + iconInset
+        IOSGroupedRows(items: items, dividerInset: inset, capsule: items.count == 1) { item in
+            CollectionFilterOption(checkboxSize: checkboxSize, item: item) { select(item) }
+                .accessibilityIdentifier(identifierPrefix + item.id)
+        }
+    }
+}
+
+private struct CollectionFilterOption: View {
+    static let checkboxSpacing: CGFloat = 12
+    static let iconWidth: CGFloat = 18
+    static let labelSpacing: CGFloat = 8
+    @Environment(\.iosAppearance) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
+    let checkboxSize: CGFloat
+    let item: NativeAction
+    let select: () -> Void
+
+    var body: some View {
+        let selected = item.selected == true
+        let box = RoundedRectangle(cornerRadius: checkboxSize / 4, style: .continuous)
+        Button(action: select) {
+            HStack(spacing: Self.checkboxSpacing) {
+                box.fill(selected ? Color.black : .clear)
+                    .overlay {
+                        if selected {
+                            Image(systemName: "checkmark").font(.system(size: checkboxSize * 0.62, weight: .semibold))
+                                .foregroundStyle(.white)
+                        } else {
+                            box.strokeBorder(theme.secondaryIcon.opacity(contrast == .increased ? 1 : 0.24), lineWidth: 1.5)
                         }
                     }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("完成") { host.nativeAction(surface, "close") }
-                    }
+                    .frame(width: checkboxSize, height: checkboxSize)
+                    .accessibilityHidden(true)
+                HStack(spacing: Self.labelSpacing) {
+                    CollectionFilterGlyph(item: item).frame(width: Self.iconWidth)
+                    Text(item.title).foregroundStyle(theme.primaryText)
+                }
+                Spacer(minLength: 4)
+                if let count = item.badge {
+                    Text(count, format: .number).font(.subheadline.monospacedDigit())
+                        .foregroundStyle(theme.secondaryText)
+                        .fixedSize()
                 }
             }
-        }
-        .tint(theme.primaryText)
-        .presentationBackground(theme.background)
-        .presentationDetents(host.tags.isEmpty && !textSize.isAccessibilitySize ? [.medium, .large] : [.large])
-        .presentationCornerRadius(theme.corners.page)
-        .presentationDragIndicator(.visible)
-    }
-
-    private func sectionHeader(_ title: String, expanded: Binding<Bool>) -> some View {
-        Button {
-            expanded.wrappedValue.toggle()
-        } label: {
-            HStack {
-                Text(title).fontWeight(.semibold).foregroundStyle(theme.primaryText)
-                Spacer()
-                NativeSidebarIcon(symbol: "down", size: 16)
-                    .foregroundStyle(theme.secondaryIcon)
-                    .rotationEffect(.degrees(expanded.wrappedValue ? 180 : 0))
-            }
-            .padding(.horizontal, 4)
-            .frame(minHeight: 44)
+            .padding(.horizontal, IOSGroupedList.rowInset)
+            .padding(.vertical, 8)
+            .frame(minHeight: 48)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityValue(expanded.wrappedValue ? "已展开" : "已折叠")
-    }
-
-    private func tags(in surface: NativeSurface) -> some View {
-        LazyVStack(alignment: .leading, spacing: 12) {
-            if !host.tags.isEmpty || !query.isEmpty {
-                HStack(spacing: 8) {
-                    NativeSidebarIcon(symbol: "search", size: iconSize).foregroundStyle(theme.secondaryIcon)
-                    TextField("搜索标签", text: $query, prompt: Text("搜索标签").foregroundColor(theme.secondaryText))
-                        .foregroundStyle(theme.primaryText)
-                        .accessibilityLabel("搜索筛选标签")
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.search)
-                        .onChange(of: query) { _, text in host.nativeAction(surface, "query", value: text) }
-                }
-                .padding(.horizontal, 12)
-                .frame(minHeight: 44)
-                .background(theme.control, in: Capsule())
-            }
-            if surface.loading == true {
-                ProgressView("正在读取标签…")
-            } else if let message = surface.sections?.first(where: { $0.id == "tags" })?.message {
-                HStack(spacing: 12) {
-                    Image(query.isEmpty ? "EmptyDrawer" : "EmptyLoupe").resizable().scaledToFit()
-                        .frame(width: 56, height: 56).foregroundStyle(theme.primaryIcon).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(message).fontWeight(.semibold).foregroundStyle(theme.primaryText)
-                        Text(!query.isEmpty ? "试试其他关键词。" : host.tags.isEmpty ? "给笔记添加标签后即可筛选。" : "试试其他笔记类型。")
-                            .foregroundStyle(theme.secondaryText)
-                    }
-                }
-                .padding(4)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            ForEach((surface.sections ?? []).filter { $0.id.hasPrefix("group:") }) { group in
-                VStack(alignment: .leading, spacing: 4) {
-                    if let title = group.title {
-                        Text(title).fontWeight(.semibold).foregroundStyle(theme.secondaryText)
-                            .accessibilityAddTraits(.isHeader)
-                    }
-                    NativeTagFlow(spacing: 8) {
-                        ForEach(group.actions ?? []) { item in option(item, in: surface, fillsRow: false) }
-                    }
-                }
-            }
-        }
-        .padding(12)
-        .background(theme.card, in: RoundedRectangle(cornerRadius: theme.corners.card))
-    }
-
-    private func option(_ item: NativeAction, in surface: NativeSurface, fillsRow: Bool) -> some View {
-        let selected = item.selected == true
-        return Button {
-            host.nativeAction(surface, item.id)
-        } label: {
-            HStack(spacing: 6) {
-                if let emoji = item.emoji { Text(emoji) }
-                else {
-                    NativeSidebarIcon(symbol: item.icon == "hash" ? "hash" : "tag-" + (item.icon ?? "tag"), size: iconSize)
-                        .foregroundStyle(selected ? theme.primaryIcon : theme.secondaryIcon)
-                }
-                Text(item.title).foregroundStyle(theme.primaryText).fontWeight(selected ? .semibold : .regular)
-                if fillsRow { Spacer(minLength: 0) }
-                if let count = item.badge {
-                    Text(String(count)).monospacedDigit().foregroundStyle(theme.secondaryText).fixedSize()
-                }
-                if selected {
-                    NativeSidebarIcon(symbol: "tag-check", size: iconSize).foregroundStyle(theme.primaryIcon)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .frame(minHeight: 44)
-        }
-        .buttonStyle(IOSFilterButtonStyle(fill: selected ? theme.controlSelected : theme.control))
         .disabled(item.disabled == true)
         .accessibilityLabel(item.title)
         .accessibilityValue(item.badge.map { "\($0) 条笔记" } ?? "")
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct CollectionFilterGlyph: View {
+    @Environment(\.iosAppearance) private var theme
+    let item: NativeAction
+
+    var body: some View {
+        Group {
+            if let emoji = item.emoji { Text(emoji).font(.subheadline) }
+            else {
+                NativeSidebarIcon(symbol: item.icon == "hash" ? "hash" : "tag-" + (item.icon ?? "tag"), size: 16)
+            }
+        }
+        .foregroundStyle(item.color.map(IOSAppearance.tagColor) ?? theme.secondaryIcon)
+        .accessibilityHidden(true)
     }
 }
 #endif

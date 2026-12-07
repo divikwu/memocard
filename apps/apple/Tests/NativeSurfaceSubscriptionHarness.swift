@@ -271,6 +271,13 @@ enum NativeSurfaceSubscriptionProbe {
         host.nativeAction(host.nativeSurfaces["chrome"]!, "notes")
         precondition(host.isOpeningVault && host.page == .notes && host.nativeSurfaces["chrome"]?.title == LibraryPage.notes.rawValue)
         guard await waitForUI("opening the library", until: { host.busy && host.isOpeningVault }) else { return false }
+        host.present("search")
+        precondition(host.searchSurface.loading == true && host.searchSurface.searchResultQuery == nil)
+        host.nativeAction(host.searchSurface, "query", value: "cover")
+        precondition(host.searchSurface.sections?.first?.fields?.first?.value == "cover")
+        host.nativeAction(host.searchSurface, "query", value: "")
+        host.nativeAction(host.searchSurface, "close")
+        precondition(host.overlay == nil)
         host.nativeAction(host.nativeSurfaces["chrome"]!, "home")
         guard host.page == .home else {
             print("LIBRARY_LOADING_FAILED ignored a tab while opening")
@@ -279,6 +286,29 @@ enum NativeSurfaceSubscriptionProbe {
         host.nativeAction(host.nativeSurfaces["chrome"]!, "notes")
         guard await waitForUI("last opening tab", until: { !host.isOpeningVault && !host.loading && host.collectionMatchesSelection }),
               host.page == .notes, host.result.notes.count == 50, let vault = host.vault, let status = host.status else { return false }
+
+        host.present("search")
+        precondition(host.searchPage.notes.count == 30)
+        guard await waitForUI("recent search first page", until: { !host.searchLoading && host.searchPage.nextCursor != nil }),
+              host.searchPage.notes.count == 30 else { return false }
+        await host.loadSearch(more: true)
+        precondition(Set(host.searchPage.notes.map(\.id)).count == 60)
+        let recent = host.searchSurface.sections?.filter { $0.title != nil }
+        precondition(host.searchSurface.searchResultQuery == "" && recent?.isEmpty == false)
+        host.updateSearchQuery("Library fixture")
+        host.updateSearchQuery("cover-40.jpg")
+        precondition(host.searchSurface.sections?.filter { $0.title != nil } == recent)
+        guard await waitForUI("latest query replaces the recent list", until: {
+            !host.searchLoading && host.searchPageQuery == "cover-40.jpg" && host.searchPage.notes.count == 1
+        }) else { return false }
+        let matches = host.searchSurface.sections?.first { $0.id == "results" }
+        host.updateSearchQuery("no-such-note")
+        precondition(host.searchSurface.sections?.first { $0.id == "results" } == matches)
+        guard await waitForUI("completed empty search", until: {
+            !host.searchLoading && host.searchSurface.message == "没有找到相关笔记或标签"
+        }) else { return false }
+        host.updateSearchQuery("")
+        host.present(nil)
 
         await host.loadNotes(more: true)
         guard host.result.notes.count == 100, let oldCursor = host.result.nextCursor,
@@ -295,27 +325,27 @@ enum NativeSurfaceSubscriptionProbe {
         guard Set(host.result.notes.map(\.id)).count == 120, host.result.nextCursor == nil else { return false }
 
         vault.startupReconciliation = Task { try await Task.sleep(for: .milliseconds(700)); return status }
-        host.selectNoteType("images")
+        host.selectNoteFeatures(["images"])
         host.openLibraryNote(host.result.notes[0], from: IOSLibraryCardState())
         guard host.isAwaitingCollectionData, !host.collectionMatchesSelection, host.result.notes.count == 120,
               host.libraryEditor == nil,
               await waitForUI("image results", until: { !host.loading && host.collectionMatchesSelection }),
               host.result.notes.count == 30 else { return false }
         vault.startupReconciliation = Task { try await Task.sleep(for: .milliseconds(100)); return status }
-        host.selectNoteType("links")
+        host.selectNoteFeatures(["links"])
         guard host.isAwaitingCollectionData, await waitForUI("empty filter", until: { !host.loading && host.collectionMatchesSelection }),
               host.result.notes.isEmpty else { return false }
         vault.startupReconciliation = Task { try await Task.sleep(for: .milliseconds(700)); return status }
-        host.selectNoteType("untagged")
-        host.selectNoteType("images")
+        host.selectNoteFeatures(["untagged"])
+        host.selectNoteFeatures(["images"])
         guard !host.loading, host.collectionMatchesSelection, host.result.notes.count == 30 else { return false }
         _ = try await vault.startupReconciliation?.value
         vault.startupReconciliation = nil
         guard !host.isAwaitingCollectionData, host.result.notes.count == 30 else { return false }
-        host.selectNoteType("links")
+        host.selectNoteFeatures(["links"])
         guard !host.loading, host.collectionMatchesSelection, host.result.notes.isEmpty else { return false }
         vault.startupReconciliation = Task { throw CocoaError(.fileReadNoPermission) }
-        host.selectNoteType("untagged")
+        host.selectNoteFeatures(["untagged"])
         guard await waitForUI("inline selection error", until: { !host.loading && host.collectionFailure?.operation == .selection }),
               !host.isAwaitingCollectionData, !host.collectionMatchesSelection else { return false }
         vault.startupReconciliation = nil
@@ -329,11 +359,12 @@ enum NativeSurfaceSubscriptionProbe {
         vault.startupReconciliation = nil
         host.retryCollection()
         guard await waitForUI("retry pagination", until: { !host.loading && host.result.notes.count == 100 }) else { return false }
-        host.selectNoteType("images")
+        host.selectNoteFeatures(["images"])
         guard await waitForUI("image cards ready", until: { !host.loading && host.collectionMatchesSelection }),
               try await verifyLatePortrait(host, folder: folder),
+              try await verifyScrolledPortrait(host, folder: folder),
               try await verifyAdaptiveCovers(host, folder: folder) else { return false }
-        host.selectNoteType("untagged")
+        host.selectNoteFeatures(["untagged"])
         guard await waitForUI("restore paginated notes", until: { !host.loading && host.result.notes.count == 100 }),
               try await verifyFailedLibrarySwitch(host, folder: folder),
               let scope = vault.homeIndexScope else { return false }
@@ -361,9 +392,9 @@ enum NativeSurfaceSubscriptionProbe {
         guard await waitForUI("saved All Notes visible during reconciliation", until: {
             relaunched.vault?.startupReconciliation != nil && relaunched.collectionMatchesSelection && relaunched.result.notes.map(\.id) == savedIDs
         }), relaunched.result.nextCursor == nil else { return false }
-        relaunched.selectNoteType("images")
+        relaunched.selectNoteFeatures(["images"])
         guard relaunched.isAwaitingCollectionData, !relaunched.collectionMatchesSelection else { return false }
-        relaunched.selectNoteType("all")
+        relaunched.selectNoteFeatures([])
         guard relaunched.collectionMatchesSelection, relaunched.result.notes.map(\.id) == savedIDs else { return false }
         guard await waitForUI("offscreen home reconciled", until: {
             relaunched.revision >= 2 && relaunched.vault?.startupReconciliation == nil && !relaunched.loading && relaunched.collectionMatchesSelection
@@ -555,16 +586,16 @@ enum NativeSurfaceSubscriptionProbe {
         vault.startupReconciliation = Task { for await _ in stream { break }; return status }
         defer { gate.finish(); vault.startupReconciliation = nil }
         host.navigate(.notes, keepNotesFilters: true)
-        host.selectNoteType("images")
+        host.selectNoteFeatures(["images"])
         host.navigate(.home)
         host.navigate(.notes, keepNotesFilters: true)
         guard host.isAwaitingCollectionData, await waitForUI("cold tab shows its own header and skeleton", until: {
             !layout.home && layout.showsSkeleton && layout.ids.isEmpty && view.visibleCells.isEmpty
         }) else { return false }
-        host.selectNoteType("links")
+        host.selectNoteFeatures(["links"])
         guard host.isAwaitingCollectionData, layout.showsSkeleton,
               await verifyGridSkeletons(host, view: view, layout: layout) else { return false }
-        host.selectNoteType("all")
+        host.selectNoteFeatures([])
         guard !host.isAwaitingCollectionData, host.collectionMatchesSelection,
               await waitForUI("cached viewport ready", until: { !layout.showsSkeleton && !view.visibleCells.isEmpty }) else { return false }
         print("NATIVE_SURFACE_PROBE_STAGE collection-placeholders-complete reduceMotion=\(UIAccessibility.isReduceMotionEnabled)")
@@ -676,7 +707,7 @@ enum NativeSurfaceSubscriptionProbe {
                 view.layoutIfNeeded()
                 return !layout.showsSkeleton && [cover, known].allSatisfy { note in
                     guard let frame = layout.frame(for: note.id) else { return false }
-                    return abs(frame.height - frame.width * size.height / size.width) < 1
+                    return abs(frame.height - frame.width * 16 / 9) < 1
                 }
             }) else { return false }
             let visible = view.indexPathsForVisibleItems.map { layout.ids[$0.item] }
@@ -684,12 +715,74 @@ enum NativeSurfaceSubscriptionProbe {
             guard await waitForUI("late portrait decoded", until: { vault.cachedCardImage(path: cover.relativePath, target: target) != nil }) else { return false }
             view.layoutIfNeeded()
             return !layout.showsSkeleton && visible.map { layout.frame(for: $0) } == frames
+                && view.visibleCells.allSatisfy { cell in
+                    guard let path = view.indexPath(for: cell) else { return false }
+                    return layout.frame(for: layout.ids[path.item]) == cell.frame
+                }
         }
+    }
+
+    private static func verifyScrolledPortrait(_ host: NativeHost, folder: URL) async throws -> Bool {
+        let index = 18
+        guard host.result.notes.indices.contains(index) else { return false }
+        let note = host.result.notes[index]
+        guard let vault = host.vault, let target = note.indexedCardContent?.images.first else { return false }
+        let size = CGSize(width: 180, height: 360)
+        let image = UIGraphicsImageRenderer(size: size).image { $0.fill(CGRect(origin: .zero, size: size)) }
+        let url = folder.appending(path: target)
+        guard let data = image.jpegData(compressionQuality: 0.8) else { return false }
+        try data.write(to: url)
+        let previous = (host.layout, host.gridColumns, host.adaptiveGridHeight)
+        defer { (host.layout, host.gridColumns, host.adaptiveGridHeight) = previous }
+        (host.layout, host.gridColumns, host.adaptiveGridHeight) = ("cards", 2, true)
+        return try await withLibraryViewport(host) { view, layout in
+            let path = IndexPath(item: index, section: 0)
+            let release = try await holdFile(url)
+            view.scrollToItem(at: path, at: .centeredVertically, animated: false)
+            view.layoutIfNeeded()
+            let pendingCell = view.cellForItem(at: path)
+            let cold = vault.cachedCardImage(path: note.relativePath, target: target) == nil
+            release.signal()
+            guard let cell = pendingCell, !layout.showsSkeleton, cold else { return false }
+            guard await waitForUI("scrolled portrait and its neighbors settle after decoding", until: {
+                view.layoutIfNeeded()
+                guard vault.cachedCardImage(path: note.relativePath, target: target) != nil,
+                      view.indexPath(for: cell) == path, abs(cell.frame.height - cell.frame.width * 16 / 9) < 1 else { return false }
+                return view.visibleCells.allSatisfy { visible in
+                    guard let path = view.indexPath(for: visible) else { return false }
+                    return visible.frame == layout.frame(for: layout.ids[path.item])
+                }
+            }) else { return false }
+            return verifyWaterfallInvalidation(view, layout: layout)
+        }
+    }
+
+    private static func verifyWaterfallInvalidation(_ view: UICollectionView, layout: IOSLibraryCollectionLayout) -> Bool {
+        let before = layout.cards(in: view.bounds)
+        guard let original = before.first(where: { upper in
+            before.contains { $0.frame.minX == upper.frame.minX && $0.frame.minY > upper.frame.minY }
+        }), let cell = view.cellForItem(at: original.indexPath) else { return false }
+        // Drive UIKit's preferred-size path with a larger hosted view, without depending on image I/O timing.
+        cell.contentConfiguration = UIHostingConfiguration {
+            Color.clear.frame(height: original.size.height + 40)
+        }.margins(.all, 0)
+        let preferred = cell.preferredLayoutAttributesFitting(original)
+        guard preferred.size.height > original.size.height else { return false }
+        let context = layout.invalidationContext(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original)
+        let moved = before.filter { $0.frame.origin != layout.layoutAttributesForItem(at: $0.indexPath)?.frame.origin }
+        let invalidated = Set(context.invalidatedItemIndexPaths ?? [])
+        guard !moved.isEmpty, invalidated.contains(original.indexPath),
+              moved.allSatisfy({ invalidated.contains($0.indexPath) }) else {
+            print("WATERFALL_FAILED moved=\(moved.map(\.indexPath)) invalidated=\(invalidated)")
+            return false
+        }
+        layout.invalidateLayout(with: context)
+        return true
     }
 
     private static func verifyAdaptiveCovers(_ host: NativeHost, folder: URL) async throws -> Bool {
         let notes = Array(host.result.notes.dropFirst(2).prefix(4))
-        let sizes = [CGSize(width: 240, height: 60), CGSize(width: 120, height: 90), CGSize(width: 90, height: 150)]
+        let sizes = [CGSize(width: 240, height: 60), CGSize(width: 120, height: 90), CGSize(width: 90, height: 200)]
         guard let vault = host.vault, notes.count == 4 else { return false }
         for (note, size) in zip(notes, sizes) {
             guard let target = note.indexedCardContent?.images.first,
@@ -703,7 +796,7 @@ enum NativeSurfaceSubscriptionProbe {
         host.layout = "cards"
         host.adaptiveGridHeight = true
         // The fourth note points to an absent image and must still be readable.
-        let expected: [CGFloat] = [9.0 / 16, 0.75, 150.0 / 90, 9.0 / 16]
+        let expected: [CGFloat] = [9.0 / 16, 0.75, 200.0 / 90, 9.0 / 16]
         for columns in [2, 1] {
             host.gridColumns = columns
             let matches = await withLibraryViewport(host) { view, layout in
@@ -714,8 +807,9 @@ enum NativeSurfaceSubscriptionProbe {
                     guard await waitForUI("\(columns)-column cover at height/width \(ratio)", until: {
                         view.layoutIfNeeded()
                         guard !layout.showsSkeleton, let frame = layout.frame(for: note.id),
-                              view.cellForItem(at: IndexPath(item: index, section: 0)) != nil else { return false }
-                        return abs(frame.width - width) < 1 && abs(frame.height - width * ratio) < 1
+                              let cell = view.cellForItem(at: IndexPath(item: index, section: 0)) else { return false }
+                        let expectedRatio = columns == 2 ? min(ratio, 16 / 9) : ratio
+                        return abs(frame.width - width) < 1 && abs(frame.height - width * expectedRatio) < 1 && cell.frame == frame
                     }) else { return false }
                 }
                 return true
@@ -745,7 +839,7 @@ enum NativeSurfaceSubscriptionProbe {
         release.signal()
         await switching.value
         return await waitForUI("failed switch restores and refreshes the original reading window", until: {
-            host.vault === vault && host.quickFilter == "untagged" && host.collectionMatchesSelection && host.problem != nil
+            host.vault === vault && host.quickFilters == ["untagged"] && host.collectionMatchesSelection && host.problem != nil
                 && host.revision > before && !host.loading && host.result.notes.count == 100 && host.result.notes.contains { $0.relativePath == name }
         })
     }
