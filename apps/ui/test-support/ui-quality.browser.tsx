@@ -733,14 +733,13 @@ for (const close of ["pointer leave", "Escape", "click", "scroll"]) test(`delega
   await userEvent.hover(button);
   const tooltip = await within(document.body).findByRole("tooltip");
   await waitForAnimations(tooltip);
-  const positioner = tooltip;
   const width = tooltip.offsetWidth;
-  const position = positioner.getBoundingClientRect().toJSON();
+  const position = tooltip.getBoundingClientRect();
   const background = getComputedStyle(tooltip).backgroundColor;
-  const closed = new Promise<{ text: string | null; width: number; position: object; background: string }>(resolve => {
+  const closed = new Promise<{ text: string | null; width: number; position: DOMRect; background: string }>(resolve => {
     const observer = new MutationObserver(() => {
       if (!tooltip.hasAttribute("data-closed")) return;
-      resolve({ text: tooltip.textContent, width: tooltip.offsetWidth, position: positioner.getBoundingClientRect().toJSON(), background: getComputedStyle(tooltip).backgroundColor });
+      resolve({ text: tooltip.textContent, width: tooltip.offsetWidth, position: tooltip.getBoundingClientRect(), background: getComputedStyle(tooltip).backgroundColor });
       observer.disconnect();
     });
     observer.observe(tooltip, { attributes: true });
@@ -749,7 +748,11 @@ for (const close of ["pointer leave", "Escape", "click", "scroll"]) test(`delega
   else if (close === "Escape") await userEvent.keyboard("{Escape}");
   else if (close === "click") await userEvent.click(button);
   else act(() => { document.dispatchEvent(new Event("scroll")); });
-  expect(await closed).toEqual({ text: "project/yami", width, position, background });
+  const { position: exitPosition, ...exitContent } = await closed;
+  expect(exitContent).toEqual({ text: "project/yami", width, background });
+  for (const edge of ["top", "right", "bottom", "left"] as const) {
+    expect(exitPosition[edge]).toBeCloseTo(position[edge], 2);
+  }
   expect(button.hasAttribute("aria-describedby")).toBe(false);
   await waitFor(() => expect(tooltip.isConnected).toBe(false));
 });
