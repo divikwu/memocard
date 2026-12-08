@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import type { NoteQuickFilter, VaultStatus } from "@memocard/contracts";
 import type { Draft, RegisteredVault } from "../../src/bridge";
 import type { NoteDeleteTarget } from "../../src/hooks/use-note-delete";
@@ -66,7 +66,7 @@ export function IOSAppChrome(p:IOSAppChromeProps & { noteAppearance?: ReturnType
   const [appearanceNote, setAppearanceNote] = useState<string | null>(null);
   const vaultFromNavigation=useRef(false);
   const [layout,changeLayout]=useCollectionLayout();
-  const {preferences,error:tagError,togglePinned,saveAppearance}=useTagPreferences(vaultId);
+  const {preferences,error:tagError,saveAppearance}=useTagPreferences(vaultId);
   const home:NativeAction={id:"home",title:"主页",icon:"home",selected:p.view === "home"};
   const notes:NativeAction={id:"notes",title:"所有笔记",icon:"notebook",selected:p.view === "notes"};
   const search:NativeAction={id:"search",title:"搜索全部笔记",icon:"search",disabled:!p.canSearch};
@@ -75,7 +75,7 @@ export function IOSAppChrome(p:IOSAppChromeProps & { noteAppearance?: ReturnType
   const titleMenu:NativeAction[]=[
     {id:"cards",title:"卡片",icon:"square.grid.2x2",selected:layout === "cards"},
     {id:"list",title:"列表",icon:"list.bullet",selected:layout === "list"},
-    ...(p.tag && !p.quickFilter && p.view === "notes" ? [{id:"pin-tag",title:preferences.pinned.includes(p.tag) ? "取消置顶标签" : "置顶标签",icon:"pin"},{id:"edit-tag",title:"编辑名称／图标",icon:"pencil",disabled:!canCreate}] : []),
+    ...(p.tag && !p.quickFilter && p.view === "notes" ? [{id:"edit-tag",title:"编辑名称／图标",icon:"pencil",disabled:!canCreate}] : []),
   ];
   useIOSSurface("chrome", {
     kind:"chrome",title:p.detail ? "笔记" : p.title,theme,palette,
@@ -108,33 +108,19 @@ export function IOSAppChrome(p:IOSAppChromeProps & { noteAppearance?: ReturnType
     if(action === "pin")p.onPin();
     if(action === "delete" && p.editing?.baseHash && vaultId)p.onDelete({id:p.editing.id,title:p.editing.title?.trim() || "新内容",vaultId:vaultId,vaultBinding:p.editing.vaultBinding ?? p.vaultBinding});
     if(action === "cards" || action === "list")changeLayout(action);
-    if(action === "pin-tag" && p.tag && !await togglePinned(p.tag))setNavigationOpen(true);
     if(action === "edit-tag" && p.tag)setEditingTag(p.tag);
   });
-  const pinnedTags = useMemo(() => {
-    if (!navigationOpen || !preferences.pinned.length) return [];
-    const tagNames = new Set(p.tags.map(tag => tag.name));
-    return preferences.pinned.filter(path => tagNames.has(path)).map(path => {
-      const glyph = preferences.icons[path];
-      return {
-        id:`tag:${path}`, path, title:path, icon:glyph?.startsWith("icon:") ? `tag-${glyph.slice(5)}` : "hash",
-        emoji:glyph?.startsWith("icon:") ? undefined : glyph, selected:p.view === "notes" && p.tag === path,
-      };
-    });
-  }, [navigationOpen, p.tags, p.tag, p.view, preferences]);
   useIOSSurface("navigation", {
     kind:"list",title:"MemoCard",presented:navigationOpen,error:tagError,resetKey:vaultId || "disconnected",
     rowRadius:themeRadius ?? Number.parseFloat(getPreviewRadius(radius).radius) * 16,
     sections:[
       {id:"pages",actions:[home,{...notes,selected:p.view === "notes" && !p.tag},calendar,tags]},
-      {id:"pinned-tags",title:"置顶标签",actions:pinnedTags},
       {id:"library",message:p.hasVaultIssue ? p.vaultStatus : undefined,actions:[{id:"vault",title:vaultName || "记忆卡",icon:"tag-layers"},{id:"settings",title:"设置",icon:"tag-settings"}]},
     ],
   }, async action=>{
     setNavigationOpen(false);
     if(action === "close")return;
     if(action === "vault"){vaultFromNavigation.current=true;setVaultOpen(true);}
-    else if(action.startsWith("tag:"))await p.onNavigate("notes",action.slice(4));
     else if(action === "home" || action === "notes" || action === "tags" || action === "settings")await p.onNavigate(action);
   });
   useIOSSurface("vault", {

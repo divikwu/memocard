@@ -1,9 +1,9 @@
 import { isIOSNative } from "../../src/ios-mode";
 import { IOSInlineSegments } from "../native/IOSInlineSegments";
 import { recoverableLazy } from "../components/recoverable-lazy";
-import { Suspense, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { Suspense, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
-import type { Note } from "@memocard/contracts";
+import type { ContentType, Note } from "@memocard/contracts";
 import { HugeiconsIcon } from "@hugeicons/react";
 import ArrowDown01Icon from "@hugeicons/core-free-icons/ArrowDown01Icon";
 import Clock03Icon from "@hugeicons/core-free-icons/Clock03Icon";
@@ -14,14 +14,17 @@ import { mayContainMarkdownImage } from "../../src/markdown-image-hint";
 import { useCollectionLayout } from "../../src/hooks/use-collection-layout";
 import { Button } from "../components/button";
 import { CreateButton } from "./CreateButton";
-import { NoteTypeTabs } from "./NoteCollectionFilterChips";
+import Image02Icon from "@hugeicons/core-free-icons/Image02Icon";
+import NoteIcon from "@hugeicons/core-free-icons/NoteIcon";
+import ThoughtBubbleIcon from "@hugeicons/core-free-icons/ThoughtBubbleIcon";
+import { contentTypeLabels } from "../../src/note-filter-labels";
 import { NoteCollectionFilters, type NoteCollectionFiltersProps } from "./NoteCollectionFilters";
 import { Badge } from "../components/badge";
 import { Card, CardContent } from "../components/card";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/empty";
 import { Skeleton } from "../components/skeleton";
 import { Spinner } from "../components/spinner";
-import { Tabs, TabsContent, TabsList, TabsTrigger, tabsListVariants, tabsPillTriggerStyles, tabsTriggerStyles } from "../components/tabs";
+import { Tabs, TabsContent, TabsList, TabsPillTrigger, TabsTrigger, tabsListVariants, tabsPillTriggerStyles, tabsTriggerStyles } from "../components/tabs";
 import { TooltipHints } from "../components/tooltip";
 import { EmptyIllustration } from "./EmptyIllustration";
 import { cn } from "../lib/utils";
@@ -42,7 +45,10 @@ export type NoteCollectionProps = {
   recentTags?: string[];
   loading?: boolean;
   tagFiltersDisabled?: boolean;
-  filters?: Omit<NoteCollectionFiltersProps, "disabled">;
+  filters?: Omit<NoteCollectionFiltersProps, "disabled"> & {
+    contentType: ContentType | null;
+    onContentTypeChange: (type: ContentType | null) => void;
+  };
   children?: ReactNode;
   hasMore: boolean;
   paging: boolean;
@@ -151,6 +157,23 @@ function CollectionSkeleton({ cards }: { cards: boolean }) {
   </div>;
 }
 
+const contentTypeTabs = [
+  { value: "all", label: "全部类型", icon: NoteIcon },
+  { value: "text", label: contentTypeLabels.text, icon: ThoughtBubbleIcon },
+  { value: "image", label: contentTypeLabels.image, icon: Image02Icon },
+];
+
+function NoteTypeTabs({ disabled, scrollerRef, children }: Pick<NoteCollectionFiltersProps, "disabled"> & { scrollerRef: Ref<HTMLDivElement>; children: ReactNode }) {
+  return <TabsList ref={scrollerRef} variant="pill" data-transparent-inactive aria-label="内容类型"
+    className="ui-note-recent-tags ui-collection-tabs justify-start">
+    {contentTypeTabs.map(({ value, label, icon }) => <TabsPillTrigger key={value} value={value} disabled={disabled}>
+      <HugeiconsIcon icon={icon} strokeWidth={2} aria-hidden="true" className="size-4 max-md:hidden" />
+      {label}
+    </TabsPillTrigger>)}
+    {children}
+  </TabsList>;
+}
+
 export function NoteCollection({ home, heading, hidden, notes, activeTag, recentTags, loading = false, tagFiltersDisabled, filters, children, hasMore, paging, loadMoreDisabled, canOpen, canCreate, showCreateInToolbar = true, onNewNote, onOpen, onSelectTag, onSelectRecentTag = onSelectTag, onSelectAll, onLoadMore, onError, formatDate }: NoteCollectionProps) {
   const [layout, changeLayout] = useCollectionLayout();
   const recentTagScroller = useRef<HTMLDivElement>(null);
@@ -218,10 +241,10 @@ export function NoteCollection({ home, heading, hidden, notes, activeTag, recent
     <TabsContent value={home.tab}>{content}</TabsContent>
   </Tabs>;
 
-  const typeTab = filters?.quickFilters.length === 1 ? filters.quickFilters[0] : filters?.quickFilters.length ? "custom" : "all";
+  const typeTab = filters?.contentType ?? "all";
   return <Tabs hidden={hidden} render={<section aria-label="笔记集合" />} className="ui-note-collection" data-slot="note-collection" data-layout={layout} value={typeTab}
     onValueChange={value => {
-      if (filters && (value === "all" || value === "untagged" || value === "images" || value === "links")) filters.onChange(filters.activeTags, value === "all" ? [] : [value]);
+      if (value === "all" || value === "text" || value === "image") filters?.onContentTypeChange(value === "all" ? null : value);
     }}>
     <div className="ui-note-toolbar">
       {filters ? <NoteTypeTabs disabled={tagFiltersDisabled} scrollerRef={recentTagScroller}><Suspense fallback={null}><TabsIndicator /></Suspense></NoteTypeTabs> : recentTags !== undefined && <div ref={recentTagScroller} className={cn(tabsListVariants({ variant: "pill" }), "ui-note-recent-tags w-full justify-start")} data-variant="pill" data-transparent-inactive role="group" aria-label="最近使用的笔记标签">

@@ -5,7 +5,7 @@ extension NativeHost {
     func render() {
         let available = vault != nil && !busy
         let destinations = [
-            NativeAction(id: "tags", title: "标签", icon: "hash", selected: page == .tags),
+            NativeAction(id: "tags", title: "标签", icon: "tag-01", selected: page == .tags),
             NativeAction(id: "calendar", title: "日历", icon: "calendar", selected: page == .calendar),
             NativeAction(id: "settings", title: "设置", icon: "tag-settings", selected: page == .settings),
         ]
@@ -51,7 +51,7 @@ extension NativeHost {
         let chrome = NativeSurface(
             id: "chrome", instance: "chrome", kind: "chrome", title: editor == nil ? page.rawValue : "笔记",
             theme: appearance["theme"], sections: sections,
-            leading: NativeAction(
+            leading: editor == nil && page == .tags && directoryTag != nil ? nil : NativeAction(
                 id: editor == nil ? "navigation" : "back", title: editor == nil ? "导航" : "返回",
                 icon: editor == nil ? "sidebar.left" : "chevron.left"),
             menu: menu,
@@ -74,7 +74,6 @@ extension NativeHost {
                             pages[0], pages[1], NativeAction(id: "calendar", title: "日历", icon: "calendar", disabled: true),
                             destinations[0],
                         ]),
-                    NativeSection(id: "pinned-tags", title: "置顶标签", actions: preferences.pinned.map { tagAction($0) }),
                     NativeSection(
                         id: "library",
                         actions: [
@@ -128,24 +127,29 @@ extension NativeHost {
         let types = [
             ("untagged", "无标签", "hash"), ("images", "有图片", "image"), ("links", "有链接", "link"),
         ]
-        return types.map {
+        return types.filter { directoryTag == nil || $0.0 != "untagged" }.map {
             NativeAction(
-                id: $0.0, title: $0.1, icon: $0.2, path: "features", badge: result.filterCounts[$0.0], selected: quickFilters.contains($0.0))
+                id: $0.0, title: $0.1, icon: $0.2, path: "features", badge: collectionMatchesSelection ? result.filterCounts[$0.0] : nil, selected: collectionFilters.features.contains($0.0))
         }
     }
     func selectNoteFeatures(_ filters: Set<String>) {
-        guard filters != quickFilters else { return }
-        quickFilters = filters
+        guard filters != collectionFilters.features else { return }
+        collectionFilters.features = filters
         reloadCollectionSelection()
     }
 
     var filterSurface: NativeSurface {
-        let selected = Set(selectedTags)
+        let selected = Set(collectionFilters.tags)
         let colors = tagColors
-        let scopedCounts: [String: Int]? = if !quickFilters.isEmpty, case let .notes(_, resultFilters, _, _) = resultQuery,
-                                            resultFilters == quickFilters {
-            result.quickFilterTagCounts
-        } else { nil }
+        let usesScopedCounts = directoryTag != nil || !collectionFilters.features.isEmpty
+        let scopedCounts: [String: Int]?
+        // Tag counts depend on the directory and feature filters, even while a new tag selection loads.
+        if usesScopedCounts, !isOpeningVault, case let .notes(filters, scopeTag) = resultQuery,
+           scopeTag == directoryTag, filters.features == collectionFilters.features {
+            scopedCounts = result.quickFilterTagCounts
+        } else {
+            scopedCounts = nil
+        }
         func tagOption(_ name: String, count: Int? = nil) -> NativeAction {
             var action = tagAction(name)
             action.path = "tags"
@@ -154,14 +158,19 @@ extension NativeHost {
             action.selected = selected.contains(name)
             return action
         }
-        let matching = tags.filter {
-            scopedCounts == nil || scopedCounts?[$0.name] != nil || selected.contains($0.name)
+        var matching = tags.filter {
+            $0.name != directoryTag && (!usesScopedCounts || scopedCounts?[$0.name] != nil || selected.contains($0.name))
+        }
+        let missing = selected.subtracting(matching.lazy.map(\.name))
+        if !missing.isEmpty {
+            matching += missing.map { IOSTag(name: $0, count: 0) }
+            matching.sort { $0.name < $1.name }
         }
         let groups = Dictionary(grouping: matching) { String($0.sortKey.prefix(1)).uppercased() }
         let sections = groups.keys.sorted().map { key in
             NativeSection(
                 id: "group:" + key, title: key,
-                actions: groups[key]?.map { tagOption($0.name, count: quickFilters.isEmpty ? $0.count : scopedCounts?[$0.name]) })
+                actions: groups[key]?.map { tagOption($0.name, count: usesScopedCounts ? scopedCounts?[$0.name] : $0.count) })
         }
         let categories = [
             NativeSection(id: "tags", title: "标签", message: tags.isEmpty ? "暂无标签" : "当前筛选下没有可选标签", icon: "hash"),
@@ -169,11 +178,11 @@ extension NativeHost {
         ] + filterProperties.map { field in
             let options = (field.options ?? []).map { option in
                 NativeAction(id: field.optionID(option.name), title: option.name, icon: field.icon, path: field.categoryID,
-                             color: option.color, selected: selectedProperties[field.name]?.contains(option.name) == true)
+                             color: option.color, selected: collectionFilters.properties[field.name]?.contains(option.name) == true)
             }
             return NativeSection(id: field.categoryID, title: field.label, message: "暂无选项", actions: options, icon: "tag-" + field.icon)
         }
-        let applied = selectedTags.map { tagOption($0) } + categories.flatMap { ($0.actions ?? []).filter { $0.selected == true } }
+        let applied = collectionFilters.tags.map { tagOption($0) } + categories.flatMap { ($0.actions ?? []).filter { $0.selected == true } }
         return NativeSurface(
             id: "collection-filters", instance: overlayInstance, kind: "list", title: "筛选笔记", presented: true,
             error: filterPropertiesError,
@@ -300,23 +309,23 @@ extension NativeHost {
                 selectNoteFeatures([])
                 return
             case "untagged", "images", "links":
-                selectNoteFeatures(quickFilters.symmetricDifference([action]))
+                selectNoteFeatures(collectionFilters.features.symmetricDifference([action]))
                 return
             case "clear:tags":
-                selectedTags.removeAll()
+                collectionFilters.tags.removeAll()
             case let id where id.hasPrefix("clear:property:"):
                 guard let field = filterProperties.first(where: { "clear:" + $0.categoryID == id }) else { return }
-                selectedProperties.removeValue(forKey: field.name)
+                collectionFilters.properties.removeValue(forKey: field.name)
             case let id where id.hasPrefix("choice:"):
                 guard let option = surface.sections?.lazy.compactMap({ $0.actions?.first { $0.id == id } }).first,
                       let field = filterProperties.first(where: { $0.categoryID == option.path }),
                       field.options?.contains(where: { $0.name == option.title }) == true else { return }
-                var values = selectedProperties[field.name] ?? []
+                var values = collectionFilters.properties[field.name] ?? []
                 values.formSymmetricDifference([option.title])
-                selectedProperties[field.name] = values.isEmpty ? nil : values
+                collectionFilters.properties[field.name] = values.isEmpty ? nil : values
             case let id where id.hasPrefix("tag:"):
                 let tag = String(id.dropFirst("tag:".count))
-                if selectedTags.contains(tag) { selectedTags.removeAll { $0 == tag } } else { selectedTags.append(tag) }
+                if collectionFilters.tags.contains(tag) { collectionFilters.tags.removeAll { $0 == tag } } else { collectionFilters.tags.append(tag) }
             default: return
             }
             reloadCollectionSelection()
@@ -345,7 +354,7 @@ extension NativeHost {
             default: break
             }
         }
-        if surface.id == "settings", value != nil || action.hasPrefix("reset") {
+        if surface.id == "settings", value != nil || action == "resetAppearance" {
             appearance.change(action, value)
             render()
             return
@@ -405,7 +414,7 @@ extension NativeHost {
             }
         default:
             if action.hasPrefix("tag:") {
-                navigate(.notes, tag: String(action.dropFirst(4)))
+                openTag(String(action.dropFirst(4)))
             } else if action.hasPrefix("note:") {
                 run { try await self.edit(String(action.dropFirst(5))) }
             } else if action.hasPrefix("vault:"), let entry = bookmarks.first(where: { "vault:" + $0.id == action }) {
@@ -439,7 +448,7 @@ extension NativeHost {
                     return
                 }
                 if action == "continue" {
-                    if self.page == .notes, session.inheritedTags.isEmpty { session.inheritedTags = self.selectedTags }
+                    if session.inheritedTags.isEmpty { session.inheritedTags = self.collectionTags }
                     session.integrateAttachments()
                     session.autoCommit = true
                     self.editor = session

@@ -2,7 +2,7 @@ import { connectSharedTagPreferences } from './shared-tag-preferences';
 import { TagColorProvider } from './TagColorProvider';
 import { renamedTag } from "./rename-tag";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Note, NoteFilterCounts, NotePage, NotePins, NoteQuickFilter, VaultStatus } from "@memocard/contracts";
+import type { ContentType, Note, NoteFilterCounts, NotePage, NotePins, NoteQuery, NoteQuickFilter, VaultStatus } from "@memocard/contracts";
 import { errorMessage, isBrowserVault, isConnectedClient, isLocalWeb, reconnectVault, request, type Draft, type DraftList, type DraftIssue, type Environment, type RegisteredVault, type SelectVaultResult } from "./bridge";
 import type { EditorHandle, EditorProps } from "./editor-core";
 import type { NoteDeleteProps, NoteDeleteTarget } from "./hooks/use-note-delete";
@@ -154,6 +154,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
   const [registeredVaults, setRegisteredVaults] = useState<RegisteredVault[]>([]);
   const [activeTags, setActiveTags] = useState<string[]>([]);
   const [quickFilters, setQuickFilters] = useState<NoteQuickFilter[]>([]);
+  const [contentType, setContentType] = useState<ContentType | null>(null);
   const tag = activeTags.length === 1 ? activeTags[0] : null;
   const quickFilter = quickFilters.length === 1 ? quickFilters[0] : null;
   const filterScope = quickFilters.join(",") || null;
@@ -223,6 +224,25 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
     if (status?.connected && status.vaultId && sharedTagPreferencesEnabled) return connectSharedTagPreferences(status.vaultId);
   }, [status?.connected, status?.vaultId, sharedTagPreferencesEnabled]);
 
+  const collectionQuery = useCallback((resetFilters = false): NoteQuery => {
+    const query: NoteQuery = { query: "", tags: [], limit: notePageSize };
+    if (view === "notes" || view === "home") query.includeCardPreview = true;
+    if (view === "home") {
+      query.sort = homeTab === "pinned" ? "pinnedAt" : "updatedAt";
+      if (homeTab === "pinned") query.pinned = true;
+    } else if (!resetFilters) {
+      if (activeTags.length) {
+        query.tags = activeTags;
+        query.exactTags = true;
+        if (activeTags.length > 1) query.tagMatch = "any";
+      }
+      if (quickFilter) query.quickFilter = quickFilter;
+      else if (quickFilters.length) query.quickFilters = quickFilters;
+      if (view === "notes" && contentType) query.contentType = contentType;
+    }
+    return query;
+  }, [activeTags, contentType, homeTab, notePageSize, quickFilter, quickFilters, view]);
+
   const refresh = useCallback(async (background = false, resetFilters = false) => {
     if (!isConnectedClient || (background && (refreshCount.current > 0 || loadingMore.current || selectingVault.current))) return;
     pendingRefresh.current = false;
@@ -242,7 +262,8 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
       if (current !== generation.current) return;
       setStatus(nextStatus); setEnvironment(nextEnvironment); setWebConnected(true);
       serviceResponded = true;
-      listKey = JSON.stringify([nextStatus.vaultId, resetFilters ? [] : activeTags, resetFilters ? [] : quickFilters, view, homeTab]);
+      const query = collectionQuery(resetFilters);
+      listKey = JSON.stringify([nextStatus.vaultId, view, query]);
       if (connectionLost.current) { connectionLost.current = false; setError(""); }
       const allowed = new Set([...nextStatus.capabilities, ...nextEnvironment.capabilities]);
       const id = getNoteRouteId(window.location.hash);
@@ -283,7 +304,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
             const refreshed: Note[] = [];
             for (let index = 0; index < pageCount; index++) {
               if (current !== generation.current) return null;
-              page = await request<NotePage>("queryNotes", { query: "", ...(!resetFilters && view !== "home" && activeTags.length ? {tags: activeTags, exactTags: true, ...(activeTags.length > 1 && {tagMatch: "any"})} : {tags: []}), ...(quickFilters.length && !resetFilters && view !== "home" ? (quickFilter ? { quickFilter } : { quickFilters }) : {}), ...(view === "home" ? { sort: homeTab === "pinned" ? "pinnedAt" : "updatedAt", ...(homeTab === "pinned" ? { pinned: true } : {}) } : {}), ...((view === "home" || view === "notes") && { includeCardPreview: true }), limit: notePageSize, ...(nextCursor ? {cursor: nextCursor} : {}) });
+              page = await request<NotePage>("queryNotes", { ...query, ...(nextCursor ? { cursor: nextCursor } : {}) });
               refreshed.push(...page.notes);
               nextCursor = page.nextCursor;
               if (!nextCursor) break;
@@ -342,7 +363,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
         if (pendingRefresh.current && !loadingMore.current && !selectingVault.current) void refresh(true);
       }
     }
-  }, [activeTags, quickFilters, quickFilter, filterScope, view, homeTab, notePageSize]);
+  }, [collectionQuery, filterScope, quickFilter, view]);
 
   const invalidateRequests = useCallback(() => { generation.current++; }, []);
   useEffect(() => { void refresh(); return invalidateRequests; }, [refresh, invalidateRequests]);
@@ -391,7 +412,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
         reconnectVault(result.reconnectUrl);
         return;
       }
-      setActiveTags([]); setQuickFilters([]); setFilterCounts(undefined); setNotePins(null); setPinReadError(null);
+      setActiveTags([]); setQuickFilters([]); setContentType(null); setFilterCounts(undefined); setNotePins(null); setPinReadError(null);
       setRecoveryDismissed(false); setRecoveryOpen(false);
       loadedListKey.current = null;
       setNotes([]); setDrafts([]); setDraftIssues([]); setTags([]); setIndexedRecentTags(undefined); setFolderList(null); setCursor(null);
@@ -412,7 +433,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
     try {
       const result = await request<SelectVaultResult>("activateVault", { vaultId });
       if ("reconnectUrl" in result) { reconnectVault(result.reconnectUrl); return; }
-      setActiveTags([]); setQuickFilters([]); setFilterCounts(undefined); setNotePins(null); setPinReadError(null);
+      setActiveTags([]); setQuickFilters([]); setContentType(null); setFilterCounts(undefined); setNotePins(null); setPinReadError(null);
       loadedListKey.current = null;
       loadedPages.current = 1;
       await refresh(false, true);
@@ -575,7 +596,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
     setPaging(true);
     const current = generation.current;
     try {
-      const page = await request<NotePage>("queryNotes", { query: "", ...(view !== "home" && activeTags.length ? {tags: activeTags, exactTags: true, ...(activeTags.length > 1 && {tagMatch: "any"})} : {tags: []}), ...(quickFilters.length && view !== "home" ? (quickFilter ? { quickFilter } : { quickFilters }) : {}), ...(view === "home" ? { sort: homeTab === "pinned" ? "pinnedAt" : "updatedAt", ...(homeTab === "pinned" ? { pinned: true } : {}) } : {}), ...((view === "home" || view === "notes") && { includeCardPreview: true }), limit: notePageSize, cursor });
+      const page = await request<NotePage>("queryNotes", { ...collectionQuery(), cursor });
       if (generation.current !== current) return;
       setNotes((previous) => [...previous, ...page.notes.filter((note) => !previous.some((item) => item.id === note.id))]); setCursor(page.nextCursor);
       loadedPages.current++;
@@ -721,7 +742,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
     finally { deletingDraft.current = false; setReminderWorking(false); setDraftToDelete(null); }
   };
 
-  const navigate = async (nextView: View, nextTag: string | string[] | null = null, nextFilter: NoteQuickFilter | NoteQuickFilter[] | null = null) => {
+  const navigate = async (nextView: View, nextTag: string | string[] | null = null, nextFilter: NoteQuickFilter | NoteQuickFilter[] | null = null, nextContentType: ContentType | null = null) => {
     const nextTags = [...new Set(Array.isArray(nextTag) ? nextTag : nextTag ? [nextTag] : [])].sort();
     const nextFilters = [...new Set(Array.isArray(nextFilter) ? nextFilter : nextFilter ? [nextFilter] : [])].sort();
     const tagsChanged = JSON.stringify(nextTags) !== JSON.stringify(activeTags);
@@ -734,7 +755,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
     setView(nextView);
     if (nextView === 'home') setCaptureOpened(true);
     if (nextView !== "settings") {
-      if (nextView !== view || tagsChanged || filtersChanged) {
+      if (nextView !== view || tagsChanged || filtersChanged || nextContentType !== contentType) {
         if (view === "notes" && !activeTags.length && indexedRecentTags?.quickFilter !== filterScope && loadedListKey.current && status?.vaultId === loadedVaultId.current && status?.vaultId) {
           recentTagFallback.current = { vaultId: status.vaultId, quickFilter: filterScope, tags: recentNoteTags(notes) };
         }
@@ -744,6 +765,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
       }
       if (tagsChanged) setActiveTags(nextTags);
       if (filtersChanged) setQuickFilters(nextFilters);
+      setContentType(nextContentType);
     }
     pushPage(`#/${nextView}`);
     setMenuOpen(false);
@@ -817,6 +839,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
             setCaptureOpened(true);
             setActiveTags(current => current.length ? [] : current);
             setQuickFilters(current => current.length ? [] : current);
+            setContentType(null);
           }
           if (requested === '#/notes' || requested === '#/home' || requested === '#/trash') restoreListPosition();
         }
@@ -889,20 +912,22 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
     const tags = indexed ?? cached ?? recentNoteTags(notes);
     return filterScope && !tags.length ? undefined : tags;
   }, [view, quickFilter, filterScope, hasCurrentVaultList, vaultId, indexedRecentTags, activeTags, cachedRecentTags, notes]);
-  const backFromDetail = () => openingNote ? void navigate(returnView.current, activeTags, quickFilters) : void editorHandle.current?.finish();
+  const backFromDetail = () => openingNote ? void navigate(returnView.current, activeTags, quickFilters, contentType) : void editorHandle.current?.finish();
   const collectionProps: NoteCollectionProps = {
     activeTag: view === "notes" ? tag : null,
     recentTags,
-    filters: view === "notes" ? { tags: filterScope ? (typeTags?.scope === filterScope && typeTags.vaultId === status?.vaultId ? typeTags.tags : []) : tags, tagsLoading: loading && Boolean(filterScope) && (typeTags?.scope !== filterScope || typeTags.vaultId !== status?.vaultId), vaultId: status?.vaultId, activeTags, quickFilters, filterCounts, onChange: (nextTag, nextFilter) => void navigate("notes", nextTag, nextFilter) } : undefined,
+    filters: view === "notes" ? { tags: filterScope ? (typeTags?.scope === filterScope && typeTags.vaultId === status?.vaultId ? typeTags.tags : []) : tags, tagsLoading: loading && Boolean(filterScope) && (typeTags?.scope !== filterScope || typeTags.vaultId !== status?.vaultId), vaultId: status?.vaultId, activeTags, quickFilters, filterCounts, contentType,
+      onContentTypeChange: type => void navigate("notes", activeTags, quickFilters, type),
+      onChange: (nextTag, nextFilter) => void navigate("notes", nextTag, nextFilter, contentType) } : undefined,
     home: view === "home" ? { tab: homeTab, pinnedCount: notePins && notePins.vaultId === status?.vaultId ? Object.keys(notePins.pins).length : 0, onTabChange: changeHomeTab } : undefined,
     notes, loading,
     tagFiltersDisabled: switchingVault || !status?.connected || (isLocalWeb && !webConnected) || !capabilities.has("queryNotes"),
     canCreate, onNewNote: () => void newNote(), hasMore: Boolean(cursor), paging,
     loadMoreDisabled: paging || switchingVault || refreshingPages || localWebReconnectRequired || needsPermission,
     canOpen: !working && Boolean(status?.connected) && (!isLocalWeb || webConnected) && capabilities.has("getNote"),
-    onOpen: id => void openNote(id), onSelectTag: name => navigate("notes", name), onLoadMore: () => void loadMore(), onError: setError, formatDate,
-    onSelectRecentTag: name => void navigate("notes", name, quickFilters),
-    onSelectAll: () => void navigate("notes", null, quickFilters),
+    onOpen: id => void openNote(id), onSelectTag: name => navigate("notes", name, null, contentType), onLoadMore: () => void loadMore(), onError: setError, formatDate,
+    onSelectRecentTag: name => void navigate("notes", name, quickFilters, contentType),
+    onSelectAll: () => void navigate("notes", null, quickFilters, contentType),
   };
   const searchProps: NoteSearchProps = {
     open: searchOpen, preserveSession: isMobile, sessionRef: searchSession, onOpenChange: changeSearchOpen, vaultName: status?.vaultName || "笔记库",

@@ -12,7 +12,7 @@ import SourceCodeIcon from "@hugeicons/core-free-icons/SourceCodeIcon";
 import MinusSignIcon from "@hugeicons/core-free-icons/MinusSignIcon";
 import Table02Icon from "@hugeicons/core-free-icons/Table02Icon";
 import SigmaIcon from "@hugeicons/core-free-icons/SigmaIcon";
-import Image01Icon from "@hugeicons/core-free-icons/Image01Icon";
+import Image02Icon from "@hugeicons/core-free-icons/Image02Icon";
 import Search01Icon from "@hugeicons/core-free-icons/Search01Icon";
 import ArrowUp01Icon from "@hugeicons/core-free-icons/ArrowUp01Icon";
 import ArrowDown01Icon from "@hugeicons/core-free-icons/ArrowDown01Icon";
@@ -44,7 +44,7 @@ export const richIcons = {
   Minus: richIcon(MinusSignIcon),
   Table: richIcon(Table02Icon),
   Sigma: richIcon(SigmaIcon),
-  ImageIcon: richIcon(Image01Icon),
+  ImageIcon: richIcon(Image02Icon),
   Search: richIcon(Search01Icon),
   ArrowUp: richIcon(ArrowUp01Icon),
   ArrowDown: richIcon(ArrowDown01Icon),

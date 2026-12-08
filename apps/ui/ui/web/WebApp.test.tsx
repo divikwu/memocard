@@ -53,7 +53,7 @@ async function mount(scenario = "loading", readOnly = false, mapView?: (state: A
 it("toggles a drawer tag off and returns to all notes", async () => {
   const user = userEvent.setup();
   await mount();
-  const types = await screen.findByRole("tablist", { name: "类型" });
+  const types = await screen.findByRole("tablist", { name: "内容类型" });
   expect(within(types).getByRole("tab", { name: "全部类型", selected: true })).toBeTruthy();
   expect(screen.queryByRole("group", { name: "最近使用的笔记标签" })).toBeNull();
   const selectDesign = async () => {
@@ -236,7 +236,7 @@ it.each(["标签目录", "笔记编辑器"])("retries tag appearance without a s
   expect(await fixture.request("getTagPreferences")).toMatchObject({pinned:[targetTag]});
 });
 
-it("refreshes the pinned sidebar tag after renaming a tag with no notes", async () => {
+it("refreshes the tag directory after renaming a tag with no notes", async () => {
   history.replaceState(null, "", "#/tags");
   const user = userEvent.setup();
   await mount("loading", false, undefined, expandedSidebarFixture);
@@ -244,17 +244,14 @@ it("refreshes the pinned sidebar tag after renaming a tag with no notes", async 
   await user.click(directory.getByRole("button", {name: "新建标签"}));
   await user.type(directory.getByRole("textbox", {name: "标签名称"}), "空标签{Enter}");
   await user.click(await directory.findByRole("button", {name: "标签操作 空标签"}));
-  await user.click(await screen.findByRole("menuitem", {name: "置顶标签"}));
-  const sidebar = within(await screen.findByRole("navigation", {name: "置顶标签"}));
-  await sidebar.findByRole("button", {name: "空标签"});
-  await user.click(directory.getByRole("button", {name: "标签操作 空标签"}));
+  expect(screen.queryByRole("menuitem", {name: /置顶/})).toBeNull();
   await user.click(await screen.findByRole("menuitem", {name: "编辑名称/图标"}));
   const dialog = within(await screen.findByRole("dialog", {name: "编辑标签"}));
   const name = dialog.getByRole("textbox", {name: "标签名称"});
   await user.clear(name);
   await user.type(name, "新空标签{Enter}");
-  await sidebar.findByRole("button", {name: "新空标签"});
-  expect(sidebar.queryByRole("button", {name: "空标签"})).toBeNull();
+  await directory.findByRole("button", {name: "查看标签 新空标签 的笔记"});
+  expect(directory.queryByRole("button", {name: "查看标签 空标签 的笔记"})).toBeNull();
 });
 
 it("shares tag icons between the collection heading and tag directory", async () => {
@@ -384,7 +381,7 @@ it("flushes unfinished edits before opening settings and preserves them across a
   expect(fixture.snapshot().notes.find(note => note.title === "今天的手冲记录")?.body).toBe("离开编辑页前必须保留的正文");
   await user.click(within(await screen.findByRole("group", { name: "颜色模式" })).getByRole("button", { name: "深色" }));
   await user.click(screen.getByRole("combobox", { name: "界面主题" }));
-  await user.click(await screen.findByRole("option", { name: "经典" }));
+  await user.click(await screen.findByRole("option", { name: "轻简" }));
   await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
   await screen.findByRole("navigation", { name: "桌面导航" });
   expect(screen.queryByRole("navigation", { name: "顶部导航" })).toBeNull();
@@ -967,23 +964,30 @@ it("commits a loaded theme without overwriting color changes made while loading"
   expect(document.querySelector(".web-app")?.getAttribute("data-ui-theme")).toBe("dark");
 });
 
+it("names the empty journal tab after its content type", async () => {
+  const user = userEvent.setup();
+  await mount("empty");
+  await user.click(await screen.findByRole("tab", { name: "手记" }));
+  expect(await screen.findByText("暂无手记")).toBeTruthy();
+});
+
 it("keeps collection headings above the type toolbar for every filter state", async () => {
   const user = userEvent.setup();
   await mount();
-  const types = within(await screen.findByRole("tablist", { name: "类型" }));
+  const types = within(await screen.findByRole("tablist", { name: "内容类型" }));
   const expectSeparateHeading = async (name: string) => {
     const heading = await screen.findByRole("heading", { name, level: 1 });
     expect(heading.closest(".ui-note-toolbar")).toBeNull();
     expect(heading.parentElement?.nextElementSibling?.classList.contains("ui-note-collection")).toBe(true);
   };
   await expectSeparateHeading("所有笔记");
-  for (const name of ["无标签", "有图片", "有链接"]) {
-    await user.click(types.getByRole("tab", { name }));
-    await expectSeparateHeading("所有笔记");
-    await user.click(types.getByRole("tab", { name: "全部类型" }));
-    await expectSeparateHeading("所有笔记");
-  }
-  await user.click(types.getByRole("tab", { name: "有图片" }));
-  await user.click(types.getByRole("tab", { name: "有链接" }));
+  await user.click(types.getByRole("tab", { name: "图片" }));
+  await screen.findByText("暂无图片笔记");
+  await expectSeparateHeading("所有笔记");
+  await user.click(screen.getByRole("button", { name: "查看所有笔记" }));
+  await screen.findByRole("button", { name: "打开 今天的手冲记录" });
+  expect(types.getByRole("tab", { name: "全部类型", selected: true })).toBeTruthy();
+  await user.click(types.getByRole("tab", { name: "手记" }));
+  await screen.findByRole("button", { name: "打开 今天的手冲记录" });
   await expectSeparateHeading("所有笔记");
 });

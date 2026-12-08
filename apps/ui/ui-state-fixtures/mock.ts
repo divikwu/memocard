@@ -70,14 +70,21 @@ export function createPreviewMock(scenario:string) {
       case 'getStatus':
         if (['disconnected','unauthorized'].includes(scenario)) return fail(scenario === 'disconnected'?'BRIDGE_UNAVAILABLE':'WEB_UNAUTHORIZED',scenario === 'disconnected'?'此页面连接的 MemoCard 本机服务已停止。请重新打开本机 Web；编辑中的内容仍保留在此页面。':'此页面的本机 Web 授权已失效。请重新打开本机 Web；编辑中的内容仍保留在此页面。');
         result={...status,coverage:currentCoverage};break;
-      case 'queryNotes':
+      case 'queryNotes': {
         queries++;
         if ((scenario === 'timeout' || scenario === 'refresh-timeout' && queries > 1) && failureActive) return fail('TIMEOUT','操作暂未完成。内容仍保留在编辑器中，请稍后重试。',true);
+        let byType = notes;
+        if (params.contentType) {
+          const { analyzeNoteContent } = await import('../src/markdown-images');
+          const types = await Promise.all(notes.map(note => analyzeNoteContent(note)));
+          byType = notes.filter((_, index) => types[index].type === params.contentType);
+        }
         if (scenario === 'gallery') {
-          result = {notes:filterGalleryNotes(notes, params),nextCursor:null,coverage:currentCoverage};
+          result = {notes:filterGalleryNotes(byType, params),nextCursor:null,coverage:currentCoverage};
           break;
         }
-        result={notes:scenario === 'filter-empty' ? [] : params.query ? scenario === 'loading' ? notes.filter(item=>`${item.title ?? ''}\n${item.body}`.toLocaleLowerCase().includes(String(params.query).trim().toLocaleLowerCase())) : [] : notes,nextCursor:null,coverage:currentCoverage};break;
+        result={notes:scenario === 'filter-empty' ? [] : params.query ? scenario === 'loading' ? byType.filter(item=>`${item.title ?? ''}\n${item.body}`.toLocaleLowerCase().includes(String(params.query).trim().toLocaleLowerCase())) : [] : byType,nextCursor:null,coverage:currentCoverage};break;
+      }
       case 'getNote': {
         if (scenario === 'detail-loading') return new Promise<T>(() => {});
         if (scenario === 'detail-missing') return fail('NOTE_NOT_FOUND','找不到此笔记。');

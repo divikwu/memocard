@@ -1117,6 +1117,10 @@ public actor VaultStore {
 
     private func queryNotes(_ query: Query) throws -> Data {
         let snapshot = try snapshot(for: "queryNotes")
+        let candidates = query.scopeTag.map { name in
+            let scope = tagKey(name)
+            return snapshot.notes.filter { $0.note.tags.contains(scope) }
+        } ?? snapshot.notes
         let sort = query.sort ?? "createdAt"
         guard ["createdAt", "updatedAt", "pinnedAt", "relevance"].contains(sort) else { throw VaultError(code: "INVALID_PARAMS", message: "笔记排序无效。") }
         let pins = query.pinned != nil || sort == "pinnedAt" ? try readNotePins(snapshot: snapshot) : NotePins(pins: [:], contentHash: "")
@@ -1124,15 +1128,15 @@ public actor VaultStore {
         var ranks: [String: Int] = [:]
         if sort == "relevance", let text = query.query, !text.isEmpty {
             let needle = text.lowercased()
-            for parsed in snapshot.notes {
+            for parsed in candidates {
                 let title = (parsed.note.title ?? "").lowercased()
                 ranks[parsed.note.id] = title == needle ? 0 : title.contains(needle) ? 1 : 2
             }
         }
-        let sortDates = try Dictionary(uniqueKeysWithValues: snapshot.notes.map { parsed in
+        let sortDates = try Dictionary(uniqueKeysWithValues: candidates.map { parsed in
             (parsed.note.id, byUpdate ? try parseDate(parsed.note.updatedAt) : sort == "pinnedAt" ? try parseDate(pins.pins[parsed.note.id] ?? parsed.note.createdAt) : parsed.createdDate)
         })
-        let ordered = sort == "createdAt" ? snapshot.notes : snapshot.notes.sorted {
+        let ordered = sort == "createdAt" ? candidates : candidates.sorted {
             let lhs = ranks[$0.note.id] ?? 0, rhs = ranks[$1.note.id] ?? 0
             if lhs != rhs { return lhs < rhs }
             return sortDates[$0.note.id] == sortDates[$1.note.id] ? $0.note.id < $1.note.id : sortDates[$0.note.id]! > sortDates[$1.note.id]!
@@ -1154,11 +1158,11 @@ public actor VaultStore {
         // indexedAt changes on every scan and must not invalidate an unchanged snapshot.
         // Source hashes cover the whole Markdown; do not encode every body again to fingerprint a page.
         let quickFilters = Set((query.quickFilters ?? []) + (query.quickFilter.map { [$0] } ?? []))
-        let previews = (try? cardPreviewProperties(snapshot.notes, in: snapshot.notes)) ?? [:]
+        let previews = (try? cardPreviewProperties(candidates, in: snapshot.notes)) ?? [:]
         let propertyMatches = try matchingChoiceProperties(query.propertyFilters ?? [:], in: snapshot)
         var contentTypes: [String: ContentType] = [:]
         if query.contentType != nil {
-            for item in snapshot.notes {
+            for item in candidates {
                 try Task.checkCancellation()
                 let note = item.note
                 contentTypes[note.id] = contentType(of: note, covers: previews[note.id]?.images ?? [])
@@ -1174,7 +1178,7 @@ public actor VaultStore {
             let contentType: ContentType?
             let matchesProperties: Bool?
         }
-        let fingerprints = snapshot.notes.map {
+        let fingerprints = candidates.map {
             let note = $0.note
             return Fingerprint(id: note.id, hash: note.contentHash, path: note.relativePath, source: note.sourceUrl,
                                updatedAt: byUpdate ? note.updatedAt : nil,
@@ -1198,7 +1202,7 @@ public actor VaultStore {
             }
         }
         let cursorDate = try cursor.map { try parseDate($0.sortAt ?? $0.createdAt) }
-        let filters = Dictionary(uniqueKeysWithValues: snapshot.notes.map { parsed in
+        let filters = Dictionary(uniqueKeysWithValues: candidates.map { parsed in
             let note = parsed.note
             var filters = parsedCache[note.relativePath]?.quickFilters ?? (indexing != nil ? (note.tags.isEmpty ? [.untagged] : []) : noteQuickFilters(note))
             if indexing == nil { parsedCache[note.relativePath]?.quickFilters = filters }
@@ -1208,11 +1212,12 @@ public actor VaultStore {
         var filterCounts = ["untagged": 0, "images": 0, "links": 0]
         var quickFilterTagDates: [String: Date] = [:]
         var quickFilterTagCounts: [String: Int] = [:]
-        for parsed in snapshot.notes where parsed.note.deletedAt == nil {
+        for parsed in candidates where parsed.note.deletedAt == nil {
             let noteFilters = filters[parsed.note.id]!
             for filter in noteFilters { filterCounts[filter.rawValue, default: 0] += 1 }
-            if !quickFilters.isDisjoint(with: noteFilters) {
-                try recordRecentTags(parsed.note, in: &quickFilterTagDates)
+            let matchesQuickFilter = !quickFilters.isDisjoint(with: noteFilters)
+            if matchesQuickFilter { try recordRecentTags(parsed.note, in: &quickFilterTagDates) }
+            if matchesQuickFilter || (query.scopeTag != nil && quickFilters.isEmpty) {
                 for tag in parsed.note.tags { quickFilterTagCounts[tag, default: 0] += 1 }
             }
         }

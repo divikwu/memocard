@@ -6,7 +6,7 @@ import ArrowLeft02Icon from "@hugeicons/core-free-icons/ArrowLeft02Icon";
 import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon";
 import ArrowRight02Icon from "@hugeicons/core-free-icons/ArrowRight02Icon";
 import InboxIcon from "@hugeicons/core-free-icons/InboxIcon";
-import Image01Icon from "@hugeicons/core-free-icons/Image01Icon";
+import Image02Icon from "@hugeicons/core-free-icons/Image02Icon";
 import RefreshIcon from "@hugeicons/core-free-icons/RefreshIcon";
 import RoboticIcon from "@hugeicons/core-free-icons/RoboticIcon";
 import { scenarios } from "./scenarios";
@@ -105,7 +105,7 @@ function Preview() {
           </a>
           <a href={`/illustrations.html?theme=${theme}`} aria-label="空状态插画" className="ui-preview-category-link ui-card-hover-shadow ui-card-hover-scale">
             <Card size="sm" className="h-full gap-4 shadow-none">
-              <CardHeader><div className="flex min-w-0 items-center gap-3"><span className="ui-preview-category-icon"><HugeiconsIcon icon={Image01Icon} strokeWidth={2} aria-hidden="true" /></span><h2 className="text-balance text-base font-medium">空状态插画</h2></div></CardHeader>
+              <CardHeader><div className="flex min-w-0 items-center gap-3"><span className="ui-preview-category-icon"><HugeiconsIcon icon={Image02Icon} strokeWidth={2} aria-hidden="true" /></span><h2 className="text-balance text-base font-medium">空状态插画</h2></div></CardHeader>
               <CardContent><CardDescription className="text-pretty leading-relaxed">单独查看插画与悬停动效。</CardDescription></CardContent>
               <CardFooter className="mt-auto justify-between border-t text-sm font-medium"><span>查看插画</span><HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} aria-hidden="true" className="size-4" /></CardFooter>
             </Card>

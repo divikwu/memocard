@@ -34,13 +34,6 @@ export function useTagPreferences(vaultId?: string | null) {
       if (pending) await pending;
       else if (!save(change(parseTagPreferences(read(key))))) throw new Error("无法保存标签设置，请检查浏览器存储权限。");
     },
-    togglePinned: (path: string) => {
-      const pinned = !preferences.pinned.includes(path);
-      const change = (current: Preferences) => ({...current,pinned:pinned ? [...new Set([...current.pinned,path])] : current.pinned.filter(x => x !== path)});
-      const pending = vaultId && updateSharedTagPreferences(vaultId, change);
-      if (pending) return pending.then(() => true, () => false);
-      return save(change(preferences));
-    },
     saveAppearance: async (from: string, name: string, icon: string | undefined, onRename?: (from: string, to: string) => Promise<void>) => {
       name = tagKey(name);
       const renamed = name !== tagKey(from);

@@ -37,25 +37,19 @@ it("loads tag color styles without the Web sidebar and follows color and vault c
   page.rerender(<TagColorProvider vaultId="other"><IOSAppChrome {...p}/></TagColorProvider>);
   expect(styles()).toBe("");
 });
-it("retains tag paths, pinned order and emoji while publishing the H5 mobile navigation",()=>{
+it("omits legacy pinned tags from mobile navigation",()=>{
   localStorage.setItem("memocard:tags:qa",JSON.stringify({pinned:["开发","设计/界面"],icons:{开发:"💻","设计/界面":"icon:brush"}}));
   render(<IOSAppChrome {...props()}/>);send("chrome","navigation");
   const nav=surface("navigation");
   expect(nav.rowRadius).toBe(10);
   expect(nav.sections?.find(s=>s.id === "pages")?.actions?.map(a=>a.id)).toEqual(["home","notes","calendar","tags"]);
-  expect(nav.sections?.find(s=>s.id === "pinned-tags")?.actions?.map(a=>a.path)).toEqual(["开发","设计/界面"]);
-  expect(nav.sections?.find(s=>s.id === "pinned-tags")?.actions).toEqual(expect.arrayContaining([
-    expect.objectContaining({id:"tag:设计/界面",path:"设计/界面",title:"设计/界面",icon:"tag-brush"}),expect.objectContaining({path:"开发",emoji:"💻"}),
-  ]));
-  expect(nav.sections?.map(section=>section.id)).toEqual(["pages","pinned-tags","library"]);
+  expect(nav.sections?.map(section=>section.id)).toEqual(["pages","library"]);
   expect(nav.sections?.find(s=>s.id === "library")?.message).toBeUndefined();
 });
-it("dispatches nested tag and directory selection and closes the sidebar",async()=>{
-  const p=props();render(<IOSAppChrome {...p}/>);send("chrome","navigation");send("navigation","tag:设计/界面");
-  await waitFor(()=>expect(p.onNavigate).toHaveBeenCalledWith("notes","设计/界面"));
-  expect(surface("navigation").presented).toBe(false);
-  send("chrome","navigation");send("navigation","tags");
+it("dispatches tag directory selection and closes the sidebar",async()=>{
+  const p=props();render(<IOSAppChrome {...p}/>);send("chrome","navigation");send("navigation","tags");
   expect(p.onNavigate).toHaveBeenCalledWith("tags");
+  expect(surface("navigation").presented).toBe(false);
 });
 it("follows the current page in phone tabs and hides them while editing",()=>{
   const p=props(), page=render(<IOSAppChrome {...p} view="notes" tag="设计"/>);

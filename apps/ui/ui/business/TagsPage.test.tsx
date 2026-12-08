@@ -170,12 +170,8 @@ it("keeps other tags and migrates only the renamed tag across groups", async () 
   localStorage.setItem(key, JSON.stringify({pinned: ["area/coffee"], icons: {"area/coffee": "☕"}, groups: [{id: "g", name: "收藏", tags: ["area", "area/coffee"]}]}));
   const user = userEvent.setup(), args = props();
   render(<TagsPage {...args} />);
-  await user.click((await openTagMenu(user, "journal")).getByRole("menuitem", {name: "置顶标签"}));
-  expect(JSON.parse(localStorage.getItem(key)!).pinned).toEqual(["area/coffee", "journal"]);
-  await user.click((await openTagMenu(user, "area/coffee")).getByRole("menuitem", {name: "取消置顶"}));
-  expect(JSON.parse(localStorage.getItem(key)!).pinned).toEqual(["journal"]);
-  await user.click((await openTagMenu(user, "area/coffee")).getByRole("menuitem", {name: "置顶标签"}));
-  expect(JSON.parse(localStorage.getItem(key)!).pinned).toEqual(["journal", "area/coffee"]);
+  expect((await openTagMenu(user, "area/coffee")).queryByRole("menuitem", {name: /置顶/})).toBeNull();
+  await user.keyboard("{Escape}");
   expect(args.onSelect).not.toHaveBeenCalled();
   await user.click((await openTagMenu(user, "area")).getByRole("menuitem", {name: "编辑名称/图标"}));
   const dialog = await screen.findByRole("dialog", {name: "编辑标签"});
@@ -184,7 +180,7 @@ it("keeps other tags and migrates only the renamed tag across groups", async () 
   await user.keyboard("{Enter}");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(args.onRename).toHaveBeenCalledWith("area", "topics");
-  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({pinned: ["journal", "area/coffee"], icons: {"area/coffee": "☕"}, groups: [{id: "g", tags: ["topics", "area/coffee"]}]});
+  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({pinned: ["area/coffee"], icons: {"area/coffee": "☕"}, groups: [{id: "g", tags: ["topics", "area/coffee"]}]});
 });
 
 it("keeps failed renames editable and prevents renaming a read-only library", async () => {
@@ -238,15 +234,6 @@ it("distinguishes loading, an empty library and a disconnected library", () => {
   expect(screen.getByText("还没有标签")).toBeTruthy();
   view.rerender(<TagsPage {...args} connected={false} />);
   expect(screen.getByText("连接笔记库后查看标签")).toBeTruthy();
-});
-
-it("reports failed pin storage without displaying a successful pin", async () => {
-  const user = userEvent.setup();
-  render(<TagsPage {...props()} />);
-  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Storage unavailable"); });
-  await user.click((await openTagMenu(user, "area")).getByRole("menuitem", {name: "置顶标签"}));
-  expect(await screen.findByRole("alert")).toHaveProperty("textContent", "无法保存标签设置，请检查浏览器存储权限。");
-  expect((await openTagMenu(user, "area")).getByRole("menuitem", {name: "置顶标签"})).toBeTruthy();
 });
 
 it("renames a whole legacy tag inline, supports cancellation and protects IME confirmation", async () => {

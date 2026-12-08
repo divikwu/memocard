@@ -1,9 +1,12 @@
 /* Explicit appearance attributes opt roots and portals into Web palettes. */
+:where([data-web-palette], [data-ui-theme]) {
+  --web-primary-hover-opacity: 80%;
+}
 [data-web-palette="lime"] {
   --web-palette-100: var(--color-lime-100);
   --web-palette-200: var(--color-lime-200);
   --web-palette-300: var(--color-lime-300);
-  --web-palette-700: var(--color-lime-700);
+  --web-palette-500: var(--color-lime-500);
   --web-palette-800: var(--color-lime-800);
   --web-palette-950: var(--color-lime-950);
 }
@@ -11,7 +14,7 @@
   --web-palette-100: var(--color-green-100);
   --web-palette-200: var(--color-green-200);
   --web-palette-300: var(--color-green-300);
-  --web-palette-700: var(--color-green-700);
+  --web-palette-500: var(--color-green-500);
   --web-palette-800: var(--color-green-800);
   --web-palette-950: var(--color-green-950);
 }
@@ -19,7 +22,7 @@
   --web-palette-100: var(--color-emerald-100);
   --web-palette-200: var(--color-emerald-200);
   --web-palette-300: var(--color-emerald-300);
-  --web-palette-700: var(--color-emerald-700);
+  --web-palette-500: var(--color-emerald-500);
   --web-palette-800: var(--color-emerald-800);
   --web-palette-950: var(--color-emerald-950);
 }
@@ -27,7 +30,7 @@
   --web-palette-100: var(--color-teal-100);
   --web-palette-200: var(--color-teal-200);
   --web-palette-300: var(--color-teal-300);
-  --web-palette-700: var(--color-teal-700);
+  --web-palette-500: var(--color-teal-500);
   --web-palette-800: var(--color-teal-800);
   --web-palette-950: var(--color-teal-950);
 }
@@ -35,7 +38,7 @@
   --web-palette-100: var(--color-cyan-100);
   --web-palette-200: var(--color-cyan-200);
   --web-palette-300: var(--color-cyan-300);
-  --web-palette-700: var(--color-cyan-700);
+  --web-palette-500: var(--color-cyan-500);
   --web-palette-800: var(--color-cyan-800);
   --web-palette-950: var(--color-cyan-950);
 }
@@ -43,7 +46,7 @@
   --web-palette-100: var(--color-sky-100);
   --web-palette-200: var(--color-sky-200);
   --web-palette-300: var(--color-sky-300);
-  --web-palette-700: var(--color-sky-700);
+  --web-palette-500: var(--color-sky-500);
   --web-palette-800: var(--color-sky-800);
   --web-palette-950: var(--color-sky-950);
 }
@@ -51,7 +54,7 @@
   --web-palette-100: var(--color-blue-100);
   --web-palette-200: var(--color-blue-200);
   --web-palette-300: var(--color-blue-300);
-  --web-palette-700: var(--color-blue-700);
+  --web-palette-500: var(--color-blue-500);
   --web-palette-800: var(--color-blue-800);
   --web-palette-950: var(--color-blue-950);
 }
@@ -110,17 +113,26 @@
   --color-icon-accent: var(--color-slate-50);
   --color-on-accent: var(--color-slate-900);
   --color-border-emphasized: var(--color-slate-400);
-  --color-skeleton: var(--color-slate-700);
+  --color-skeleton: var(--color-slate-500);
   --color-background-inverted: var(--color-slate-200);
   --color-track: color-mix(in oklab, var(--color-white) 13.5%, transparent);
 }
 [data-web-palette]:not([data-web-palette="mono"]),
 :root[data-web-palette]:not([data-web-palette="mono"]) .ui-theme:not(.ui-appearance-scope, .ui-appearance-scope *) {
   --color-text-accent: var(--web-palette-800);
-  --color-accent: var(--web-palette-700);
+  --color-accent: var(--web-palette-500);
   --color-accent-muted: var(--web-palette-100);
   --color-icon-accent: var(--web-palette-800);
+  --color-on-accent: var(--color-black);
+  @supports (color: contrast-color(white)) {
+    --color-on-accent: contrast-color(var(--color-accent));
+  }
+}
+[data-web-palette="blue"]:not([data-ui-theme="dark"]),
+:root[data-web-palette="blue"]:not([data-ui-theme="dark"]) .ui-theme:not(.ui-appearance-scope, .ui-appearance-scope *) {
+  --color-accent: var(--color-blue-600);
   --color-on-accent: var(--color-white);
+  --web-primary-hover-opacity: 95%;
 }
 [data-web-palette]:not([data-web-palette="mono"])[data-ui-theme="dark"],
 :root[data-web-palette]:not([data-web-palette="mono"])[data-ui-theme="dark"] .ui-theme:not(.ui-appearance-scope, .ui-appearance-scope *) {

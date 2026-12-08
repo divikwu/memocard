@@ -1,10 +1,50 @@
 import MemoCardCore
 import SwiftUI
 
-private struct TagSheet: Identifiable {
+struct TagSheet: Identifiable {
     let id = UUID()
     let group: Bool
     let key: String?
+}
+
+struct IOSTagIcon: View {
+    let action: NativeAction
+    let color: Color
+    let size: CGFloat
+
+    var body: some View {
+        if let emoji = action.emoji {
+            Text(emoji)
+        } else {
+            NativeSidebarIcon(symbol: action.icon == "hash" ? "hash" : "tag-" + (action.icon ?? "tag"), size: size)
+                .foregroundStyle(color)
+        }
+    }
+}
+
+extension View {
+    func tagFormSheet(host: NativeHost, item: Binding<TagSheet?>) -> some View {
+        sheet(item: item) { item in
+            IOSGroupedSheet(appearance: host.appearance, title: nil) {
+                IOSTagForm(host: host, item: item)
+            }
+            .presentationCornerRadius(host.appearance.corners.page)
+        }
+    }
+}
+
+private enum TagFormLayout {
+    static let minimumRowHeight: CGFloat = 48
+    static var card: IOSGroupedCard { IOSGroupedCard(singleLineHeight: minimumRowHeight) }
+}
+
+private extension View {
+    func tagFormRow() -> some View {
+        padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: TagFormLayout.minimumRowHeight, alignment: .leading)
+            .padding(.horizontal, IOSGroupedList.rowInset)
+            .contentShape(Rectangle())
+    }
 }
 
 private struct TagGroupPressed: PreferenceKey {
@@ -22,14 +62,14 @@ private struct TagGroupButtonStyle: ButtonStyle {
 }
 
 struct IOSTagDirectory: View {
-    private static let rowInsets = EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 4)
+    private static let rowInsets = EdgeInsets(top: 0, leading: IOSLibraryView.listRowInset, bottom: 0, trailing: 4)
     private static let rowHeight: CGFloat = 44
     private static let sectionSpacing: CGFloat = 8
     private static let groupInset: CGFloat = 8
-    private static let chipSpacing: CGFloat = 8
-    private static let chipVerticalInset: CGFloat = 4
+    private static let chipHorizontalPadding: CGFloat = 12
     @ObservedObject var host: NativeHost
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @State private var sheet: TagSheet?
     @State private var collapsed: Set<String> = []
     @State private var sortByCount = false
@@ -40,7 +80,7 @@ struct IOSTagDirectory: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: IOSLibraryView.tabContentSpacing) {
                 IOSSegments(
                     titles: ["全部", "标签群组"], selection: Binding(get: { host.groupTab ? 1 : 0 }, set: { host.groupTab = $0 == 1 })
                 ).frame(height: IOSSegments.height)
@@ -70,23 +110,23 @@ struct IOSTagDirectory: View {
                                 return initial.range(of: "^[A-Z0-9]$", options: .regularExpression) == nil ? "其他" : initial
                             }
                             ForEach(sections.keys.sorted(), id: \.self) { initial in
-                                let headerInset: CGFloat = host.layout == "cards" ? Self.groupInset : 0
+                                let chips = host.layout == "cards"
                                 VStack(alignment: .leading, spacing: 0) {
                                     Text(initial)
                                         .font(.system(size: sectionTitleSize, weight: .regular))
                                         .foregroundStyle(host.appearance.secondaryText)
                                         .accessibilityAddTraits(.isHeader)
-                                        .padding(.top, headerInset)
-                                        .padding(.leading, headerInset + Self.rowInsets.leading)
+                                        .padding(.top, chips ? Self.groupInset : 0)
+                                        .padding(.leading, chips ? Self.groupInset + Self.chipHorizontalPadding : Self.rowInsets.leading)
                                     rows(sections[initial] ?? [])
                                 }
                                 .padding(.vertical, host.layout == "list" ? Self.groupInset : 0)
                             }
                         }
                     }
-                    .padding(host.appearance.minimal ? 4 : 0)
+                    .padding(host.appearance.listModuleInset(in: colorScheme))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(directoryBackground, in: RoundedRectangle(cornerRadius: min(12, host.appearance.corners.card)))
+                    .background(directoryBackground, in: RoundedRectangle(cornerRadius: host.appearance.corners.card))
                 }
             }
             .padding(.horizontal, IOSLibraryView.pageMargin)
@@ -94,45 +134,54 @@ struct IOSTagDirectory: View {
         }
         .refreshable { await host.refreshData() }
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Menu {
-                    Button("新建标签") { sheet = TagSheet(group: false, key: nil) }
-                    Button("新建标签群组") { sheet = TagSheet(group: true, key: nil) }
-                } label: {
-                    Label("添加标签", systemImage: "plus")
-                        .foregroundStyle(host.appearance.primaryIcon)
-                        .contentShape(Rectangle())
-                }
-                .tint(host.appearance.primaryIcon)
-                .accessibilityLabel("添加标签")
-                .disabled(host.vault == nil || host.busy)
-                if let chrome = host.nativeSurfaces["chrome"] {
-                    NativePageMenu(host: host, chrome: chrome) {
-                        NativeCollectionLayoutMenu(host: host, chrome: chrome)
-                        if UIDevice.current.userInterfaceIdiom != .phone {
-                            Button("搜索标签", systemImage: "magnifyingglass") { host.present("search") }.disabled(host.vault == nil || host.busy)
-                        }
-                        Menu("标签排序", systemImage: "arrow.up.arrow.down") {
-                            Picker("标签排序", selection: $sortByCount) {
-                                Text("按名称排序").tag(false)
-                                Text("按笔记数排序").tag(true)
+            if host.directoryTag == nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NativeToolbarButtonPair(appearance: host.appearance) {
+                        addMenu
+                        if let chrome = host.nativeSurfaces["chrome"] {
+                            NativePageMenu(host: host, chrome: chrome, hitSize: 44) {
+                                NativeCollectionLayoutMenu(host: host, chrome: chrome)
+                                if UIDevice.current.userInterfaceIdiom != .phone {
+                                    Button("搜索标签", systemImage: "magnifyingglass") { host.present("search") }.disabled(host.vault == nil || host.busy)
+                                }
+                                Menu("标签排序", systemImage: "arrow.up.arrow.down") {
+                                    Picker("标签排序", selection: $sortByCount) {
+                                        Text("按名称排序").tag(false)
+                                        Text("按笔记数排序").tag(true)
+                                    }
+                                    .pickerStyle(.inline)
+                                    .labelsHidden()
+                                }
                             }
-                            .pickerStyle(.inline)
-                            .labelsHidden()
                         }
                     }
                 }
             }
         }
-        .sheet(item: $sheet) { item in IOSTagForm(host: host, item: item).presentationCornerRadius(host.appearance.corners.page) }
+        .tagFormSheet(host: host, item: $sheet)
     }
+
+    private var addMenu: some View {
+        Menu {
+            Button("新建标签") { sheet = TagSheet(group: false, key: nil) }
+            Button("新建标签群组") { sheet = TagSheet(group: true, key: nil) }
+        } label: {
+            Image("Tags-add").renderingMode(.template).resizable().scaledToFit()
+                .frame(width: 20, height: 20)
+                .foregroundStyle(host.appearance.primaryIcon)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("添加标签")
+        .disabled(host.vault == nil || host.busy)
+    }
+
     private var directoryBackground: Color {
-        host.appearance.minimal || host.layout == "list" ? host.appearance.collection : .clear
+        host.appearance.usesMinimalTheme(in: colorScheme) || host.layout == "list" ? host.appearance.collection : .clear
     }
 
     private func groupDirectory(sorted: [IOSTag]) -> some View {
         let groups = host.preferences.groups.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        return VStack(alignment: .leading, spacing: Self.sectionSpacing) {
+        return VStack(alignment: .leading, spacing: 2) {
             ForEach(groups, id: \.id) { group in
                 let open = !collapsed.contains(group.id)
                 VStack(alignment: .leading, spacing: 0) {
@@ -151,7 +200,7 @@ struct IOSTagDirectory: View {
                         .padding(.leading, 28)
                         .overlay(alignment: .leading) {
                             Rectangle().fill(Color.iosDivider).frame(width: 1)
-                                .frame(width: 20).padding(.bottom, 6).accessibilityHidden(true)
+                                .frame(width: 20).accessibilityHidden(true)
                         }
                         .padding(.leading, Self.rowInsets.leading)
                         .padding(.trailing, host.layout == "list" ? Self.rowInsets.trailing : 12)
@@ -239,76 +288,49 @@ struct IOSTagDirectory: View {
         let chips = host.layout == "cards"
         let colors = host.tagColors
         let items = ForEach(tags) { tag in
-            let row = HStack(spacing: chips ? 2 : 0) {
-                let tagButton = Button {
-                    host.navigate(.notes, tag: tag.name)
-                } label: {
-                    HStack(spacing: chips ? 6 : 8) {
-                        let action = host.tagAction(tag.name)
-                        Group {
-                            if let emoji = action.emoji {
-                                Text(emoji)
-                            } else {
-                                NativeSidebarIcon(
-                                    symbol: action.icon == "hash" ? "hash" : "tag-" + (action.icon ?? "tag"), size: 18)
-                                    .foregroundStyle(colors[tag.name].map { IOSAppearance.tagColor($0) } ?? host.appearance.secondaryIcon)
-                            }
-                        }
+            let row = Button {
+                host.openTag(tag.name)
+            } label: {
+                let count = Text(String(tag.count)).monospacedDigit()
+                    .fixedSize().foregroundStyle(host.appearance.secondaryText)
+                HStack(spacing: chips ? 6 : 8) {
+                    IOSTagIcon(action: host.tagAction(tag.name),
+                               color: colors[tag.name].map { IOSAppearance.tagColor($0) } ?? host.appearance.secondaryIcon,
+                               size: 18)
                         .frame(width: chips ? nil : 20)
-                        if chips {
-                            Text(tag.name).lineLimit(1)
-                                .foregroundStyle(IOSAppearance.tagColor(colors[tag.name]))
-                        } else {
-                            titleAndDescription(tag.name, host.preferences.labels[tag.name])
-                            Spacer(minLength: 4)
-                        }
-                        Text(String(tag.count)).monospacedDigit()
-                            .frame(minWidth: chips ? nil : Self.rowHeight)
-                            .fixedSize().foregroundStyle(host.appearance.secondaryText)
-                    }.frame(minHeight: Self.rowHeight).contentShape(Rectangle())
-                }
-                .accessibilityLabel(tag.name).accessibilityValue("\(tag.count) 条笔记")
-                if chips {
-                    tagButton.buttonStyle(IOSRowHighlightStyle(radius: host.appearance.corners.element))
-                } else {
-                    tagButton.buttonStyle(.plain)
-                }
-                Menu {
-                    Button("编辑标签") { sheet = TagSheet(group: false, key: tag.name) }
-                    Button(host.preferences.pinned.contains(tag.name) ? "取消置顶" : "置顶标签") {
-                        host.run {
-                            try await host.changePreferences {
-                                if $0.pinned.contains(tag.name) {
-                                    $0.pinned.removeAll { $0 == tag.name }
-                                } else {
-                                    $0.pinned.append(tag.name)
-                                }
-                            }
-                        }
-                    }
-                } label: {
                     if chips {
-                        Image(systemName: "ellipsis").frame(width: 32, height: Self.rowHeight)
+                        Text(tag.name).lineLimit(1)
+                            .foregroundStyle(IOSAppearance.tagColor(colors[tag.name]))
+                        count.font(.caption).opacity(0.84)
                     } else {
-                        listMoreLabel
+                        titleAndDescription(tag.name, host.preferences.labels[tag.name])
+                        Spacer(minLength: 4)
+                        count.frame(minWidth: Self.rowHeight)
                     }
-                }.foregroundStyle(host.appearance.secondaryIcon).accessibilityLabel("管理 " + tag.name)
-            }
-            if chips {
-                row.padding(Self.rowInsets)
-                    .background { Capsule().fill(IOSAppearance.tagFill(colors[tag.name])).padding(.vertical, Self.chipVerticalInset) }
-            } else {
-                row.overlay(alignment: .bottom) {
-                    if tag.id != tags.last?.id { IOSDivider().padding(.leading, 28) }
                 }
-                .clipShape(rowShape)
+                .padding(.horizontal, chips ? Self.chipHorizontalPadding : 0)
+                .frame(minHeight: chips ? 36 : Self.rowHeight)
+                .contentShape(chips ? AnyShape(Capsule(style: .circular)) : AnyShape(Rectangle()))
+            }
+            .accessibilityLabel(tag.name).accessibilityValue("\(tag.count) 条笔记")
+            if chips {
+                row.buttonStyle(IOSRowHighlightStyle(radius: nil, selectedFill: IOSAppearance.tagFill(colors[tag.name])))
+            } else {
+                row.buttonStyle(.plain)
+                    .overlay(alignment: .bottom) {
+                        if tag.id != tags.last?.id { IOSDivider().padding(.leading, 28) }
+                    }
+                    .clipShape(rowShape)
             }
         }
         if chips {
-            // Each touch target already includes 4 pt above and below the visible capsule.
-            NativeTagFlow(spacing: Self.chipSpacing, verticalSpacing: Self.chipSpacing - 2 * Self.chipVerticalInset) { items }
+            NativeTagFlow(spacing: IOSTypography.tagHorizontalSpacing, verticalSpacing: 8) { items }
                 .padding(host.groupTab ? .trailing : .horizontal, Self.groupInset)
-                .padding(host.groupTab ? .bottom : .vertical, Self.groupInset - Self.chipVerticalInset)
+                .padding(.vertical, Self.groupInset)
+                .background {
+                    // Give taps in the gaps an exact hit so iOS won't forward them to a nearby tag.
+                    Color.clear.contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(true)
+                }
         } else {
             LazyVStack(spacing: 0) { items }
                 .padding(host.groupTab ? EdgeInsets() : Self.rowInsets)
@@ -329,6 +351,7 @@ private struct IOSTagForm: View {
     @State private var error: String?
     @State private var deleting = false
     @State private var saving = false
+    @State private var renamedTag: String?
 
     init(host: NativeHost, item: TagSheet) {
         self.host = host
@@ -361,58 +384,67 @@ private struct IOSTagForm: View {
 
     var body: some View {
         NavigationStack {
-            IOSForm {
-                Section("名称") {
+            IOSGroupedSheetList(spacing: 16, topInset: 12) {
+                IOSGroupedSection(heading: "名称") {
                     HStack(spacing: 12) {
                         Button { choosingIcon = true } label: {
-                            TagFormGlyph(value: glyph, group: item.group, color: color)
-                                .frame(width: 44, height: 44)
-                                .background(host.appearance.control, in: RoundedRectangle(cornerRadius: host.appearance.corners.element))
+                            TagFormGlyph(value: glyph, group: item.group, color: color, iconSize: 16)
+                                .frame(width: 32, height: 32)
+                                .background(host.appearance.control, in: Circle())
+                                .contentShape(.interaction, Rectangle().inset(by: -6))
                         }
                         .buttonStyle(.plain).accessibilityLabel("更换图标").accessibilityValue(TagGlyphPicker.name(for: glyph))
                         TextField(item.group ? "群组名称" : "标签名称", text: $name)
                             .accessibilityLabel("名称").autocorrectionDisabled().textInputAutocapitalization(.never)
                     }
+                    .padding(8)
+                    .modifier(TagFormLayout.card)
                 }
-                Section("说明") {
+                IOSGroupedSection(heading: "说明") {
                     TextField("添加说明…", text: $details, axis: .vertical)
-                        .lineLimit(2...5).accessibilityLabel("说明")
+                        .accessibilityLabel("说明")
+                        .tagFormRow()
+                        .modifier(TagFormLayout.card)
                 }
-                Section {
+                VStack(spacing: 0) {
                     NavigationLink {
                         TagMembershipPicker(appearance: host.appearance, title: membershipTitle, choices: choices, group: item.group, selected: $members)
                     } label: {
-                        let selectedNames = choices.filter { members.contains($0.id) }.map(\.title)
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(membershipTitle)
-                                Spacer()
-                                Text("\(members.count)").monospacedDigit().foregroundStyle(host.appearance.secondaryText)
-                            }
-                            if !selectedNames.isEmpty {
-                                Text(selectedNames.joined(separator: "、"))
-                                    .foregroundStyle(host.appearance.secondaryText).lineLimit(2)
-                            }
-                        }
+                        HStack(spacing: 4) {
+                            Text(membershipTitle)
+                            Spacer()
+                            Text("\(members.count)").monospacedDigit().foregroundStyle(host.appearance.controlText)
+                            Image(systemName: "chevron.forward").font(.footnote.weight(.semibold))
+                                .foregroundStyle(host.appearance.controlText).accessibilityHidden(true)
+                        }.tagFormRow()
                     }
+                    .accessibilityLabel(membershipTitle)
+                    .accessibilityValue(item.group ? "\(members.count) 个标签" : "\(members.count) 个群组")
                     .accessibilityIdentifier("tag-form-membership")
                     if item.group {
-                        Picker("群组颜色", selection: $color) {
-                            ForEach(TagFormGlyph.colors, id: \.0) { key, title in
-                                Label { Text(title) } icon: {
-                                    Circle().fill(IOSAppearance.tagColor(key)).frame(width: 12, height: 12)
-                                }.tag(key)
-                            }
+                        IOSChoiceMenuRow(title: "群组颜色", options: TagFormGlyph.colors, selection: $color,
+                                         minimumHeight: TagFormLayout.minimumRowHeight) {
+                            Text("群组颜色").foregroundStyle(host.appearance.primaryText)
+                                .padding(.vertical, 8)
                         }
+                        .accessibilityIdentifier("tag-form-color")
+                        .overlay(alignment: .top) { IOSGroupedDivider() }
                     }
                 }
+                .buttonStyle(IOSRowHighlightStyle(radius: 0))
+                .modifier(TagFormLayout.card)
                 if let error { Text(error).foregroundStyle(host.appearance.errorText).accessibilityAddTraits(.updatesFrequently) }
                 if item.key != nil {
-                    Section {
-                        Button(item.group ? "删除群组" : "删除标签", role: .destructive) { deleting = true }
+                    Button(role: .destructive) { deleting = true } label: {
+                        Text(item.group ? "删除群组" : "删除标签").foregroundStyle(host.appearance.errorText)
+                            .tagFormRow()
                     }
+                    .buttonStyle(IOSRowHighlightStyle(radius: 0))
+                    .modifier(TagFormLayout.card)
                 }
             }
+            .modifier(IOSProductText())
+            .foregroundStyle(host.appearance.primaryText)
             .disabled(saving).scrollDismissesKeyboard(.interactively)
             .navigationTitle(item.group ? (item.key == nil ? "新建标签群组" : "编辑标签群组") : (item.key == nil ? "新建标签" : "编辑标签"))
             .navigationBarTitleDisplayMode(.inline)
@@ -460,8 +492,10 @@ private struct IOSTagForm: View {
         Task {
             defer { saving = false }
             do {
-                if !item.group, let source = item.key, delete || source != key.lowercased() {
-                    try await host.changeTag(source, to: delete ? nil : key.lowercased())
+                if !item.group, let source = renamedTag ?? item.key, delete || source != key.lowercased() {
+                    let destination = delete ? nil : key.lowercased()
+                    try await host.changeTag(source, to: destination)
+                    renamedTag = destination
                     if delete {
                         dismiss()
                         return
@@ -496,20 +530,22 @@ private struct TagFormGlyph: View {
     let value: String
     let group: Bool
     let color: String
+    var iconSize: CGFloat = 20
     static let colors = [("default", "默认"), ("brown", "棕色"), ("orange", "橙色"), ("yellow", "黄色"),
                          ("green", "绿色"), ("blue", "蓝色"), ("purple", "紫色"), ("pink", "粉色"), ("red", "红色")]
+        .map { NativeAction(id: $0, title: $1, color: $0) }
 
     var body: some View {
         if value.isEmpty || value.hasPrefix("icon:") {
             let symbol = value.isEmpty ? (group ? "tag-folder" : "hash") : "tag-" + String(value.dropFirst(5))
-            NativeSidebarIcon(symbol: symbol, size: 20).foregroundStyle(IOSAppearance.tagColor(color))
+            NativeSidebarIcon(symbol: symbol, size: iconSize).foregroundStyle(IOSAppearance.tagColor(color))
         } else {
             Text(value).lineLimit(1)
         }
     }
 }
 
-private struct TagGlyphPicker: View {
+struct TagGlyphPicker: View {
     let appearance: IOSAppearance
     @Binding var value: String
     let group: Bool
@@ -517,6 +553,7 @@ private struct TagGlyphPicker: View {
     @Environment(\.dismiss) private var dismiss
     @State private var emoji: Bool
     @State private var query = ""
+    @FocusState private var searchFocused: Bool
     private static let icons = [
         ("note", "笔记"), ("file", "文件"), ("folder", "文件夹"), ("book", "书籍"),
         ("bookmark", "书签"), ("task", "任务"), ("check", "完成"), ("calendar", "日历"),
@@ -555,47 +592,60 @@ private struct TagGlyphPicker: View {
         self.color = color
         _emoji = State(initialValue: !value.wrappedValue.isEmpty && !value.wrappedValue.hasPrefix("icon:"))
     }
+    private var options: [(String, String)] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let custom = needle.count == 1 && needle.unicodeScalars.contains { $0.properties.isEmoji && $0.value > 127 || $0.value == 0xFE0F }
+        if emoji && custom { return [(needle, needle)] }
+        return (emoji ? Self.emojis : Self.icons).filter {
+            needle.isEmpty || $0.0.localizedCaseInsensitiveContains(needle) || $0.1.localizedCaseInsensitiveContains(needle)
+        }
+    }
+
     var body: some View {
-        IOSList {
-            Picker("图标类型", selection: $emoji) {
-                Text("图标").tag(false)
-                Text("Emoji").tag(true)
-            }.pickerStyle(.segmented)
-            Section {
-                let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-                let custom = needle.count == 1 && needle.unicodeScalars.contains { $0.properties.isEmoji && $0.value > 127 || $0.value == 0xFE0F }
-                var options: [(String, String)] {
-                    if emoji && custom { return [(needle, needle)] }
-                    return (emoji ? Self.emojis : Self.icons).filter {
-                        needle.isEmpty || $0.0.localizedCaseInsensitiveContains(needle) || $0.1.localizedCaseInsensitiveContains(needle)
-                    }
-                }
+        VStack(spacing: 0) {
+            IOSGroupedSearchField(query: $query, prompt: emoji ? "搜索或输入 Emoji" : "搜索图标", icon: "magnifyingglass",
+                                  focused: $searchFocused, identifier: "tag-glyph-search")
+                .padding(.top, 4)
+                .padding(.bottom, 8)
+            IOSGroupedSheetList(spacing: 12) {
+                IOSSegments(titles: ["图标", "Emoji"], selection: Binding(get: { emoji ? 1 : 0 }, set: { emoji = $0 == 1 }))
+                    .frame(height: IOSSegments.height)
                 if options.isEmpty {
                     IOSLibraryEmptyState(appearance: appearance, art: "EmptyLoupe", title: emoji ? "没有匹配的 Emoji" : "没有匹配的图标",
                                          detail: emoji ? "试试其他关键词，或直接输入 Emoji。" : "试试其他关键词。")
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 4)], spacing: 4) {
-                        ForEach(options, id: \.0) { key, label in
-                            let choice = emoji ? key : "icon:" + key
-                            Button {
-                                value = choice
-                                dismiss()
-                            } label: {
-                                TagFormGlyph(value: choice, group: group, color: color).frame(maxWidth: .infinity, minHeight: 44)
-                                    .background(value == choice ? appearance.controlSelected : .clear, in: RoundedRectangle(cornerRadius: appearance.corners.element))
-                                    .contentShape(Rectangle())
-                            }.buttonStyle(.plain).accessibilityLabel(label)
-                                .accessibilityAddTraits(value == choice ? .isSelected : [])
-                        }
-                    }
+                    grid.padding(8).modifier(IOSGroupedCard(singleLineHeight: 60))
                 }
+                Button { value = ""; dismiss() } label: {
+                    Text("恢复默认图标").foregroundStyle(appearance.primaryText).tagFormRow()
+                }
+                .buttonStyle(.plain)
+                .modifier(TagFormLayout.card)
             }
-            Button("恢复默认图标") { value = ""; dismiss() }
+            .scrollDismissesKeyboard(.interactively)
         }
-        .contentMargins(.horizontal, IOSLibraryView.pageMargin, for: .scrollContent)
+        .modifier(IOSProductText())
+        .background(appearance.background)
         .navigationTitle("选择图标").navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: emoji ? "搜索或输入 Emoji" : "搜索图标")
         .onChange(of: emoji) { query = "" }
+    }
+
+    private var grid: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 4)], spacing: 4) {
+            ForEach(options, id: \.0) { key, label in
+                let choice = emoji ? key : "icon:" + key
+                Button {
+                    value = choice
+                    dismiss()
+                } label: {
+                    Circle().fill(value == choice ? appearance.controlSelected.opacity(0.55) : .clear)
+                        .aspectRatio(1, contentMode: .fit)
+                        .overlay { TagFormGlyph(value: choice, group: group, color: color) }
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel(label)
+                    .accessibilityAddTraits(value == choice ? .isSelected : [])
+            }
+        }
     }
 }
 
@@ -606,36 +656,39 @@ private struct TagMembershipPicker: View {
     let group: Bool
     @Binding var selected: Set<String>
     @State private var query = ""
-    var body: some View {
-        IOSList {
-            let matching = choices.filter { query.isEmpty || IOSTag(name: $0.title, count: 0).matches(query) }
-            if matching.isEmpty {
-                IOSLibraryEmptyState(appearance: appearance, art: choices.isEmpty ? "EmptyDrawer" : "EmptyLoupe",
-                                     title: choices.isEmpty ? (group ? "还没有标签" : "还没有标签群组") : "没有匹配结果",
-                                     detail: choices.isEmpty ? (group ? "先在标签页新建标签。" : "先在标签页新建群组。") : "试试其他关键词。")
-            }
-            ForEach(matching) { choice in
-                let checked = selected.contains(choice.id)
-                Button {
-                    if checked { selected.remove(choice.id) } else { selected.insert(choice.id) }
-                } label: {
-                    HStack(spacing: 10) {
-                        if let emoji = choice.emoji { Text(emoji) }
-                        else {
-                            NativeSidebarIcon(symbol: choice.icon == "hash" ? "hash" : "tag-" + (choice.icon ?? "folder"), size: 18)
-                                .foregroundStyle(IOSAppearance.tagColor(choice.color))
-                        }
-                        Text(choice.title)
-                        Spacer()
-                        if checked { Image(systemName: "checkmark") }
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel(choice.title)
-                    .accessibilityAddTraits(checked ? .isSelected : [])
-            }
+    @FocusState private var searchFocused: Bool
+
+    private var matching: [NativeAction] {
+        choices.filter { query.isEmpty || IOSTag(name: $0.title, count: 0).matches(query) }.map { choice in
+            var option = choice
+            option.selected = selected.contains(choice.id)
+            return option
         }
-        .contentMargins(.horizontal, IOSLibraryView.pageMargin, for: .scrollContent)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            IOSGroupedSearchField(query: $query, prompt: group ? "搜索标签" : "搜索群组", icon: "magnifyingglass",
+                                  focused: $searchFocused, identifier: "tag-membership-search")
+                .padding(.top, 4)
+                .padding(.bottom, 8)
+            IOSGroupedSheetList {
+                let options = matching
+                if options.isEmpty {
+                    IOSLibraryEmptyState(appearance: appearance, art: choices.isEmpty ? "EmptyDrawer" : "EmptyLoupe",
+                                         title: choices.isEmpty ? (group ? "还没有标签" : "还没有标签群组") : "没有匹配结果",
+                                         detail: choices.isEmpty ? (group ? "先在标签页新建标签。" : "先在标签页新建群组。") : "试试其他关键词。")
+                } else {
+                    IOSChoiceRows(items: options, identifierPrefix: "tag-member-") { choice in
+                        if selected.contains(choice.id) { selected.remove(choice.id) } else { selected.insert(choice.id) }
+                    }
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .modifier(IOSProductText())
+        .background(appearance.background)
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: group ? "搜索标签" : "搜索群组")
     }
 }
 
@@ -717,12 +770,8 @@ extension NativeHost {
         }
         guard self.vault === vault else { throw VaultError(code: "VAULT_CHANGED", message: "笔记库已切换。") }
         try await changePreferences { prefs in
-            func renamed(_ names: [String]) -> [String] {
-                var seen = Set<String>()
-                return names.compactMap { $0 == source ? destination : $0 }.filter { seen.insert($0).inserted }
-            }
-            prefs.pinned = renamed(prefs.pinned)
-            for i in prefs.groups.indices { prefs.groups[i].tags = renamed(prefs.groups[i].tags) }
+            prefs.pinned = replacingTag(source, with: destination, in: prefs.pinned)
+            for i in prefs.groups.indices { prefs.groups[i].tags = replacingTag(source, with: destination, in: prefs.groups[i].tags) }
             let label = prefs.labels.removeValue(forKey: source)
             let icon = prefs.icons.removeValue(forKey: source)
             if let destination {
@@ -736,5 +785,11 @@ extension NativeHost {
             if let destination { setTagColor(color, for: destination) }
         }
         tagChangeAttempts[key] = nil
+        updateTagSelection(source, to: destination)
     }
+}
+
+func replacingTag(_ source: String, with destination: String?, in names: [String]) -> [String] {
+    var seen = Set<String>()
+    return names.compactMap { $0 == source ? destination : $0 }.filter { seen.insert($0).inserted }
 }

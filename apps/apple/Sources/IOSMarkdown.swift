@@ -6,10 +6,8 @@ private struct ReadingText: UIViewRepresentable {
     let value: AttributedString
     let tags: [EditableInlineTag]
     let colors: [String: String]
-    let weight: UIFont.Weight
-    let foreground: UIColor
-    let size: CGFloat
-    let paragraphGap: CGFloat
+    let font: UIFont
+    let appearance: IOSAppearance
     @Environment(\.openURL) private var openURL
 
     func makeCoordinator() -> Coordinator { Coordinator(openURL: openURL) }
@@ -27,24 +25,18 @@ private struct ReadingText: UIViewRepresentable {
         context.coordinator.openURL = openURL
         view.textContainer.lineFragmentPadding = tags.isEmpty ? 0 : 4
         let result = NSMutableAttributedString(attributedString: NSAttributedString(value))
-        let font = UIFont.systemFont(ofSize: size, weight: weight)
-        let paragraph = IOSTypography.paragraph(for: font, paragraphGap: paragraphGap)
         let whole = NSRange(location: 0, length: result.length)
-        result.addAttributes([.font: font, .foregroundColor: foreground, .paragraphStyle: paragraph,
-                              .baselineOffset: (paragraph.minimumLineHeight - font.lineHeight) / 2], range: whole)
+        result.addAttributes(appearance.bodyTextAttributes(for: font), range: whole)
+        result.addAttribute(.foregroundColor, value: appearance.foreground.text, range: whole)
         var offset = 0
         for run in value.runs {
             let length = String(value[run.range].characters).utf16.count
             let range = NSRange(location: offset, length: length)
             offset += length
             guard let intent = run.inlinePresentationIntent else { continue }
-            let runWeight: UIFont.Weight = intent.contains(.stronglyEmphasized) ? .bold : weight
-            var face = intent.contains(.code) ? UIFont.monospacedSystemFont(ofSize: size, weight: runWeight)
-                                               : UIFont.systemFont(ofSize: size, weight: runWeight)
-            if intent.contains(.emphasized),
-               let italic = face.fontDescriptor.withSymbolicTraits(face.fontDescriptor.symbolicTraits.union(.traitItalic)) {
-                face = UIFont(descriptor: italic, size: size)
-            }
+            let face = IOSTypography.emphasizing(
+                intent.contains(.code) ? .monospacedSystemFont(ofSize: font.pointSize, weight: .regular) : font,
+                bold: intent.contains(.stronglyEmphasized), italic: intent.contains(.emphasized))
             result.addAttribute(.font, value: face, range: range)
             if intent.contains(.strikethrough) { result.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range) }
         }
@@ -72,6 +64,7 @@ private struct ReadingText: UIViewRepresentable {
 }
 
 struct IOSMarkdown: View {
+    @Environment(\.iosAppearance) private var appearance
     let host: NativeHost
     let source, path: String
     var intrinsicImages = false
@@ -81,9 +74,7 @@ struct IOSMarkdown: View {
     @State private var folded: Set<Int> = []
     @State private var fullImage: ReadingImage?
     private struct ReadingImage: Identifiable { let id: String }
-    private var paragraphGap: CGFloat {
-        IOSTypography.paragraphGap(forFontSize: size, flow: Double(host.appearance["flow"]) ?? 16)
-    }
+    private var paragraphGap: CGFloat { IOSTypography.paragraphGap * size / IOSTypography.fontSize }
     private func visible(_ blocks: [ReadingBlock]) -> [ReadingBlock] {
         var hiddenBelow: Int?
         var visible: [ReadingBlock] = []
@@ -157,7 +148,7 @@ struct IOSMarkdown: View {
         }
     }
     @ViewBuilder private func readingText(
-        _ value: AttributedString, weight: UIFont.Weight = .regular, paragraphGap: CGFloat? = nil
+        _ value: AttributedString, weight: UIFont.Weight = .regular, body: Bool = false
     ) -> some View {
         let plain = String(value.characters)
         let tags = editableInlineTags(in: plain).filter { $0.name != nil }
@@ -167,13 +158,13 @@ struct IOSMarkdown: View {
                   let end = AttributedString.Index(range.upperBound, within: value) else { return false }
             return value[start..<end].runs.allSatisfy { $0.link == nil && $0.inlinePresentationIntent?.contains(.code) != true }
         }
-        if visibleTags.isEmpty && paragraphGap == nil {
+        if visibleTags.isEmpty && !body {
             Text(value).foregroundStyle(host.appearance.primaryText)
                 .fontWeight(weight == .bold ? .bold : weight == .semibold ? .semibold : .regular)
         } else {
             ReadingText(value: value, tags: visibleTags, colors: host.tagColors,
-                        weight: weight, foreground: host.appearance.foreground.text,
-                        size: size, paragraphGap: paragraphGap ?? 0)
+                        font: IOSTypography.noteFont(appearance["bodyFont"], size: size, weight: weight),
+                        appearance: appearance)
         }
     }
 
@@ -217,7 +208,7 @@ struct IOSMarkdown: View {
                 if block.quoted { Rectangle().fill(Color.iosDivider).frame(width: 3) }
                 if let marker = block.marker { Text(marker).foregroundStyle(host.appearance.secondaryText) }
                 VStack(alignment: .leading, spacing: 6) {
-                    if !block.text.characters.isEmpty { readingText(block.text, paragraphGap: paragraphGap) }
+                    if !block.text.characters.isEmpty { readingText(block.text, body: true) }
                     if showsImages && !block.images.isEmpty {
                         IOSNoteImages(host: host, path: path, images: block.images)
                     }

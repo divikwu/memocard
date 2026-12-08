@@ -74,6 +74,8 @@ struct CaptureTextInput: UIViewRepresentable {
     let input: CaptureTagInput
     let fontSize: CGFloat
     let textColor: UIColor
+    let prompt: String?
+    let promptColor: UIColor
     let tagColors: [String: String]
     let enabled: Bool
 
@@ -91,10 +93,16 @@ struct CaptureTextInput: UIViewRepresentable {
     func updateUIView(_ view: CaptureTextView, context: Context) {
         view.onEdit = { text = $0 }
         view.isEditable = enabled
-        guard view.markedTextRange == nil else { return }
-        let changed = view.text != text
-        if changed { view.text = text }
-        view.updateStyle(size: fontSize, color: textColor, tags: tagColors, force: changed)
+        if view.markedTextRange == nil {
+            let changed = view.text != text
+            if changed { view.text = text }
+            view.updateStyle(size: fontSize, color: textColor, tags: tagColors, force: changed)
+        }
+        view.placeholder = prompt.map { prompt in
+            var attributes = view.typingAttributes
+            attributes[.foregroundColor] = promptColor
+            return NSAttributedString(string: prompt, attributes: attributes)
+        }
     }
 }
 
@@ -103,7 +111,7 @@ struct CaptureTextInput: UIViewRepresentable {
     @Previewable @State var text = "#topic1\n#topic0 "
     @Previewable @State var input = CaptureTagInput()
     CaptureTextInput(text: $text, input: input, fontSize: IOSTypography.fontSize,
-                     textColor: .label, tagColors: [:], enabled: true)
+                     textColor: .label, prompt: nil, promptColor: .secondaryLabel, tagColors: [:], enabled: true)
         .frame(width: 378, height: CaptureTextView.fourLineHeight(forFontSize: IOSTypography.fontSize) + 16)
         .background(Color(uiColor: .systemBackground))
 }
@@ -139,11 +147,12 @@ final class InlineTagLayoutManager: NSLayoutManager {
                 let last = source.rangeOfComposedCharacterSequence(at: NSMaxRange(span.range) - 1)
                 textStorage.addAttribute(.kern, value: padding, range: last)
                 if let font = textStorage.attribute(.font, at: start, effectiveRange: nil) as? UIFont {
-                    let height = IOSTypography.height(forFontSize: font.pointSize)
+                    let lineHeight = (textStorage.attribute(.paragraphStyle, at: start, effectiveRange: nil) as? NSParagraphStyle)?.minimumLineHeight
+                        ?? IOSTypography.height(forFontSize: font.pointSize)
                     let label = NSAttributedString(string: source.substring(with: span.range), attributes: [.font: font])
                     let center = IOSTypography.glyphInkCenter(label)
                     // TextKit places a fixed-height line's baseline one descent above its bottom.
-                    textStorage.addAttribute(.baselineOffset, value: height / 2 + font.descender - center, range: span.range)
+                    textStorage.addAttribute(.baselineOffset, value: lineHeight / 2 + font.descender - center, range: span.range)
                 }
                 textStorage.addAttribute(.foregroundColor, value: UIColor(IOSAppearance.tagColor(key)), range: span.range)
                 textStorage.addAttribute(InlineTagLayoutManager.tagFill, value: UIColor(IOSAppearance.tagFill(key)), range: span.range)
@@ -173,7 +182,9 @@ final class InlineTagLayoutManager: NSLayoutManager {
                 storage.enumerateAttribute(Self.tagFill, in: lineText) { value, range, _ in
                     guard let fill = value as? UIColor,
                           let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? UIFont else { return }
-                    let height = IOSTypography.height(forFontSize: font.pointSize)
+                    let nominalHeight = IOSTypography.height(forFontSize: font.pointSize)
+                    let lineHeight = (storage.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle)?.minimumLineHeight ?? nominalHeight
+                    let height = min(nominalHeight, lineHeight)
                     let glyphs = self.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
                     let content = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: range))
                     // The trailing kern reserves space in TextKit and is outside the label's content width.
@@ -184,7 +195,7 @@ final class InlineTagLayoutManager: NSLayoutManager {
                     guard !bounds.isNull else { return }
                     let padding = self.horizontalPadding
                     // TextKit includes interline spacing below the text in its enclosing rect.
-                    let pill = CGRect(x: origin.x + bounds.minX - padding, y: origin.y + bounds.minY,
+                    let pill = CGRect(x: origin.x + bounds.minX - padding, y: origin.y + bounds.minY + (lineHeight - height) / 2,
                                       width: content.size().width + 2 * padding, height: height)
                     fill.setFill()
                     UIBezierPath(roundedRect: pill, cornerRadius: height / 2).fill()
@@ -244,6 +255,9 @@ final class CaptureTextView: InlineTagTextView, UITextViewDelegate {
 
     fileprivate weak var input: CaptureTagInput?
     var onEdit: ((String) -> Void)?
+    fileprivate var placeholder: NSAttributedString? {
+        didSet { if placeholder != oldValue { setNeedsDisplay() } }
+    }
     private var initiallyFocused = false
     private var spans: [EditableInlineTag] = []
     private var styledText: String?
@@ -255,9 +269,19 @@ final class CaptureTextView: InlineTagTextView, UITextViewDelegate {
     init(input: CaptureTagInput) {
         super.init()
         self.input = input
+        // Anchor the drawn prompt while the floating panel animates between sizes.
+        contentMode = .topLeft
+        layer.needsDisplayOnBoundsChange = true
     }
 
     required init?(coder: NSCoder) { nil }
+
+    override func draw(_ rect: CGRect) {
+        super.draw(rect)
+        guard let placeholder, !hasText else { return }
+        placeholder.draw(with: bounds.inset(by: textContainerInset),
+                         options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+    }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -387,6 +411,7 @@ private func suggestionTitle(_ name: String, matching query: String, font: UIFon
 struct InlineTagSuggestions: View {
     @Environment(\.iosAppearance) private var theme
     @ScaledMetric(relativeTo: .body) private var fontSize = IOSTypography.fontSize
+    let host: NativeHost
     let identifier: String
     let choose: (String) -> Void
     let dismiss: () -> Void
@@ -398,25 +423,26 @@ struct InlineTagSuggestions: View {
     let toolbarHeight: CGFloat
 
     var body: some View {
-        let names = tags.compactMap { tag -> (IOSTag, Int)? in
+        let actions = tags.compactMap { tag -> (IOSTag, Int)? in
             if query.isEmpty { return (tag, 0) }
             return tag.searchRank(query, includeLatinAliases: true).map { (tag, $0) }
         }.sorted { lhs, rhs in
             if lhs.1 != rhs.1 { return lhs.1 < rhs.1 }
             if lhs.0.count != rhs.0.count { return lhs.0.count > rhs.0.count }
             return lhs.0.name < rhs.0.name
-        }.map { $0.0.name }
-        if !names.isEmpty {
+        }.map { host.tagAction($0.0.name) }
+        if !actions.isEmpty {
             let font = UIFont.systemFont(ofSize: fontSize)
             let maximumWidth = min(size.width, 320)
             let rowHeight = max(36, IOSTypography.height(forFontSize: fontSize) + 12)
-            let singleMatch = names.count == 1
+            let singleMatch = actions.count == 1
             let minimumWidth = singleMatch ? rowHeight + 8 : 44
-            let width = names.reduce(min(maximumWidth, minimumWidth)) { width, name in
+            let width = actions.reduce(min(maximumWidth, minimumWidth)) { width, action in
                 guard width < maximumWidth else { return width }
-                return min(maximumWidth, max(width, ceil(suggestionTitle(name, matching: query, font: font).size().width) + 32))
+                let titleWidth = ceil(suggestionTitle(action.title, matching: query, font: font).size().width)
+                return min(maximumWidth, max(width, 16 + ceil(font.lineHeight) + 8 + titleWidth + 16))
             }
-            let idealHeight = CGFloat(min(8, names.count)) * rowHeight + 8
+            let idealHeight = CGFloat(min(8, actions.count)) * rowHeight + 8
             let above = max(0, caret.minY - 4)
             let below = max(0, size.height - toolbarHeight - caret.maxY - 4)
             let useAbove = above >= idealHeight || above >= below
@@ -429,8 +455,8 @@ struct InlineTagSuggestions: View {
                 ZStack(alignment: .topLeading) {
                     Color.clear.frame(height: max(0, cardTop)).contentShape(Rectangle())
                         .onTapGesture(perform: dismiss).accessibilityHidden(true)
-                    CaptureTagTable(identifier: identifier, names: names, query: query, rowHeight: rowHeight, font: font,
-                                    textColor: theme.foreground.text, selectionColor: theme.controlSelected, choose: choose)
+                    CaptureTagTable(identifier: identifier, actions: actions, query: query, rowHeight: rowHeight, font: font,
+                                    theme: theme, tagColors: host.tagColors, choose: choose)
                         .frame(width: width, height: height)
                         .clipShape(shape)
                         .background {
@@ -450,12 +476,12 @@ struct InlineTagSuggestions: View {
 
 private struct CaptureTagTable: UIViewRepresentable {
     let identifier: String
-    let names: [String]
+    let actions: [NativeAction]
     let query: String
     let rowHeight: CGFloat
     let font: UIFont
-    let textColor: UIColor
-    let selectionColor: Color
+    let theme: IOSAppearance
+    let tagColors: [String: String]
     let choose: (String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -478,8 +504,8 @@ private struct CaptureTagTable: UIViewRepresentable {
         let previous = context.coordinator.parent
         context.coordinator.parent = self
         if table.rowHeight != rowHeight { table.rowHeight = rowHeight }
-        if previous.names != names || previous.query != query || previous.font != font || previous.textColor != textColor
-            || previous.selectionColor != selectionColor || previous.rowHeight != rowHeight {
+        if previous.actions != actions || previous.query != query || previous.font != font || previous.theme != theme
+            || previous.tagColors != tagColors || previous.rowHeight != rowHeight {
             table.reloadData()
             table.setContentOffset(CGPoint(x: 0, y: -table.contentInset.top), animated: false)
         }
@@ -489,22 +515,26 @@ private struct CaptureTagTable: UIViewRepresentable {
         var parent: CaptureTagTable
         init(_ parent: CaptureTagTable) { self.parent = parent }
 
-        func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { parent.names.count }
+        func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { parent.actions.count }
         func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
             let cell = tableView.dequeueReusableCell(withIdentifier: "tag", for: indexPath)
-            let name = parent.names[indexPath.row]
-            var content = cell.defaultContentConfiguration()
-            content.attributedText = suggestionTitle(name, matching: parent.query, font: parent.font)
-            content.textProperties.font = parent.font
-            content.textProperties.adjustsFontForContentSizeCategory = false
-            content.textProperties.color = parent.textColor
-            content.textProperties.numberOfLines = 1
-            content.textProperties.lineBreakMode = .byTruncatingTail
-            content.axesPreservingSuperviewLayoutMargins = []
-            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
-            cell.contentConfiguration = content
-            let color = UIColor(parent.selectionColor)
-            let hintColor = UIColor(parent.selectionColor.opacity(0.5))
+            let action = parent.actions[indexPath.row]
+            let font = parent.font
+            let title = AttributedString(suggestionTitle(action.title, matching: parent.query, font: font))
+            let theme = parent.theme
+            let iconColor = parent.tagColors[action.title].map { IOSAppearance.tagColor($0) } ?? theme.secondaryIcon
+            cell.contentConfiguration = UIHostingConfiguration {
+                HStack(spacing: 8) {
+                    IOSTagIcon(action: action, color: iconColor, size: font.pointSize)
+                        .lineLimit(1).frame(width: ceil(font.lineHeight))
+                    Text(title).foregroundStyle(theme.primaryText).lineLimit(1)
+                }
+                .font(Font(font))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .margins(.horizontal, 16).margins(.vertical, 0)
+            let color = UIColor(theme.controlSelected)
+            let hintColor = UIColor(theme.controlSelected.opacity(0.5))
             let radius = parent.rowHeight / 2
             cell.configurationUpdateHandler = { cell, state in
                 var background = UIBackgroundConfiguration.clear()
@@ -514,12 +544,12 @@ private struct CaptureTagTable: UIViewRepresentable {
                 cell.backgroundConfiguration = background
             }
             cell.accessibilityTraits = .button
-            cell.accessibilityLabel = name
+            cell.accessibilityLabel = action.title
             cell.isAccessibilityElement = true
             return cell
         }
         func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-            parent.choose(parent.names[indexPath.row])
+            parent.choose(parent.actions[indexPath.row].title)
         }
     }
 }

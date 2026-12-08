@@ -576,13 +576,21 @@ struct IOSLinkComposer: View {
     var body: some View {
         NavigationStack {
             IOSForm {
-                Picker("链接类型", selection: $wiki) {
-                    Text("网页链接").tag(false)
-                    Text("链接到笔记").tag(true)
-                }.pickerStyle(.segmented)
-                if wiki {
-                    TextField("搜索当前笔记库", text: $query)
-                    Section(query.isEmpty ? "最近笔记" : "搜索结果") {
+                IOSFormSection {
+                    Picker("链接类型", selection: $wiki) {
+                        Text("网页链接").tag(false)
+                        Text("链接到笔记").tag(true)
+                    }.pickerStyle(.segmented).iosFormRow(verticalPadding: 4)
+                    IOSGroupedDivider()
+                    if wiki {
+                        TextField("搜索当前笔记库", text: $query).iosFormRow()
+                    } else {
+                        TextField("https://", text: $target).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .accessibilityLabel("网页地址").iosFormRow()
+                    }
+                }
+                if wiki && (!notes.isEmpty || error != nil || !query.isEmpty) {
+                    IOSFormSection(heading: query.isEmpty ? "最近笔记" : "搜索结果") {
                         ForEach(notes) { note in
                             Button {
                                 target = note.relativePath
@@ -597,18 +605,28 @@ struct IOSLinkComposer: View {
                                     if target == note.relativePath { Image(systemName: "checkmark") }
                                 }
                             }
+                            .buttonStyle(IOSFormActionStyle())
+                            .overlay(alignment: .top) { if note.id != notes.first?.id { IOSGroupedDivider() } }
                             .accessibilityAddTraits(target == note.relativePath ? .isSelected : [])
                         }
-                        if let error { Text(error) }
-                        else if notes.isEmpty && !query.isEmpty { Text("没有匹配的笔记") }
+                        if let error { Text(error).iosFormRow() }
+                        else if notes.isEmpty && !query.isEmpty { Text("没有匹配的笔记").iosFormRow() }
                     }
-                    if !target.isEmpty { LabeledContent("目标笔记", value: target) }
-                } else {
-                    TextField("https://", text: $target).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .accessibilityLabel("网页地址")
                 }
-                if !label.isEmpty { LabeledContent("显示文字", value: label) }
-                if existing { Button("移除链接", role: .destructive) { remove(); dismiss() } }
+                if wiki && !target.isEmpty || !label.isEmpty {
+                    IOSFormSection {
+                        if wiki && !target.isEmpty { LabeledContent("目标笔记", value: target).iosFormRow() }
+                        if !label.isEmpty {
+                            if wiki && !target.isEmpty { IOSGroupedDivider() }
+                            LabeledContent("显示文字", value: label).iosFormRow()
+                        }
+                    }
+                }
+                if existing {
+                    IOSFormSection {
+                        Button("移除链接", role: .destructive) { remove(); dismiss() }.buttonStyle(IOSFormActionStyle())
+                    }
+                }
             }
             .navigationTitle("编辑链接")
             .navigationBarTitleDisplayMode(.inline)

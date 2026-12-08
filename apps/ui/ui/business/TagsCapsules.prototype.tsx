@@ -1,8 +1,6 @@
 // PROTOTYPE: compare tag layouts via ?variant=A|B|C|D|E. E flattens every level.
 // Uses representative labels from the current UI; no real vault requests or mutations.
 import { useEffect, useState, type ReactNode } from "react";
-import { HugeiconsIcon } from "@hugeicons/react";
-import PinIcon from "@hugeicons/core-free-icons/PinIcon";
 import { Button } from "../components/button";
 import { Input } from "../components/input";
 import { SidebarIcon } from "./sidebar-icons";
@@ -31,7 +29,6 @@ export function TagsCapsulesPrototype() {
   const [variant, setVariant] = useState<Variant>(initial === "B" || initial === "C" || initial === "D" || initial === "E" ? initial : "A");
   const [query, setQuery] = useState("");
   const [path, setPath] = useState("");
-  const [pinned, setPinned] = useState(["area/work/uxd", "area/ai"]);
   const [closed, setClosed] = useState<string[]>([]);
   const [opened, setOpened] = useState<string[]>(() => roots.filter(root => tags.some(item => item.path.startsWith(root.path + "/"))).map(root => root.path));
   const [selected, setSelected] = useState("");
@@ -59,7 +56,6 @@ export function TagsCapsulesPrototype() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
-  const pin = (path: string) => setPinned(current => current.includes(path) ? current.filter(item => item !== path) : [...current, path]);
   const toggleInline = (path: string) => {
     if (needle) {
       setQuery("");
@@ -78,7 +74,6 @@ export function TagsCapsulesPrototype() {
       <span className="tag-demo-count">{item.count}</span>
     </Button>
     {variant === "A" && tags.some(child => child.path.startsWith(item.path + "/")) && <Button variant="ghost" size="icon-xs" className="tag-demo-descend" aria-label={`进入子标签 ${item.path}`} onClick={() => navigate(item.path)}><SidebarIcon name="right" /></Button>}
-    {variant !== "B" && variant !== "E" && <Button variant="ghost" size="icon-xs" className="tag-demo-pin" aria-label={`${pinned.includes(item.path) ? "取消置顶" : "置顶"} ${item.path}`} aria-pressed={pinned.includes(item.path)} onClick={() => pin(item.path)}><HugeiconsIcon icon={PinIcon} fill={pinned.includes(item.path) ? "currentColor" : "none"} aria-hidden="true" /></Button>}
   </div>;
   };
   const tree = (items: Tag[], parent?: string): ReactNode => <ul className="tag-demo-inline-level" id={parent ? `tag-demo-inline-${encodeURIComponent(parent)}` : undefined}>
@@ -103,20 +98,19 @@ export function TagsCapsulesPrototype() {
     {sidebar && <aside className="tag-demo-sidebar" aria-label="Demo 侧边栏">
       <div className="tag-demo-brand"><Button variant="ghost" size="icon" aria-label="收起侧边栏" onClick={() => setSidebar(false)}><img src="/favicon.png" alt="" /></Button><strong>MemoCard</strong></div>
       <nav aria-label="预览导航"><span><SidebarIcon name="search" />搜索</span><span><SidebarIcon name="add" />新建笔记</span><span><SidebarIcon name="home" />主页</span><span><SidebarIcon name="notebook" />所有笔记</span><span className="tag-demo-nav-current"><SidebarIcon name="hash" />标签</span></nav>
-      <p className="tag-demo-sidebar-label">置顶标签</p>{pinned.map(path => <Button key={path} variant="ghost" className="tag-demo-sidebar-tag" onClick={() => setSelected(path)}><span aria-hidden="true">{tags.find(item => item.path === path)?.icon || "#"}</span><span>{path}</span></Button>)}
       <p className="tag-demo-sidebar-label">标签</p>{roots.map(item => <Button key={item.path} variant="ghost" className="tag-demo-sidebar-tag" onClick={() => { if (variant === "A" && tags.some(child => child.path.startsWith(item.path + "/"))) navigate(item.path); else { setQuery(item.path); setSelected(""); } }}><SidebarIcon name="hash" />{item.path}</Button>)}
     </aside>}
     <main className={cn("tag-demo-main", variant === "B" && "tag-demo-main-alphabet")}>
       <header className="tag-demo-header">{!sidebar && <Button variant="ghost" size="icon" aria-label="展开侧边栏" onClick={() => setSidebar(true)}><img src="/favicon.png" alt="" className="size-8" /></Button>}<h1>标签</h1><span className="tag-demo-prototype-label">布局 Demo</span></header>
       {variant === "B" && <p className="tag-demo-alphabet-description">按字母浏览所有标签</p>}
       <div className="tag-demo-toolbar"><div className="tag-demo-search"><SidebarIcon name="search" /><Input aria-label="搜索标签" placeholder={(variant === "A" || variant === "D" || variant === "E") ? "搜索所有层级的标签" : "搜索标签"} value={query} onChange={event => setQuery(event.target.value)} />{query && <Button variant="ghost" size="icon-xs" aria-label="清空搜索" onClick={() => setQuery("")}><SidebarIcon name="close" /></Button>}</div>{variant === "A" ? <span className="tag-demo-total">共 {tags.length} 个标签</span> : variant === "D" && !needle ? <Button variant="outline" className="bg-surface dark:bg-surface" onClick={() => setOpened([])} disabled={!opened.length}>全部收起</Button> : variant === "C" && <Button variant="outline" className="bg-surface dark:bg-surface" onClick={() => setClosed(closed.length ? [] : parentGroups.map(item => item.path))} disabled={!!needle}>{closed.length ? "全部展开" : "全部收起"}</Button>}</div>
-      {needle ? <p className="tag-demo-meta">找到 {matches.length} 个标签</p> : variant !== "B" && variant !== "E" && <section className="tag-demo-pinned" aria-label="置顶标签"><div className="tag-demo-section-heading"><HugeiconsIcon icon={PinIcon} aria-hidden="true" /><h2>置顶标签</h2><span>{pinned.length}</span></div><div className="tag-demo-chips">{pinned.map(path => chip(tags.find(item => item.path === path)!, true))}{!pinned.length && <p className="tag-demo-meta">点击标签右侧的图钉，将常用标签放在这里。</p>}</div></section>}
+      {needle && <p className="tag-demo-meta">找到 {matches.length} 个标签</p>}
       {(variant === "C" || variant === "E") && <div className="tag-demo-section-heading tag-demo-all-heading"><h2>{needle ? "搜索结果" : "全部标签"}</h2><span>{matches.length}</span></div>}
       <div className={cn("tag-demo-directory", variant === "A" && "tag-demo-hierarchy", variant === "B" && "tag-demo-index", variant === "C" && "tag-demo-cards", variant === "D" && "tag-demo-inline", variant === "E" && "tag-demo-flat")}>
         {variant === "E" ? rootLetters.filter(initial => matches.some(item => rootLetter(item) === initial)).map(initial => <section key={initial} aria-labelledby={`tag-demo-flat-letter-${initial}`}><h2 id={`tag-demo-flat-letter-${initial}`} className="tag-demo-letter">{initial}</h2><div className="tag-demo-chips">{matches.filter(item => rootLetter(item) === initial).sort((a, b) => alphabetical.compare(a.path, b.path)).map(item => chip(item))}</div></section>) : variant === "D" ? needle ? <div className="tag-demo-chips">{matches.map(item => chip(item, true))}</div> : rootLetters.map(initial => <section key={initial} aria-labelledby={`tag-demo-root-letter-${initial}`}><h2 id={`tag-demo-root-letter-${initial}`} className="tag-demo-letter">{initial}</h2>{tree(roots.filter(item => letter(item) === initial).sort((a, b) => alphabetical.compare(a.path, b.path)))}</section>) : variant === "A" ? <><div className="tag-demo-directory-heading">{needle ? <h2>搜索结果</h2> : <nav aria-label="标签路径"><ol><li><Button variant="ghost" className="tag-demo-crumb" aria-current={!path ? "page" : undefined} onClick={() => navigate("")}>全部标签</Button></li>{pathParts.map((part, index) => <li key={index}><SidebarIcon name="right" /><Button variant="ghost" className="tag-demo-crumb" aria-current={index === pathParts.length - 1 ? "page" : undefined} onClick={() => navigate(pathParts.slice(0, index + 1).join("/"))}>{part}</Button></li>)}</ol></nav>}<span>{visible.length} 个标签</span></div><div className="tag-demo-chips">{visible.map(item => chip(item, !!needle))}</div></> : variant === "B" ? letters.map(initial => <section key={initial} aria-labelledby={`tag-demo-letter-${initial === "#" ? "other" : initial}`}><h2 id={`tag-demo-letter-${initial === "#" ? "other" : initial}`} className="tag-demo-letter">{initial}</h2><div className="tag-demo-chips">{matches.filter(item => letter(item) === initial).sort((a, b) => alphabetical.compare(tagName(a), tagName(b)) || alphabetical.compare(a.path, b.path)).map(item => chip(item))}</div></section>) : <>{parentGroups.map(group)}{looseTags.some(item => matches.includes(item)) && <section className="tag-demo-group"><h3 className="tag-demo-other-heading">其他标签</h3><div className="tag-demo-chips">{looseTags.filter(item => matches.includes(item)).map(item => chip(item))}</div></section>}</>}
         {!matches.length && <div className="tag-demo-empty"><p>没有找到相关标签</p><Button variant="outline" onClick={() => setQuery("")}>清空搜索</Button></div>}
       </div>
-      <p className="tag-demo-selection" role="status">{selected ? `已选择 ${selected} · ${tags.find(item => item.path === selected)?.count} 篇笔记` : (variant === "B" || variant === "E") ? "示例数据 · 点击标签可预览完整路径" : "示例数据 · 搜索、选择和置顶仅在此 Demo 内生效"}</p>
+      <p className="tag-demo-selection" role="status">{selected ? `已选择 ${selected} · ${tags.find(item => item.path === selected)?.count} 篇笔记` : "示例数据 · 点击标签可预览完整路径"}</p>
     </main>
     <div className="tag-demo-switcher" role="group" aria-label="切换 Demo 布局"><Button variant="ghost" size="icon-sm" aria-label="上一个布局" onClick={() => cycle(-1)}><SidebarIcon name="right" className="rotate-180" /></Button><span><small>DEMO {variants.indexOf(variant) + 1} / {variants.length}</small><strong>{labels[variant]}</strong></span><Button variant="ghost" size="icon-sm" aria-label="下一个布局" onClick={() => cycle(1)}><SidebarIcon name="right" /></Button></div>
   </div>;

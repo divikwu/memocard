@@ -74,7 +74,8 @@ it("mounts the native chrome from the default App and routes native navigation, 
   expect(document.querySelector(".web-app[data-native-chrome=true]")).not.toBeNull();
   expect(document.querySelector(".web-app-header")).toBeNull();
   expect(screen.queryByRole("button", { name: "搜索全部笔记" })).toBeNull();
-  send("chrome", "navigation"); send("navigation", "tag:设计");
+  send("chrome", "navigation"); send("navigation", "tags");
+  fireEvent.click(await screen.findByRole("button", { name: "查看标签 设计 的笔记" }));
   await screen.findByRole("button", { name: "打开 让设计语言走进真实页面" });
   await waitFor(() => expect(surface("chrome")?.title).toBe("# 设计"));
   expect(surface("navigation")?.presented).toBe(false);
@@ -130,7 +131,7 @@ it("applies and persists both interface themes independently of the native color
   await waitFor(() => expect(surface("settings")?.kind).toBe("settings"));
   expect(screen.queryByRole("combobox", { name: "界面主题" })).toBeNull();
   const fields = () => surface("settings")!.sections!.flatMap(section => section.fields ?? []);
-  expect(fields().find(field => field.id === "interfaceTheme")?.options?.map(choice => choice.title)).toEqual(["经典", "轻简"]);
+  expect(fields().find(field => field.id === "interfaceTheme")?.options?.map(choice => choice.title)).toEqual(["轻简", "经典"]);
   const root = document.querySelector<HTMLElement>(".web-app")!;
   send("settings", "theme", "dark");
   for (const id of ["classic", "minimal"]) {

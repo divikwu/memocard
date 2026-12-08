@@ -9,7 +9,7 @@ import { Card, CardContent } from "../components/card";
 import { ToggleGroup, ToggleGroupItem } from "../components/toggle-group";
 import { Switch } from "../components/switch";
 import { Label } from "../components/label";
-import { usePreviewFontStatus } from "../preview-mode";
+import { usePreviewFontStatus, usePreviewMode } from "../preview-mode";
 import { getPreviewRadius, PREVIEW_RADII } from "../preview-appearance";
 import { getPreviewFont } from "../preview-fonts";
 import { ChevronDownIcon } from "../icons";
@@ -76,6 +76,7 @@ function SettingsChoices<T extends string>({ label, options, selected, onChange,
 export function WebSettings({ state: s }: { state: AppViewState }) {
   const id = useId();
   const appearance = useWebAppearance();
+  const mode = usePreviewMode();
   const workspaceAppearance = useWorkspaceAppearance();
   const catalog = useAppearanceCatalog();
   const themeOptions = Object.entries(catalog.themes).map(([value, theme]) => ({ value, label: theme.label }));
@@ -124,7 +125,9 @@ export function WebSettings({ state: s }: { state: AppViewState }) {
         onChange={headingFont => appearance.onChange({ ...appearance.value, headingFont })} />
       <SettingsChoices label="正文字体" options={fontOptions} selected={fontPreset(appearance.value.bodyFont)} selectedRef={bodyFont}
         onChange={bodyFont => appearance.onChange({ ...appearance.value, headingFont: appearance.value.headingFont === "inherit" ? appearance.value.bodyFont : appearance.value.headingFont, bodyFont })} />
-      <WebSettingSelect id={field("palette")} label="强调色" value={appearance.value.palette} onValueChange={palette => appearance.onChange({ ...appearance.value, palette })} options={WEB_PALETTES} />
+      <WebSettingSelect id={field("palette")} label="主题色" value={appearance.value.palette} onValueChange={palette => appearance.onChange({ ...appearance.value, palette })} options={WEB_PALETTES}
+        renderOptionIcon={palette => <span aria-hidden="true" className="ui-theme ui-appearance-scope size-2.5 shrink-0 self-center rounded-full bg-(--color-accent)"
+          data-web-palette={palette} data-web-neutral={appearance.value.neutralPalette} data-ui-theme={mode} />} />
       <WebSettingSelect id={field("neutral")} label="中性色" value={appearance.value.neutralPalette} onValueChange={neutralPalette => appearance.onChange({ ...appearance.value, neutralPalette })} options={WEB_NEUTRALS} />
       <div className="web-setting-row"><Label htmlFor={field("small-text")}>小字号</Label>
         <Switch id={field("small-text")} checked={typography.value.size === "14"} onCheckedChange={checked => typography.save({ ...typography.value, size: checked ? "14" : "16" })} /></div>

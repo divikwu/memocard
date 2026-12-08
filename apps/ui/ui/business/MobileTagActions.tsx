@@ -5,8 +5,6 @@ import ArrowDown01Icon from "@hugeicons/core-free-icons/ArrowDown01Icon";
 import GridViewIcon from "@hugeicons/core-free-icons/GridViewIcon";
 import LeftToRightListBulletIcon from "@hugeicons/core-free-icons/LeftToRightListBulletIcon";
 import Edit02Icon from "@hugeicons/core-free-icons/Edit02Icon";
-import PinIcon from "@hugeicons/core-free-icons/PinIcon";
-import PinOffIcon from "@hugeicons/core-free-icons/PinOffIcon";
 import { useTagPreferences } from "../../src/hooks/use-tag-preferences";
 import { useCollectionLayout } from "../../src/hooks/use-collection-layout";
 import { Button } from "../components/button";
@@ -17,14 +15,12 @@ const TagEditor = recoverableLazy(() => import("./tag-navigation-editor").then(m
 export type MobileTagActionsProps = { tag?: string | null; title?: string; vaultId?: string | null; onRename: (from: string, to: string) => Promise<void> };
 
 export function MobileTagActions({ tag, title, vaultId, onRename }: MobileTagActionsProps) {
-  const { preferences, error, togglePinned, saveAppearance } = useTagPreferences(vaultId);
+  const { preferences, error, saveAppearance } = useTagPreferences(vaultId);
   const [layout, changeLayout] = useCollectionLayout();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
-  const [pinning, setPinning] = useState(false);
   const openingEditor = useRef<string | null>(null);
   const titleButton = useRef<HTMLButtonElement>(null);
-  const pinned = !!tag && preferences.pinned.includes(tag);
   return <>
     <DropdownMenu open={open} onOpenChange={setOpen} onOpenChangeComplete={next => {
       if (!next && openingEditor.current) { setEditing(openingEditor.current); openingEditor.current = null; }
@@ -36,7 +32,6 @@ export function MobileTagActions({ tag, title, vaultId, onRename }: MobileTagAct
           <DropdownMenuRadioItem value="list" closeOnSelect><HugeiconsIcon icon={LeftToRightListBulletIcon} strokeWidth={2} aria-hidden="true" />列表</DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
         {tag && <><DropdownMenuSeparator />
-          <DropdownMenuItem closeOnSelect={false} disabled={pinning} onSelect={async () => { if (pinning) return; setPinning(true); try { if (await togglePinned(tag)) setOpen(false); } finally { setPinning(false); } }}><HugeiconsIcon icon={pinned ? PinOffIcon : PinIcon} strokeWidth={2} aria-hidden="true" />{pinned ? "取消置顶" : "置顶标签"}</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => { openingEditor.current = tag; }}><HugeiconsIcon icon={Edit02Icon} strokeWidth={2} aria-hidden="true" />编辑名称／图标</DropdownMenuItem>
         </>}
         {error && <p role="alert" className="px-3 py-2 text-sm text-error">{error}</p>}

@@ -11,8 +11,10 @@ extension UIScrollView {
 enum IOSTypography {
     static let fontSize: CGFloat = 16
     static let lineHeight: CGFloat = 24
-    static let tagHorizontalPadding: CGFloat = 6
-    static let tagHorizontalSpacing: CGFloat = 6
+    static let bodyColumnWidth: CGFloat = 720
+    static let paragraphGap: CGFloat = 12
+    static let tagHorizontalPadding: CGFloat = 8
+    static let tagHorizontalSpacing: CGFloat = 4
     static let tagVerticalSpacing: CGFloat = 4
 
     static func height(forFontSize size: CGFloat) -> CGFloat { size * lineHeight / fontSize }
@@ -71,15 +73,11 @@ enum IOSTypography {
 
     static func tagLineSpacing(forFontSize size: CGFloat) -> CGFloat { tagVerticalSpacing * size / fontSize }
 
-    static func paragraphGap(forFontSize size: CGFloat, flow: Double) -> CGFloat { flow > 2 ? flow : size * flow }
-
-    static func paragraph(for font: UIFont, paragraphGap: CGFloat = 0) -> NSMutableParagraphStyle {
+    static func paragraph(for font: UIFont) -> NSMutableParagraphStyle {
         let style = NSMutableParagraphStyle()
         style.minimumLineHeight = height(forFontSize: font.pointSize)
         style.maximumLineHeight = style.minimumLineHeight
         style.lineSpacing = tagLineSpacing(forFontSize: font.pointSize)
-        // TextKit also inserts line spacing between paragraphs.
-        style.paragraphSpacing = max(0, paragraphGap - style.lineSpacing)
         return style
     }
 }
@@ -110,9 +108,10 @@ struct IOSProductText: ViewModifier {
 }
 
 struct IOSAppearance: Equatable {
-    static let typography = ["measure", "flow"]
+    static let minimalThemeTitle = "经典"
+    private static let typography = ["bodyMargin", "lineSpacing"]
     private static let choices: [(String, String, [(String, String)])] = [
-        ("interfaceTheme", "界面主题", [("minimal", "轻简"), ("classic", "经典")]),
+        ("interfaceTheme", "界面主题", [("minimal", minimalThemeTitle), ("classic", "轻简")]),
         ("theme", "颜色模式", [("light", "浅色"), ("dark", "深色"), ("system", "跟随系统")]),
         (
             "palette", "主题色",
@@ -122,15 +121,34 @@ struct IOSAppearance: Equatable {
             ]
         ),
         ("neutralPalette", "中性色", [("neutral", "中性灰"), ("slate", "冷灰")]),
-        ("radius", "圆角", [("8", "默认 · 8 pt"), ("0", "无圆角")]),
         ("headingFont", "标题字体", fonts), ("bodyFont", "正文字体", fonts),
-        ("measure", "行宽", [("45", "宽松"), ("37", "宽"), ("33", "适中"), ("28", "窄")]),
-        ("flow", "段落间距", [("16", "标准"), ("1", "随字号"), ("1.25", "1.25 倍字号"), ("2", "2 倍字号")]),
+        ("bodyMargin", "左右边距", [("12", "窄"), ("16", "标准"), ("24", "宽")]),
+        ("lineSpacing", "行距", [("compact", "紧凑"), ("standard", "标准"), ("loose", "宽松")]),
     ]
     static let fonts = [("system", "无衬线体"), ("serif", "衬线体"), ("mono", "等宽体")]
     private var values = UserDefaults.standard.dictionary(forKey: "ios.appearance") as? [String: String] ?? [:]
     subscript(_ key: String) -> String {
-        values[key] ?? Self.choices.first { $0.0 == key }?.2.first?.0 ?? ""
+        if let value = values[key] { return value }
+        switch key {
+        case "bodyMargin": return "16"
+        case "lineSpacing": return "standard"
+        default: return Self.choices.first { $0.0 == key }?.2.first?.0 ?? ""
+        }
+    }
+    var bodyMargin: CGFloat { CGFloat(Int(self["bodyMargin"]) ?? 16) }
+    var bodyLineHeight: CGFloat {
+        switch self["lineSpacing"] {
+        case "compact": 22
+        case "loose": 28
+        default: IOSTypography.lineHeight
+        }
+    }
+    func bodyTextAttributes(for font: UIFont) -> [NSAttributedString.Key: Any] {
+        let paragraph = NSMutableParagraphStyle()
+        let height = bodyLineHeight * font.pointSize / IOSTypography.fontSize
+        paragraph.minimumLineHeight = height
+        paragraph.maximumLineHeight = height
+        return [.font: font, .paragraphStyle: paragraph, .baselineOffset: (height - font.lineHeight) / 2]
     }
     func fields(typography: Bool) -> [NativeField] {
         Self.choices.filter { Self.typography.contains($0.0) == typography }.map { id, label, options in
@@ -139,23 +157,36 @@ struct IOSAppearance: Equatable {
                 options: options.map { NativeAction(id: $0.0, title: $0.1) })
         }
     }
+    func applyingNoteOverrides(_ overrides: [String: String]) -> Self {
+        var result = self
+        for (key, _, options) in Self.choices where key == "headingFont" || key == "bodyFont" || Self.typography.contains(key) {
+            if let value = overrides[key], options.contains(where: { $0.0 == value }) {
+                result.values[key] = value
+            }
+        }
+        return result
+    }
     mutating func change(_ key: String, _ value: String?) {
-        if key.hasPrefix("reset") {
-            for field in fields(typography: key == "resetTypography") { values.removeValue(forKey: field.id) }
+        values.removeValue(forKey: "measure")
+        values.removeValue(forKey: "flow")
+        if key == "resetAppearance" {
+            for field in fields(typography: false) { values.removeValue(forKey: field.id) }
         } else if let value {
             values[key] = value
         }
         UserDefaults.standard.set(values, forKey: "ios.appearance")
     }
-    var minimal: Bool { self["interfaceTheme"] == "minimal" }
+    private var prefersMinimal: Bool { self["interfaceTheme"] == "minimal" }
+    func usesMinimalTheme(in scheme: ColorScheme) -> Bool { scheme == .dark || prefersMinimal }
+    func listModuleInset(in scheme: ColorScheme) -> CGFloat { usesMinimalTheme(in: scheme) ? 8 : 0 }
     var corners: IOSCornerRadii {
-        let value = Double(self["radius"])
-        return IOSCornerRadii(element: CGFloat(value.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } ?? SidebarPreviewPalette.rowRadius))
+        IOSCornerRadii(element: CGFloat(SidebarPreviewPalette.rowRadius))
     }
     var foreground: IOSForegroundColors { self["neutralPalette"] == "slate" ? .slate : .neutral }
-    var accent: IOSAccentColors {
+    var accent: IOSAccentColors { accent(for: self["palette"]) }
+    func accent(for palette: String) -> IOSAccentColors {
         let neutral = self["neutralPalette"] == "slate" ? "mono-slate" : "mono-neutral"
-        return IOSAccentColors.palettes[self["palette"]] ?? IOSAccentColors.palettes[neutral]!
+        return IOSAccentColors.palettes[palette] ?? IOSAccentColors.palettes[neutral]!
     }
     var tint: Color { Color(uiColor: accent.text) }
     var primaryText: Color { Color(uiColor: foreground.text) }
@@ -167,7 +198,7 @@ struct IOSAppearance: Equatable {
 
     private var surfaces: IOSThemeSurfaces {
         let slate = self["neutralPalette"] == "slate"
-        if minimal { return slate ? .minimalSlate : .minimalNeutral }
+        if prefersMinimal { return slate ? .minimalSlate : .minimalNeutral }
         return slate ? .classicSlate : .classicNeutral
     }
     var background: Color { Color(uiColor: surfaces.background) }
@@ -177,6 +208,7 @@ struct IOSAppearance: Equatable {
     var control: Color { Color(uiColor: surfaces.control) }
     var controlSelected: Color { Color(uiColor: surfaces.controlSelected) }
     var muted: Color { Color(uiColor: surfaces.muted) }
+    static let groupedFill = paletteColor("grouped")!
     static let inlineCodeFill = paletteColor("tag-default-bg")!
     static let highlightFill = paletteColor("callout-yellow")!
     func calloutFill(_ key: String?) -> UIColor {
@@ -191,7 +223,7 @@ struct IOSAppearance: Equatable {
         return Self.paletteColor("tag-" + (key == "gray" ? "default" : key) + "-fg") ?? foreground.text
     }
     static func tagFill(_ key: String?) -> Color {
-        tagColor(key).opacity(0.08)
+        Color(uiColor: paletteColor("tag-\(key ?? "default")-bg") ?? paletteColor("tag-default-bg")!)
     }
     static func tagColor(_ key: String?) -> Color {
         Color(uiColor: paletteColor("tag-\(key ?? "default")-fg") ?? paletteColor("tag-default-fg")!)
@@ -232,6 +264,7 @@ struct IOSRowHighlightStyle: ButtonStyle {
 enum IOSGroupedList {
     static let rowInset: CGFloat = 16
     static let rowHeight: CGFloat = 52
+    static let formRowHeight: CGFloat = 48
     static let iconSize: CGFloat = 17
     static let iconColumn: CGFloat = 22
     static let labelSpacing: CGFloat = 12
@@ -256,25 +289,37 @@ struct IOSGroupedSection<Content: View>: View {
 }
 
 struct IOSGroupedCard: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.iosAppearance) private var theme
-    var capsule = false
+    @ScaledMetric(relativeTo: .body) private var lineHeight = IOSTypography.lineHeight
+    var singleLineHeight: CGFloat
+    var verticalPadding: CGFloat = 8
 
     func body(content: Content) -> some View {
-        let radius = theme.minimal ? theme.corners.card : theme.corners.card + theme.corners.element
-        content.background(theme.minimal ? theme.card : theme.muted)
-            .clipShape(capsule && theme.corners.element > 0
-                ? AnyShape(Capsule(style: .circular))
-                : AnyShape(RoundedRectangle(cornerRadius: radius, style: .continuous)))
+        content.background(colorScheme == .light && theme.usesMinimalTheme(in: colorScheme) ? theme.card : Color(uiColor: IOSAppearance.groupedFill))
+            .clipShape(Outline(singleLineHeight: max(singleLineHeight, lineHeight + 2 * verticalPadding)))
+    }
+
+    private struct Outline: Shape {
+        let singleLineHeight: CGFloat
+
+        func path(in rect: CGRect) -> Path {
+            if rect.height <= ceil(singleLineHeight) {
+                return Capsule(style: .circular).path(in: rect)
+            }
+            return RoundedRectangle(cornerRadius: 24, style: .continuous).path(in: rect)
+        }
     }
 }
 
 struct IOSGroupedDivider: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.iosAppearance) private var theme
     var leadingInset = IOSGroupedList.rowInset
 
     var body: some View {
         Group {
-            if theme.minimal {
+            if theme.usesMinimalTheme(in: colorScheme) {
                 IOSDivider()
                     .padding(.leading, leadingInset)
                     .padding(.trailing, IOSGroupedList.rowInset)
@@ -288,7 +333,44 @@ struct IOSGroupedDivider: View {
 
 struct IOSForm<Content: View>: View {
     @ViewBuilder let content: Content
-    var body: some View { Form { content.modifier(IOSProductText()).listRowSeparatorTint(.iosDivider) } }
+    var body: some View {
+        IOSGroupedSheetList(spacing: 16) { content }
+            .modifier(IOSProductText())
+            .scrollDismissesKeyboard(.interactively)
+    }
+}
+
+struct IOSFormSection<Content: View>: View {
+    var heading: String?
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        IOSGroupedSection(heading: heading) {
+            LazyVStack(alignment: .leading, spacing: 0) { content }
+                .modifier(IOSGroupedCard(singleLineHeight: IOSGroupedList.formRowHeight))
+        }
+    }
+}
+
+extension View {
+    func iosFormRow(verticalPadding: CGFloat = 8) -> some View {
+        padding(.vertical, verticalPadding)
+            .frame(maxWidth: .infinity, minHeight: IOSGroupedList.formRowHeight, alignment: .leading)
+            .padding(.horizontal, IOSGroupedList.rowInset)
+            .contentShape(Rectangle())
+    }
+}
+
+struct IOSFormActionStyle: ButtonStyle {
+    @Environment(\.iosAppearance) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.iosFormRow()
+            .foregroundStyle(configuration.role == .destructive ? theme.errorText : theme.primaryText)
+            .background(configuration.isPressed ? Color(uiColor: IOSSemanticColors.pressed) : .clear)
+            .opacity(isEnabled ? 1 : 0.45)
+    }
 }
 
 struct IOSList<Content: View>: View {
@@ -330,9 +412,7 @@ extension NativeHost {
                 NativeSection(
                     id: "appearance", title: "外观", actions: [NativeAction(id: "resetAppearance", title: "恢复默认外观")],
                     fields: appearance.fields(typography: false)),
-                NativeSection(
-                    id: "typography", title: "内容风格", actions: [NativeAction(id: "resetTypography", title: "恢复默认内容风格")],
-                    fields: appearance.fields(typography: true)),
+                NativeSection(id: "typography", title: "内容风格", fields: appearance.fields(typography: true)),
             ])
     }
 }

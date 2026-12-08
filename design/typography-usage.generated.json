@@ -1625,11 +1625,6 @@
           "value": "var(--font-size-sm)"
         },
         {
-          "source": "apps/ui/ui/business/tag-navigation.tsx",
-          "scope": "text-sm",
-          "value": "var(--font-size-sm)"
-        },
-        {
           "source": "apps/ui/ui/business/tag.css",
           "scope": ".rich-inline-tag, .note-tag-pill",
           "value": "var(--font-size-sm)"
@@ -2123,11 +2118,6 @@
         },
         {
           "source": "apps/ui/ui/business/tag-navigation-editor.tsx",
-          "scope": "text-xs",
-          "value": "var(--font-size-xs)"
-        },
-        {
-          "source": "apps/ui/ui/business/tag-navigation.tsx",
           "scope": "text-xs",
           "value": "var(--font-size-xs)"
         },
@@ -2698,8 +2688,7 @@
         "font-medium",
         "md:font-medium",
         "file:font-medium",
-        "data-active:font-medium",
-        "group-aria-pressed/filter-chip:font-medium"
+        "data-active:font-medium"
       ],
       "locations": [
         {
@@ -2740,11 +2729,6 @@
         {
           "source": "apps/ui/ui/business/NoteCollection.css",
           "scope": ".ui-note-preview",
-          "value": "var(--font-weight-medium)"
-        },
-        {
-          "source": "apps/ui/ui/business/NoteCollectionFilterChips.tsx",
-          "scope": "group-aria-pressed/filter-chip:font-medium",
           "value": "var(--font-weight-medium)"
         },
         {
@@ -3127,7 +3111,10 @@
     {
       "property": "font-weight",
       "value": "var(--font-weight-bold)",
-      "utilities": [],
+      "utilities": [
+        "after:font-bold",
+        "group-aria-pressed/filter-chip:font-bold"
+      ],
       "locations": [
         {
           "source": "apps/ui/ui/business/note-content.css",
@@ -3152,6 +3139,16 @@
         {
           "source": "apps/ui/ui/business/NoteCollection.css",
           "scope": ".ui-note-list-heading",
+          "value": "var(--font-weight-bold)"
+        },
+        {
+          "source": "apps/ui/ui/business/NoteCollectionFilterChips.tsx",
+          "scope": "after:font-bold",
+          "value": "var(--font-weight-bold)"
+        },
+        {
+          "source": "apps/ui/ui/business/NoteCollectionFilterChips.tsx",
+          "scope": "group-aria-pressed/filter-chip:font-bold",
           "value": "var(--font-weight-bold)"
         },
         {
@@ -4490,11 +4487,6 @@
           "value": "var(--tw-leading, var(--text-sm--line-height))"
         },
         {
-          "source": "apps/ui/ui/business/tag-navigation.tsx",
-          "scope": "text-sm",
-          "value": "var(--tw-leading, var(--text-sm--line-height))"
-        },
-        {
           "source": "apps/ui/ui/business/TagsPage.tsx",
           "scope": "text-sm",
           "value": "var(--tw-leading, var(--text-sm--line-height))"
@@ -4752,11 +4744,6 @@
         },
         {
           "source": "apps/ui/ui/business/tag-navigation-editor.tsx",
-          "scope": "text-xs",
-          "value": "var(--tw-leading, var(--text-xs--line-height))"
-        },
-        {
-          "source": "apps/ui/ui/business/tag-navigation.tsx",
           "scope": "text-xs",
           "value": "var(--tw-leading, var(--text-xs--line-height))"
         },
@@ -5046,7 +5033,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/NativeCollectionFilters.swift",
-          "line": 169
+          "line": 98
         }
       ]
     },
@@ -5056,7 +5043,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/NativeCollectionFilters.swift",
-          "line": 156
+          "line": 85
         }
       ]
     },
@@ -5066,7 +5053,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 86
+          "line": 153
         }
       ]
     },
@@ -5076,23 +5063,27 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSFormatToolbar.swift",
-          "line": 594
+          "line": 602
         },
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 1386
+          "line": 1465
         },
         {
           "source": "apps/apple/Sources/IOSMarkdown.swift",
-          "line": 188
+          "line": 179
         },
         {
           "source": "apps/apple/Sources/IOSPropertyOptions.swift",
           "line": 17
         },
         {
+          "source": "apps/apple/Sources/IOSTags.swift",
+          "line": 304
+        },
+        {
           "source": "apps/apple/Sources/NativeSettingsPage.swift",
-          "line": 214
+          "line": 226
         }
       ]
     },
@@ -5102,7 +5093,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 1035
+          "line": 1114
         }
       ]
     },
@@ -5112,7 +5103,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/NativeCollectionFilters.swift",
-          "line": 327
+          "line": 331
         }
       ]
     },
@@ -5122,7 +5113,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/NativeChrome.swift",
-          "line": 429
+          "line": 522
         }
       ]
     },
@@ -5132,7 +5123,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/NativeChrome.swift",
-          "line": 402
+          "line": 420
         }
       ]
     },
@@ -5146,15 +5137,23 @@
         },
         {
           "source": "apps/apple/Sources/IOSEditor.swift",
-          "line": 753
+          "line": 783
+        },
+        {
+          "source": "apps/apple/Sources/IOSPropertyOptions.swift",
+          "line": 327
         },
         {
           "source": "apps/apple/Sources/NativeDesignedPanel.swift",
-          "line": 438
+          "line": 444
         },
         {
           "source": "apps/apple/Sources/NativeSettingsPage.swift",
           "line": 56
+        },
+        {
+          "source": "apps/apple/Sources/NativeSidebar.swift",
+          "line": 170
         }
       ]
     },
@@ -5163,8 +5162,16 @@
       "value": ".footnote.weight(.semibold)",
       "locations": [
         {
+          "source": "apps/apple/Sources/IOSTags.swift",
+          "line": 417
+        },
+        {
           "source": "apps/apple/Sources/NativeSettingsPage.swift",
-          "line": 116
+          "line": 91
+        },
+        {
+          "source": "apps/apple/Sources/NativeSettingsPage.swift",
+          "line": 172
         }
       ]
     },
@@ -5174,7 +5181,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 1121
+          "line": 1200
         }
       ]
     },
@@ -5184,7 +5191,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSAppearance.swift",
-          "line": 249
+          "line": 282
         },
         {
           "source": "apps/apple/Sources/IOSBlockEditor.swift",
@@ -5192,15 +5199,15 @@
         },
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 1108
+          "line": 1187
         },
         {
           "source": "apps/apple/Sources/NativeCollectionFilters.swift",
-          "line": 241
+          "line": 243
         },
         {
           "source": "apps/apple/Sources/NativeCollectionFilters.swift",
-          "line": 412
+          "line": 417
         }
       ]
     },
@@ -5210,7 +5217,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/NativeCollectionFilters.swift",
-          "line": 389
+          "line": 394
         }
       ]
     },
@@ -5230,7 +5237,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/NativeDesignedPanel.swift",
-          "line": 394
+          "line": 397
         }
       ]
     },
@@ -5268,15 +5275,7 @@
         },
         {
           "source": "apps/apple/Sources/NativeDesignedPanel.swift",
-          "line": 415
-        },
-        {
-          "source": "apps/apple/Sources/NativeDesignedPanel.swift",
-          "line": 421
-        },
-        {
-          "source": "apps/apple/Sources/NativeDesignedPanel.swift",
-          "line": 431
+          "line": 437
         }
       ]
     },
@@ -5286,17 +5285,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/NativeCollectionFilters.swift",
-          "line": 375
-        }
-      ]
-    },
-    {
-      "property": "font",
-      "value": ".system(size: iconSize)",
-      "locations": [
-        {
-          "source": "apps/apple/Sources/NativeSidebar.swift",
-          "line": 147
+          "line": 380
         }
       ]
     },
@@ -5306,7 +5295,17 @@
       "locations": [
         {
           "source": "apps/apple/Sources/NativeDesignedPanel.swift",
-          "line": 252
+          "line": 253
+        }
+      ]
+    },
+    {
+      "property": "font",
+      "value": ".system(size: navigationIconSize)",
+      "locations": [
+        {
+          "source": "apps/apple/Sources/NativeSidebar.swift",
+          "line": 117
         }
       ]
     },
@@ -5316,7 +5315,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/NativeDesignedPanel.swift",
-          "line": 449
+          "line": 455
         }
       ]
     },
@@ -5326,7 +5325,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSTags.swift",
-          "line": 76
+          "line": 116
         }
       ]
     },
@@ -5336,7 +5335,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/NativeChrome.swift",
-          "line": 1252
+          "line": 1308
         }
       ]
     },
@@ -5346,7 +5345,17 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSAppearance.swift",
-          "line": 108
+          "line": 106
+        }
+      ]
+    },
+    {
+      "property": "font",
+      "value": ".system(size: titleSize, weight: .semibold)",
+      "locations": [
+        {
+          "source": "apps/apple/Sources/IOSLibraryViews.swift",
+          "line": 27
         }
       ]
     },
@@ -5359,14 +5368,18 @@
           "line": 747
         },
         {
+          "source": "apps/apple/Sources/IOSCaptureTagInput.swift",
+          "line": 532
+        },
+        {
           "source": "apps/apple/Sources/IOSEditor.swift",
-          "line": 932
+          "line": 963
         }
       ]
     },
     {
       "property": "font",
-      "value": "Font(IOSTypography.noteFont(fonts[\"bodyFont\"] ?? host.appearance[\"bodyFont\"], size: (compact ? 14 : 16) * scale))",
+      "value": "Font(IOSTypography.noteFont(appearance[\"bodyFont\"], size: (compact ? 14 : 16) * scale))",
       "locations": [
         {
           "source": "apps/apple/Sources/IOSBlockEditor.swift",
@@ -5376,11 +5389,11 @@
     },
     {
       "property": "font",
-      "value": "Font(IOSTypography.noteFont(headingFont ?? appearance[\"headingFont\"], size: size, bold: true))",
+      "value": "Font(IOSTypography.noteFont(appearance[\"headingFont\"], size: size, bold: true))",
       "locations": [
         {
           "source": "apps/apple/Sources/IOSEditor.swift",
-          "line": 369
+          "line": 376
         }
       ]
     },
@@ -5390,7 +5403,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 708
+          "line": 787
         }
       ]
     },
@@ -5400,11 +5413,15 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 552
+          "line": 38
         },
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 703
+          "line": 631
+        },
+        {
+          "source": "apps/apple/Sources/IOSLibraryViews.swift",
+          "line": 782
         }
       ]
     },
@@ -5414,35 +5431,31 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 393
+          "line": 472
         },
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 445
+          "line": 524
         },
         {
           "source": "apps/apple/Sources/IOSTags.swift",
-          "line": 182
+          "line": 231
         },
         {
           "source": "apps/apple/Sources/NativeDesignedPanel.swift",
-          "line": 363
+          "line": 364
         },
         {
           "source": "apps/apple/Sources/NativeDesignedPanel.swift",
-          "line": 365
+          "line": 366
         },
         {
           "source": "apps/apple/Sources/NativeDesignedPanel.swift",
-          "line": 367
+          "line": 368
         },
         {
           "source": "apps/apple/Sources/NativeDesignedPanel.swift",
-          "line": 452
-        },
-        {
-          "source": "apps/apple/Sources/NativeSidebar.swift",
-          "line": 125
+          "line": 458
         }
       ]
     },
@@ -5452,19 +5465,19 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSProperties.swift",
-          "line": 653
+          "line": 665
         },
         {
           "source": "apps/apple/Sources/NativeChrome.swift",
-          "line": 402
+          "line": 420
         },
         {
           "source": "apps/apple/Sources/NativeChrome.swift",
-          "line": 408
+          "line": 426
         },
         {
           "source": "apps/apple/Sources/NativeSidebar.swift",
-          "line": 97
+          "line": 87
         }
       ]
     },
@@ -5474,7 +5487,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/NativeSidebar.swift",
-          "line": 152
+          "line": 122
         }
       ]
     },
@@ -5484,7 +5497,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 156
+          "line": 234
         }
       ]
     },
@@ -5494,7 +5507,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSMarkdown.swift",
-          "line": 172
+          "line": 163
         }
       ]
     },
@@ -5504,7 +5517,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/NativeDesignedPanel.swift",
-          "line": 517
+          "line": 518
         }
       ]
     },
@@ -5514,7 +5527,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/NativeDesignedPanel.swift",
-          "line": 520
+          "line": 521
         }
       ]
     },
@@ -5524,7 +5537,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 709
+          "line": 788
         }
       ]
     }

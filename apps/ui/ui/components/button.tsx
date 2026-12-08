@@ -9,7 +9,7 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-accent-bg text-on-accent hover:bg-accent-bg/80",
+        default: "bg-accent-bg text-on-accent hover:bg-accent-bg/[var(--web-primary-hover-opacity,80%)]",
         outline:
           "border-border bg-outline-surface hover:bg-outline-hover hover:text-primary aria-expanded:bg-muted aria-expanded:text-primary",
         raised: "border-border bg-action text-primary button-feedback",

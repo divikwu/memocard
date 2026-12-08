@@ -8,6 +8,7 @@ import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent,
 import { request, errorMessage } from './bridge';
 import { isBrowserVault, isLocalWeb } from './client-mode';
 import { localWebReconnected } from './web-connection';
+import { contentTypeLabels } from './note-filter-labels';
 import { mayContainMarkdownImage } from './markdown-image-hint';
 import { tagKey } from './inline-tags';
 import { propertyTypeChange, listAsMultiSelect } from './property-type-change';
@@ -368,7 +369,7 @@ function NoteProperties({ note, recentNote, scopeKey = note?.id ?? 'new', savedP
   const selectedType = pendingType === 'text' || pendingType === 'image' ? pendingType
     : note?.contentTypeOverride ?? inferredType;
   const [contentTypeOpen, setContentTypeOpen] = useState(false);
-  const typeLabel = selectedType === 'image' ? '图片' : '文字';
+  const typeLabel = contentTypeLabels[selectedType || 'text'];
   const typeWritable = canEdit && !busy && !loading && (!note || data?.writable);
   const rowValues = new Map<string, unknown>([
     ['system:contentType',true],['system:tags',mergedTags.length || data?.tagProperty?.type !== 'unsupported' ? mergedTags : data.tagProperty.value],['system:updatedAt',note?.updatedAt],['system:createdAt',note?.createdAt],['system:filename',note ? relativePath ?? note.relativePath : undefined],
@@ -738,11 +739,11 @@ function NoteProperties({ note, recentNote, scopeKey = note?.id ?? 'new', savedP
     {nameCell('system:contentType', CircleChevronDown, note?.contentTypeOverride &&
       <DropdownMenuItem disabled={!typeWritable} onSelect={() => saveContentType({name:contentTypePropertyKey,remove:true})}>恢复自动判断</DropdownMenuItem>)}
     <dd className="min-w-0">{choicePopover(
-      {name:contentTypePropertyKey,type:'select',editable:true,value:typeLabel,options:[{name:'文字',color:'default'},{name:'图片',color:'default'}]},
+      {name:contentTypePropertyKey,type:'select',editable:true,value:typeLabel,options:Object.values(contentTypeLabels).map(name => ({name,color:'default'}))},
       '编辑内容类型', selectedType ? <span className="note-property-tags"><ChoicePill name={typeLabel} /></span> : <Skeleton className="h-4 w-8" aria-label="正在判断内容类型" />,
       contentTypeOpen, setContentTypeOpen, !typeWritable || !selectedType, async ({value}) => {
         try {
-          await onApply({name:contentTypePropertyKey,type:'text',value:value === '图片' ? 'image' : 'text'});
+          await onApply({name:contentTypePropertyKey,type:'text',value:value === contentTypeLabels.image ? 'image' : 'text'});
           setContentTypeOpen(false);
         } catch (cause) { setError(errorMessage(cause)); throw cause; }
       }, true

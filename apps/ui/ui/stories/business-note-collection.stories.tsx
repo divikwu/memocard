@@ -80,7 +80,7 @@ export const ColoredTagsRegression: Story = {
     const tag = await within(canvasElement).findByRole("button", { name: "筛选标签 area/coffee" });
     const defaultTag = await within(canvasElement).findByRole("button", { name: "筛选标签 日常" });
     const probe = canvasElement.ownerDocument.createElement("span");
-    probe.style.cssText = "color:var(--color-text-blue);background:color-mix(in oklab,var(--color-text-blue) var(--tag-bg-opacity),transparent)";
+    probe.style.cssText = "color:var(--color-text-blue);background:color-mix(in oklab,var(--color-text-blue) 6%,transparent)";
     canvasElement.append(probe);
     await expect(getComputedStyle(tag).color).toBe(getComputedStyle(probe).color);
     await expect(getComputedStyle(tag).backgroundColor).toBe(getComputedStyle(probe).backgroundColor);

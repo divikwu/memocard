@@ -37,7 +37,7 @@ it("keeps home and note header menus in sync with the shared layout preference",
   expect(localStorage.getItem("memocard:note-layout")).toBe("cards");
 });
 
-it("pins from the H5 header, edits name and icon through the sheet, and restores trigger focus", async () => {
+it("edits name and icon through the sheet, and restores trigger focus", async () => {
   const user = userEvent.setup();
   const rename = vi.fn();
   function Header() {
@@ -46,10 +46,7 @@ it("pins from the H5 header, edits name and icon through the sheet, and restores
   }
   render(<Header />);
   await user.click(screen.getByRole("button", { name: "标签操作 项目/设计" }));
-  await user.click(await screen.findByRole("menuitem", { name: "置顶标签" }));
-  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
-  expect(JSON.parse(localStorage.getItem(key) || "{}").pinned).toEqual(["项目/设计"]);
-  await user.click(screen.getByRole("button", { name: "标签操作 项目/设计" }));
+  expect(screen.queryByRole("menuitem", {name: /置顶/})).toBeNull();
   await user.click(await screen.findByRole("menuitem", { name: "编辑名称／图标" }));
   // The first edit loads the shared tag editor and Emoji data through Suspense.
   const sheet = await screen.findByRole("dialog", { name: "编辑标签" }, { timeout: 5000 });
@@ -65,23 +62,9 @@ it("pins from the H5 header, edits name and icon through the sheet, and restores
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(rename).toHaveBeenCalledWith("项目/设计", "项目/系统");
   const saved = JSON.parse(localStorage.getItem(key) || "{}");
-  expect(saved.pinned).toEqual(["项目/系统"]);
+  expect(saved.pinned).toEqual([]);
   expect(saved.icons["项目/系统"]).toBe("🧑🏽‍💻");
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "标签操作 项目/系统" })));
-});
-
-it("keeps a failed pin menu open with its error and allows retry without changing the selected tag", async () => {
-  const user = userEvent.setup();
-  render(<MobileTagActions tag="设计" vaultId={vaultId} onRename={vi.fn()} />);
-  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
-  await user.click(screen.getByRole("button", { name: "标签操作 设计" }));
-  await user.click(await screen.findByRole("menuitem", { name: "置顶标签" }));
-  expect((await screen.findByRole("alert")).textContent).toContain("无法保存标签设置");
-  expect(screen.getByRole("menu")).not.toBeNull();
-  write.mockRestore();
-  await user.click(await screen.findByRole("menuitem", { name: "置顶标签" }));
-  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
-  expect(JSON.parse(localStorage.getItem(key) || "{}").pinned).toEqual(["设计"]);
 });
 
 it("restores the H5 edit header close and swipe dismissal, returning focus to the title", async () => {

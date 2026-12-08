@@ -52,7 +52,7 @@ export function IOSSettings({ state: s }: { state: AppViewState }) {
       id: "appearance", title: "外观", fields: [
         picker("interfaceTheme", "界面主题", value.interfaceTheme, themes, runtime.select),
         picker("theme", "颜色模式", value.theme, [{ value: "light", label: "浅色" }, { value: "dark", label: "深色" }, { value: "system", label: "跟随系统" }], theme => onChange({ ...value, theme })),
-        picker("palette", "强调色", value.palette, WEB_PALETTES, palette => onChange({ ...value, palette })),
+        picker("palette", "主题色", value.palette, WEB_PALETTES, palette => onChange({ ...value, palette })),
         picker("neutralPalette", "中性色", value.neutralPalette, WEB_NEUTRALS, neutralPalette => onChange({ ...value, neutralPalette })),
         picker("radius", "圆角", value.radius, radii.map(option => ({ value: option.value, label: option.title })), radius => onChange({ ...value, radius })),
         picker("headingFont", "标题字体", fontPreset(heading), noteFontChoices, headingFont => onChange({ ...value, headingFont })),

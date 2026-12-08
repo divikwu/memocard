@@ -356,9 +356,16 @@ struct IOSPhotoButton: View {
     }
 }
 
+private func noteAppearanceKey(vaultID: String?, noteID: String) -> String {
+    "ios.note.font." + (vaultID ?? "") + "." + noteID
+}
+
+private func noteAppearanceOverrides(for key: String) -> [String: String] {
+    UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
+}
+
 private struct IOSDetailTitle: View {
     let appearance: IOSAppearance
-    let headingFont: String?
     @Binding var title: String
     let imageAboveTitle: Bool
     @ScaledMetric(relativeTo: .title) private var size: CGFloat = UIDevice.current.userInterfaceIdiom == .phone ? 28 : 32
@@ -366,7 +373,7 @@ private struct IOSDetailTitle: View {
     var body: some View {
         TextField("标题", text: $title, axis: .vertical)
             .foregroundStyle(appearance.primaryText)
-            .font(Font(IOSTypography.noteFont(headingFont ?? appearance["headingFont"], size: size, bold: true)))
+            .font(Font(IOSTypography.noteFont(appearance["headingFont"], size: size, bold: true)))
             .padding(.top, imageAboveTitle ? 16 - size * 5 / 28 : 0)
     }
 }
@@ -381,12 +388,12 @@ struct IOSNoteOpeningPreview: View {
         let photo = route.photo
         let image = photo?.thumbnail ?? loadedThumbnail
         let aboveTitle = photo?.aboveTitle == true && image != nil
-        let fontKey = "ios.note.font." + (host.status?.vaultId ?? "") + "." + route.noteID
-        let headingFont = UserDefaults.standard.dictionary(forKey: fontKey)?["headingFont"] as? String
+        let key = noteAppearanceKey(vaultID: host.status?.vaultId, noteID: route.noteID)
+        let appearance = host.appearance.applyingNoteOverrides(noteAppearanceOverrides(for: key))
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if aboveTitle, let image { cover(image) }
-                IOSDetailTitle(appearance: host.appearance, headingFont: headingFont, title: .constant(route.summary.displayTitle),
+                IOSDetailTitle(appearance: appearance, title: .constant(route.summary.displayTitle),
                                imageAboveTitle: aboveTitle)
                     .allowsHitTesting(false)
                     .accessibilityElement(children: .ignore)
@@ -409,8 +416,8 @@ struct IOSNoteOpeningPreview: View {
                     .accessibilityLabel("正在加载正文")
                 }
             }
-            .padding(.horizontal, 16)
-            .frame(maxWidth: (Double(host.appearance["measure"]) ?? 45) * IOSTypography.fontSize)
+            .padding(.horizontal, appearance.bodyMargin)
+            .frame(maxWidth: IOSTypography.bodyColumnWidth)
             .frame(maxWidth: .infinity).padding(.top, 12)
         }
         .task(id: route) {
@@ -446,6 +453,8 @@ private final class WholeBodyDraft: Identifiable {
 
 private struct WholeBodyInput: UIViewRepresentable {
     let draft: WholeBodyDraft
+    let appearance: IOSAppearance
+    @ScaledMetric(relativeTo: .body) private var size = IOSTypography.fontSize
 
     final class Input: UITextView, UITextViewDelegate {
         var draft: WholeBodyDraft?
@@ -478,9 +487,8 @@ private struct WholeBodyInput: UIViewRepresentable {
         view.draft = draft
         view.delegate = view
         view.initialSelection = draft.selection
-        view.textContainerInset = UIEdgeInsets(top: 16, left: 12, bottom: 16, right: 12)
-        view.font = .preferredFont(forTextStyle: .body)
-        view.adjustsFontForContentSizeCategory = true
+        view.textContainer.lineFragmentPadding = 0
+        view.textContainerInset = UIEdgeInsets(top: 16, left: 0, bottom: 16, right: 0)
         view.smartDashesType = .no
         view.smartQuotesType = .no
         view.smartInsertDeleteType = .no
@@ -490,7 +498,15 @@ private struct WholeBodyInput: UIViewRepresentable {
         view.accessibilityLabel = "正文 Markdown"
         return view
     }
-    func updateUIView(_ view: Input, context: Context) {}
+    func updateUIView(_ view: Input, context: Context) {
+        guard view.markedTextRange == nil else { return }
+        let font = IOSTypography.noteFont(appearance["bodyFont"], size: size)
+        var attributes = appearance.bodyTextAttributes(for: font)
+        attributes[.foregroundColor] = appearance.foreground.text
+        guard !(view.typingAttributes as NSDictionary).isEqual(to: attributes) else { return }
+        view.textStorage.addAttributes(attributes, range: NSRange(location: 0, length: view.textStorage.length))
+        view.typingAttributes = attributes
+    }
 }
 
 struct IOSEditor<Placeholder: View>: View {
@@ -610,28 +626,39 @@ struct IOSEditor<Placeholder: View>: View {
 }
 
 private struct IOSNoteTypographySheet: View {
+    @Environment(\.colorScheme) private var colorScheme
     let appearance: IOSAppearance
-    @Binding var fonts: [String: String]
+    @Binding var overrides: [String: String]
 
     private let inherited = NativeAction(id: "", title: "跟随全局设置")
 
     private func selection(for field: NativeField) -> Binding<String> {
-        Binding(get: { field.options?.first { $0.id == fonts[field.id] }?.id ?? inherited.id },
-                set: { fonts[field.id] = $0 == inherited.id ? nil : $0 })
+        Binding(get: { field.options?.first { $0.id == overrides[field.id] }?.id ?? inherited.id },
+                set: { overrides[field.id] = $0 == inherited.id ? nil : $0 })
     }
 
     var body: some View {
-        let fields = appearance.fields(typography: false).filter { $0.id == "headingFont" || $0.id == "bodyFont" }
+        let fonts = appearance.fields(typography: false).filter { $0.id == "headingFont" || $0.id == "bodyFont" }
         IOSGroupedSheet(appearance: appearance, title: "外观和布局") {
-            IOSGroupedSheetList {
-                IOSGroupedRows(items: fields, dividerInset: IOSGroupedList.categoryTextInset) { item in
-                    IOSChoiceMenuRow(title: item.title, options: [inherited] + (item.options ?? []),
-                                     selection: selection(for: item)) {
-                        IOSGroupedRowLabel(title: item.title) {
-                            Image(item.id == "headingFont" ? "Settings-Heading" : "Settings-TextFont")
-                                .renderingMode(.template).resizable().scaledToFit()
-                                .frame(width: IOSGroupedList.iconSize, height: IOSGroupedList.iconSize)
-                        }
+            IOSGroupedSheetList(spacing: appearance.usesMinimalTheme(in: colorScheme) ? 32 : 24) {
+                IOSGroupedSection(heading: "字体") {
+                    rows(fonts)
+                }
+                IOSGroupedSection(heading: "内容风格") {
+                    rows(appearance.fields(typography: true))
+                }
+            }
+        }
+    }
+
+    private func rows(_ fields: [NativeField]) -> some View {
+        IOSGroupedRows(items: fields, dividerInset: IOSGroupedList.categoryTextInset) { item in
+            IOSChoiceMenuRow(title: item.title, options: [inherited] + (item.options ?? []),
+                             selection: selection(for: item)) {
+                IOSGroupedRowLabel(title: item.title) {
+                    if let asset = NativeSettingsPage.rowIcons[item.id] {
+                        Image(asset).renderingMode(.template).resizable().scaledToFit()
+                            .frame(width: IOSGroupedList.iconSize, height: IOSGroupedList.iconSize)
                     }
                 }
             }
@@ -679,8 +706,9 @@ private struct IOSEditorContent: View {
         var paths: [Int: String] = [:]
         var errors: [String] = []
     }
-    @State private var noteFonts: [String: String] = [:]
-    private var fontKey: String { "ios.note.font." + (host.status?.vaultId ?? "") + "." + session.id }
+    @State private var noteOverrides: [String: String] = [:]
+    private var appearanceKey: String { noteAppearanceKey(vaultID: host.status?.vaultId, noteID: session.id) }
+    private var noteAppearance: IOSAppearance { host.appearance.applyingNoteOverrides(noteOverrides) }
     private static let saveCommand = "保存笔记"
     private var editing: Bool { !session.holdsBodyFocus && (titleFocused || document.focused != nil) }
     private var editingContent: Bool {
@@ -698,18 +726,20 @@ private struct IOSEditorContent: View {
     }
 
     private var editorContent: some View {
-        let bodyPadding: CGFloat = 16
-        let bodyMaxWidth = (Double(host.appearance["measure"]) ?? 45) * IOSTypography.fontSize
+        let appearance = noteAppearance
+        let bodyPadding = appearance.bodyMargin
+        let bodyMaxWidth = IOSTypography.bodyColumnWidth
         let tableScrollInset = bodyPadding + max(0, (bodyViewportWidth - bodyMaxWidth) / 2)
         let headings = editing || session.holdsBodyFocus ? [] : document.blocks.filter {
             $0.level != nil && !$0.payload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
         return ScrollViewReader { proxy in
             ScrollView {
-                IOSBlockEditor(host: host, session: session, document: document, fonts: noteFonts,
+                IOSBlockEditor(host: host, session: session, document: document,
                                tableScrollInset: tableScrollInset, selection: $selection) { imageAboveTitle in
-                    header(imageAboveTitle: imageAboveTitle)
+                    header(imageAboveTitle: imageAboveTitle, appearance: appearance)
                 }
+                .environment(\.iosAppearance, appearance)
                 .padding(.horizontal, bodyPadding).padding(.bottom, 32)
                 .frame(maxWidth: bodyMaxWidth)
                 .frame(maxWidth: .infinity).padding(.top, 12)
@@ -732,7 +762,7 @@ private struct IOSEditorContent: View {
         .overlayPreferenceValue(CaptureCaretAnchor.self) { caret in
             if let caret, let query = session.tagSuggestion?.query, session.formatMenu == nil, !session.holdsBodyFocus {
                 GeometryReader { geometry in
-                    InlineTagSuggestions(identifier: "body-tag-suggestions", choose: insertTag,
+                    InlineTagSuggestions(host: host, identifier: "body-tag-suggestions", choose: insertTag,
                         dismiss: { session.tagSuggestion = nil }, tags: host.tags, query: query,
                         caret: geometry[caret], size: geometry.size, cardTop: 0, toolbarHeight: 0)
                 }
@@ -829,7 +859,10 @@ private struct IOSEditorContent: View {
         }
         .sheet(item: $wholeBody, onDismiss: resumeEditing) { draft in
             NavigationStack {
-                WholeBodyInput(draft: draft)
+                let appearance = noteAppearance
+                WholeBodyInput(draft: draft, appearance: appearance)
+                    .padding(.horizontal, appearance.bodyMargin)
+                    .frame(maxWidth: IOSTypography.bodyColumnWidth)
                     .navigationTitle("正文全文（Markdown）").navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) { Button("取消") { wholeBody = nil } }
@@ -857,17 +890,15 @@ private struct IOSEditorContent: View {
             }.interactiveDismissDisabled(draft.text != draft.original)
         }
         .sheet(isPresented: $typography) {
-            IOSNoteTypographySheet(appearance: host.appearance, fonts: Binding(
-                get: { noteFonts },
+            IOSNoteTypographySheet(appearance: host.appearance, overrides: Binding(
+                get: { noteOverrides },
                 set: { updated in
-                    noteFonts = updated
-                    UserDefaults.standard.set(updated, forKey: fontKey)
+                    noteOverrides = updated
+                    UserDefaults.standard.set(updated, forKey: appearanceKey)
                 }))
         }
-        .onAppear {
-            noteFonts = (UserDefaults.standard.dictionary(forKey: fontKey) as? [String: String] ?? [:]).filter {
-                !$0.value.isEmpty
-            }
+        .onChange(of: appearanceKey, initial: true) { _, key in
+            noteOverrides = noteAppearanceOverrides(for: key)
         }
         .onChange(of: session.hash) { host.render() }
     }
@@ -907,7 +938,7 @@ private struct IOSEditorContent: View {
         }
     }
 
-    private func header(imageAboveTitle: Bool) -> some View {
+    private func header(imageAboveTitle: Bool, appearance: IOSAppearance) -> some View {
         let visualSpacing: CGFloat = 16
         let font = UIFont.systemFont(ofSize: propertyTextSize)
         let label = NSAttributedString(string: "查看属性", attributes: [.font: font])
@@ -917,7 +948,7 @@ private struct IOSEditorContent: View {
         // The multiline title field includes space above and below the visible glyphs.
         let titleBottomInset = titleSize * 4 / 28
         return VStack(alignment: .leading, spacing: 0) {
-            IOSDetailTitle(appearance: host.appearance, headingFont: noteFonts["headingFont"], title: $session.title,
+            IOSDetailTitle(appearance: appearance, title: $session.title,
                            imageAboveTitle: imageAboveTitle)
                 .focused($titleFocused)
                 .accessibilityIdentifier("editor-title")
@@ -1300,14 +1331,20 @@ private struct IOSTableComposer: View {
         NavigationStack {
             IOSForm {
                 ForEach(cells.indices, id: \.self) { row in
-                    Section(row == 0 ? "表头" : "第 \(row) 行") {
+                    IOSFormSection(heading: row == 0 ? "表头" : "第 \(row) 行") {
                         ForEach(cells[row].indices, id: \.self) { col in
+                            if col > 0 { IOSGroupedDivider() }
                             TextField("第 \(col + 1) 列", text: $cells[row][col])
+                                .iosFormRow()
                         }
                     }
                 }
-                Button("添加行") { cells.append(Array(repeating: "", count: cells[0].count)) }
-                Button("添加列") { for i in cells.indices { cells[i].append("") } }
+                IOSFormSection {
+                    Button("添加行") { cells.append(Array(repeating: "", count: cells[0].count)) }
+                    IOSGroupedDivider()
+                    Button("添加列") { for i in cells.indices { cells[i].append("") } }
+                }
+                .buttonStyle(IOSFormActionStyle())
             }.navigationTitle("插入表格")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }

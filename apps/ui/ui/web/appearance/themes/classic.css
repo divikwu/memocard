@@ -3,8 +3,6 @@
 }
 .ui-appearance-scope[data-interface-theme=classic][data-ui-theme=light] {
   --color-background-card: var(--color-neutral-100);
-}
-.ui-appearance-scope[data-interface-theme=classic] {
   --color-background-collection: var(--color-background-body);
 }
 
@@ -19,16 +17,16 @@
 
 @media (hover: hover) and (pointer: fine) {
   .web-app:where([data-interface-theme=classic]) .ui-note-cards .ui-note-card[data-note-openable=true]:hover {
-    background-color: color-mix(in oklab, var(--color-background-card), var(--color-tint-hover) 4%);
     box-shadow: var(--shadow-flat);
     transform: none;
     z-index: auto;
   }
+  .web-app:where([data-interface-theme=classic][data-ui-theme=light]) .ui-note-cards .ui-note-card[data-note-openable=true]:hover {
+    background-color: color-mix(in oklab, var(--color-background-card), var(--color-tint-hover) 4%);
+  }
 }
 
-:where(.web-app:is([data-web-client], [data-native-chrome])[data-interface-theme=classic]) [data-slot=tabs-list][data-variant=pill][data-transparent-inactive] {
-  --color-background-control: var(--color-background-body);
-}
 :where(.web-app:is([data-web-client], [data-native-chrome])[data-interface-theme=classic][data-ui-theme=light]) [data-slot=tabs-list][data-variant=pill][data-transparent-inactive] {
+  --color-background-control: var(--color-background-body);
   --color-tab-active: var(--color-background-card);
 }

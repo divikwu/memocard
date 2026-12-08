@@ -32,7 +32,7 @@ export function CoverArt() {
             <IconPlaceholder
               lucide="ImageIcon"
               tabler="IconPhoto"
-              hugeicons="Image01Icon"
+              hugeicons="Image02Icon"
               phosphor="ImageIcon"
               remixicon="RiImageLine"
               className="size-10 text-secondary/50"

@@ -5,12 +5,12 @@ struct IOSBlockEditor<Header: View>: View {
     let host: NativeHost
     let session: IOSEditSession
     let document: IOSNoteBlocks
-    let fonts: [String: String]
     let tableScrollInset: CGFloat
     @Binding var selection: NSRange
     @ViewBuilder let header: (Bool) -> Header
     @State private var reorder = BlockReorder()
-    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+    @ScaledMetric(relativeTo: .body) private var bodyFontSize = IOSTypography.fontSize
+    private var scale: CGFloat { bodyFontSize / IOSTypography.fontSize }
 
     var body: some View {
         let layout = document.imageLayout(imageNote: session.imageLed, covers: session.coverImages, paths: session.imagePaths)
@@ -50,7 +50,7 @@ struct IOSBlockEditor<Header: View>: View {
                         .onTapGesture { focusGap(before: row.id) }
                         .accessibilityHidden(true)
                 }
-                IOSBlockRow(host: host, session: session, document: document, block: row.block, fonts: fonts,
+                IOSBlockRow(host: host, session: session, document: document, block: row.block,
                             tableScrollInset: tableScrollInset, selection: $selection)
             }
             .background {
@@ -94,18 +94,17 @@ struct IOSBlockEditor<Header: View>: View {
             }
             return CGFloat(6 + 4 * (parent - depth)) * scale
         }
-        let flow = Double(host.appearance["flow"]) ?? 16
-        let gap = flow == 16 ? 4 : IOSTypography.paragraphGap(forFontSize: 16, flow: flow)
-        let headingSpace: [CGFloat] = [24, 20, 16, 6, 2, 2]
-        if let level = block.level { return (gap + headingSpace[level - 1] + 6) * scale }
+        let gap = IOSTypography.paragraphGap
+        let headingSpace: [CGFloat] = [34, 30, 26, 16, 12, 12]
+        if let level = block.level { return headingSpace[level - 1] * scale }
         let panel = block.kind == .quote || block.kind == .code
         let previousPanel = previous.kind == .quote || previous.kind == .code
         if panel || (previousPanel && (block.kind == .paragraph || block.depth != nil)) {
-            let previousInset: CGFloat = previousPanel ? 6 : 4
-            return (gap + previousInset + (panel ? 6 : 4)) * scale
+            let previousInset: CGFloat = previousPanel ? 2 : 0
+            return (gap + previousInset + (panel ? 2 : 0)) * scale
         }
         let compact = block.kind == .paragraph || block.depth != nil
-        return (gap + (compact ? 8 : 12)) * scale
+        return (gap + (compact ? 0 : 4)) * scale
     }
 }
 
@@ -276,10 +275,11 @@ private struct IOSBlockRow: View {
     let session: IOSEditSession
     let document: IOSNoteBlocks
     let block: IOSNoteBlock
-    let fonts: [String: String]
+    @Environment(\.iosAppearance) private var appearance
     let tableScrollInset: CGFloat
     @Binding var selection: NSRange
-    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+    @ScaledMetric(relativeTo: .body) private var bodyFontSize = IOSTypography.fontSize
+    private var scale: CGFloat { bodyFontSize / IOSTypography.fontSize }
     @Environment(\.displayScale) private var displayScale
     @Environment(\.openURL) private var openURL
     private var active: Bool { document.focused == block.id }
@@ -379,7 +379,7 @@ private struct IOSBlockRow: View {
                 if active {
                     input(block.textRange, literal: true)
                 } else {
-                    BlockHTML(source: block.source, host: host, font: IOSTypography.noteFont(fonts["bodyFont"] ?? host.appearance["bodyFont"], size: 16 * scale))
+                    BlockHTML(source: block.source, host: host, font: IOSTypography.noteFont(appearance["bodyFont"], size: 16 * scale))
                         .onTapGesture { activate(part: 0, start: 0) }
                 }
             }
@@ -397,7 +397,7 @@ private struct IOSBlockRow: View {
                 else if level == 2 { Circle().strokeBorder(lineWidth: scale).frame(width: 4 * scale, height: 4 * scale) }
                 else { Circle().frame(width: 4 * scale, height: 4 * scale) }
             case let .number(n):
-                Text("\(n).").font(Font(IOSTypography.noteFont(fonts["bodyFont"] ?? host.appearance["bodyFont"], size: (compact ? 14 : 16) * scale)))
+                Text("\(n).").font(Font(IOSTypography.noteFont(appearance["bodyFont"], size: (compact ? 14 : 16) * scale)))
                     .fixedSize()
             case let .task(checked):
                 Image(systemName: checked ? "checkmark.square.fill" : "square").resizable().scaledToFit()
@@ -452,7 +452,7 @@ private struct IOSBlockRow: View {
             return (previous.listDepth == 0 ? 4 : 8) * scale
         }
         if field.marker != nil { return CGFloat(6 + 4 * (previous.listDepth - field.listDepth)) * scale }
-        return IOSTypography.paragraphGap(forFontSize: 16, flow: Double(host.appearance["flow"]) ?? 16) * scale
+        return IOSTypography.paragraphGap * scale
     }
 
     private func calloutSpacing(_ fields: [IOSNoteBlock.HTMLField], before index: Int) -> CGFloat {
@@ -511,11 +511,11 @@ private struct IOSBlockRow: View {
         let heading = block.level ?? 0
         let phone = UIDevice.current.userInterfaceIdiom == .phone
         let sizes: [CGFloat] = [16, phone ? 26 : 32, phone ? 23 : 26, phone ? 20 : 22, 18, 16, 16]
-        let heights: [CGFloat] = [24, phone ? 34 : 40, phone ? 30 : 34, phone ? 26 : 28, 24, 24, 24]
+        let heights: [CGFloat] = [appearance.bodyLineHeight, phone ? 34 : 40, phone ? 30 : 34, phone ? 26 : 28, 24, 24, 24]
         let size = (compact ? 14 : sizes[heading]) * scale
         let height = (compact && block.kind != .callout && block.kind != .quote ? 20 : heights[heading]) * scale
         let key = heading == 0 ? "bodyFont" : "headingFont"
-        let name = fonts[key] ?? host.appearance[key]
+        let name = appearance[key]
         // Menlo on iOS reproduces the Web code block's Monaco line lengths.
         let codeFont = block.kind == .code ? UIFont(name: "Menlo-Regular", size: size) : nil
         let font = codeFont ?? IOSTypography.noteFont(literal ? "mono" : name, size: size, bold: heading != 0, weight: weight)

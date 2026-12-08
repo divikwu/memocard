@@ -1022,11 +1022,19 @@ test('home and all-notes galleries start at the first readable cover and fall ba
       }
     }
     await page.getByRole('button', {name:'打开 Alias duplicate',exact:true}).click();
-    await page.getByRole('button', {name:'编辑内容类型'}).getByText('文字', {exact:true}).waitFor();
+    await page.getByRole('button', {name:'编辑内容类型'}).getByText('手记', {exact:true}).waitFor();
     await returnToNotes(page);
-    await page.getByRole('tab', {name:'有图片'}).click();
+    await page.getByRole('tab', {name:'图片', exact:true}).click();
+    await page.getByRole('button', {name:'打开 Body cover',exact:true}).waitFor();
+    await page.getByRole('button', {name:'打开 Alias duplicate',exact:true}).waitFor({state:'detached'});
+    await page.getByRole('tab', {name:'手记', exact:true}).click();
+    await page.getByRole('button', {name:'打开 Alias duplicate',exact:true}).waitFor();
+    await page.getByRole('button', {name:'筛选笔记',exact:true}).click();
+    await page.getByRole('button', {name:'有图片',exact:true}).click();
+    await page.getByRole('button', {name:'完成',exact:true}).click();
     await page.getByRole('button', {name:'打开 Property only',exact:true}).waitFor();
     await page.getByRole('button', {name:'打开 Hidden cover',exact:true}).waitFor({state:'detached'});
+    await page.getByRole('button', {name:'清除所有筛选'}).click();
     await page.getByRole('tab', {name:'全部类型'}).click();
     const carousel = preview('Body cover').getByRole('group', { name: '笔记图片' });
     await carousel.scrollIntoViewIfNeeded();
@@ -1161,7 +1169,7 @@ test('home and all-notes galleries start at the first readable cover and fall ba
     await editor.press('Home');
     await page.keyboard.insertText('UndoHistoryProbe');
     await type.click();
-    await page.getByRole('option', {name:'选项 文字', exact:true}).click();
+    await page.getByRole('option', {name:'选项 手记', exact:true}).click();
     const waitForOverride = value => page.waitForFunction(async expected => {
       const root = await navigator.storage.getDirectory();
       try {
@@ -1189,7 +1197,7 @@ test('home and all-notes galleries start at the first readable cover and fall ba
     assert.deepEqual(await color(preview('Property cover'), true), [0, 255, 0, 255]);
     await page.getByRole('button', {name:'打开 Property cover', exact:true}).locator('span').waitFor();
     await page.getByRole('button', {name:'打开 Property cover', exact:true}).click();
-    await type.getByText('文字', {exact:true}).waitFor();
+    await type.getByText('手记', {exact:true}).waitFor();
     await page.getByRole('button', {name:'属性菜单 内容类型'}).click();
     await page.getByRole('menuitem', {name:'恢复自动判断'}).click();
     await waitForOverride(false);

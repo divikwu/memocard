@@ -17,7 +17,7 @@ struct IOSThemeSurfaces {
     static let classicNeutral = IOSThemeSurfaces(
         background: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 10/255, green: 10/255, blue: 10/255, alpha: 255/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) },
         card: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 23/255, green: 23/255, blue: 23/255, alpha: 255/255) : UIColor(red: 245/255, green: 245/255, blue: 245/255, alpha: 255/255) },
-        collection: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 10/255, green: 10/255, blue: 10/255, alpha: 255/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) },
+        collection: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 23/255, green: 23/255, blue: 23/255, alpha: 255/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) },
         control: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 19/255) : UIColor(red: 229/255, green: 229/255, blue: 229/255, alpha: 128/255) },
         action: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 19/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) },
         controlSelected: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 51/255) : UIColor(red: 0/255, green: 0/255, blue: 0/255, alpha: 36/255) },
@@ -28,7 +28,7 @@ struct IOSThemeSurfaces {
     static let classicSlate = IOSThemeSurfaces(
         background: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 2/255, green: 6/255, blue: 24/255, alpha: 255/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) },
         card: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 15/255, green: 23/255, blue: 43/255, alpha: 255/255) : UIColor(red: 245/255, green: 245/255, blue: 245/255, alpha: 255/255) },
-        collection: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 2/255, green: 6/255, blue: 24/255, alpha: 255/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) },
+        collection: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 15/255, green: 23/255, blue: 43/255, alpha: 255/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) },
         control: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 19/255) : UIColor(red: 225/255, green: 231/255, blue: 239/255, alpha: 128/255) },
         action: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 19/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) },
         controlSelected: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 51/255) : UIColor(red: 0/255, green: 0/255, blue: 0/255, alpha: 36/255) },
@@ -102,43 +102,43 @@ struct IOSAccentColors {
         "lime": IOSAccentColors(
         text: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 216/255, green: 249/255, blue: 153/255, alpha: 255/255) : UIColor(red: 60/255, green: 99/255, blue: 0/255, alpha: 255/255) },
         icon: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 216/255, green: 249/255, blue: 153/255, alpha: 255/255) : UIColor(red: 60/255, green: 99/255, blue: 0/255, alpha: 255/255) },
-        fill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 187/255, green: 244/255, blue: 81/255, alpha: 255/255) : UIColor(red: 73/255, green: 125/255, blue: 0/255, alpha: 255/255) },
-        onFill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 25/255, green: 46/255, blue: 3/255, alpha: 255/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) }
+        fill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 187/255, green: 244/255, blue: 81/255, alpha: 255/255) : UIColor(red: 124/255, green: 207/255, blue: 0/255, alpha: 255/255) },
+        onFill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 25/255, green: 46/255, blue: 3/255, alpha: 255/255) : UIColor(red: 0/255, green: 0/255, blue: 0/255, alpha: 255/255) }
         ),
         "green": IOSAccentColors(
         text: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 185/255, green: 248/255, blue: 207/255, alpha: 255/255) : UIColor(red: 1/255, green: 102/255, blue: 48/255, alpha: 255/255) },
         icon: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 185/255, green: 248/255, blue: 207/255, alpha: 255/255) : UIColor(red: 1/255, green: 102/255, blue: 48/255, alpha: 255/255) },
-        fill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 123/255, green: 241/255, blue: 168/255, alpha: 255/255) : UIColor(red: 0/255, green: 130/255, blue: 54/255, alpha: 255/255) },
-        onFill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 3/255, green: 46/255, blue: 21/255, alpha: 255/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) }
+        fill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 123/255, green: 241/255, blue: 168/255, alpha: 255/255) : UIColor(red: 0/255, green: 201/255, blue: 80/255, alpha: 255/255) },
+        onFill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 3/255, green: 46/255, blue: 21/255, alpha: 255/255) : UIColor(red: 0/255, green: 0/255, blue: 0/255, alpha: 255/255) }
         ),
         "emerald": IOSAccentColors(
         text: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 164/255, green: 244/255, blue: 207/255, alpha: 255/255) : UIColor(red: 0/255, green: 96/255, blue: 69/255, alpha: 255/255) },
         icon: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 164/255, green: 244/255, blue: 207/255, alpha: 255/255) : UIColor(red: 0/255, green: 96/255, blue: 69/255, alpha: 255/255) },
-        fill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 94/255, green: 233/255, blue: 181/255, alpha: 255/255) : UIColor(red: 0/255, green: 122/255, blue: 85/255, alpha: 255/255) },
-        onFill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0/255, green: 44/255, blue: 34/255, alpha: 255/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) }
+        fill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 94/255, green: 233/255, blue: 181/255, alpha: 255/255) : UIColor(red: 0/255, green: 188/255, blue: 125/255, alpha: 255/255) },
+        onFill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0/255, green: 44/255, blue: 34/255, alpha: 255/255) : UIColor(red: 0/255, green: 0/255, blue: 0/255, alpha: 255/255) }
         ),
         "teal": IOSAccentColors(
         text: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 150/255, green: 247/255, blue: 228/255, alpha: 255/255) : UIColor(red: 0/255, green: 95/255, blue: 90/255, alpha: 255/255) },
         icon: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 150/255, green: 247/255, blue: 228/255, alpha: 255/255) : UIColor(red: 0/255, green: 95/255, blue: 90/255, alpha: 255/255) },
-        fill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 70/255, green: 237/255, blue: 213/255, alpha: 255/255) : UIColor(red: 0/255, green: 120/255, blue: 111/255, alpha: 255/255) },
-        onFill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 2/255, green: 47/255, blue: 46/255, alpha: 255/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) }
+        fill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 70/255, green: 237/255, blue: 213/255, alpha: 255/255) : UIColor(red: 0/255, green: 187/255, blue: 167/255, alpha: 255/255) },
+        onFill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 2/255, green: 47/255, blue: 46/255, alpha: 255/255) : UIColor(red: 0/255, green: 0/255, blue: 0/255, alpha: 255/255) }
         ),
         "cyan": IOSAccentColors(
         text: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 162/255, green: 244/255, blue: 253/255, alpha: 255/255) : UIColor(red: 0/255, green: 95/255, blue: 120/255, alpha: 255/255) },
         icon: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 162/255, green: 244/255, blue: 253/255, alpha: 255/255) : UIColor(red: 0/255, green: 95/255, blue: 120/255, alpha: 255/255) },
-        fill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 83/255, green: 234/255, blue: 253/255, alpha: 255/255) : UIColor(red: 0/255, green: 117/255, blue: 149/255, alpha: 255/255) },
-        onFill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 5/255, green: 51/255, blue: 69/255, alpha: 255/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) }
+        fill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 83/255, green: 234/255, blue: 253/255, alpha: 255/255) : UIColor(red: 0/255, green: 184/255, blue: 219/255, alpha: 255/255) },
+        onFill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 5/255, green: 51/255, blue: 69/255, alpha: 255/255) : UIColor(red: 0/255, green: 0/255, blue: 0/255, alpha: 255/255) }
         ),
         "sky": IOSAccentColors(
         text: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 184/255, green: 230/255, blue: 254/255, alpha: 255/255) : UIColor(red: 0/255, green: 89/255, blue: 138/255, alpha: 255/255) },
         icon: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 184/255, green: 230/255, blue: 254/255, alpha: 255/255) : UIColor(red: 0/255, green: 89/255, blue: 138/255, alpha: 255/255) },
-        fill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 116/255, green: 212/255, blue: 255/255, alpha: 255/255) : UIColor(red: 0/255, green: 105/255, blue: 168/255, alpha: 255/255) },
-        onFill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 5/255, green: 47/255, blue: 74/255, alpha: 255/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) }
+        fill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 116/255, green: 212/255, blue: 255/255, alpha: 255/255) : UIColor(red: 0/255, green: 166/255, blue: 244/255, alpha: 255/255) },
+        onFill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 5/255, green: 47/255, blue: 74/255, alpha: 255/255) : UIColor(red: 0/255, green: 0/255, blue: 0/255, alpha: 255/255) }
         ),
         "blue": IOSAccentColors(
         text: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 190/255, green: 219/255, blue: 255/255, alpha: 255/255) : UIColor(red: 25/255, green: 60/255, blue: 184/255, alpha: 255/255) },
         icon: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 190/255, green: 219/255, blue: 255/255, alpha: 255/255) : UIColor(red: 25/255, green: 60/255, blue: 184/255, alpha: 255/255) },
-        fill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 142/255, green: 197/255, blue: 255/255, alpha: 255/255) : UIColor(red: 20/255, green: 71/255, blue: 230/255, alpha: 255/255) },
+        fill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 142/255, green: 197/255, blue: 255/255, alpha: 255/255) : UIColor(red: 21/255, green: 93/255, blue: 252/255, alpha: 255/255) },
         onFill: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 22/255, green: 37/255, blue: 86/255, alpha: 255/255) : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 255/255) }
         )
     ]
@@ -158,6 +158,7 @@ enum SidebarPreviewPalette {
     static let light: [String: [Double]] = [
         "background": [245, 245, 245, 255],
         "card": [255, 255, 255, 255],
+        "grouped": [34, 34, 34, 15],
         "collection": [255, 255, 255, 255],
         "control": [229, 229, 229, 128],
         "action": [255, 255, 255, 255],
@@ -188,23 +189,23 @@ enum SidebarPreviewPalette {
         "sidebar-active-dark": [255, 255, 255, 255],
         "sidebar-disabled": [161, 161, 161, 255],
         "sidebar-icon": [115, 115, 115, 255],
-        "tag-default-bg": [38, 38, 38, 20],
+        "tag-default-bg": [34, 34, 34, 15],
         "tag-default-fg": [38, 38, 38, 255],
-        "tag-brown-bg": [115, 51, 26, 20],
+        "tag-brown-bg": [102, 51, 34, 15],
         "tag-brown-fg": [110, 47, 29, 255],
-        "tag-orange-bg": [166, 51, 0, 20],
+        "tag-orange-bg": [170, 51, 0, 15],
         "tag-orange-fg": [159, 45, 0, 255],
-        "tag-yellow-bg": [140, 77, 0, 20],
+        "tag-yellow-bg": [136, 68, 0, 15],
         "tag-yellow-fg": [137, 75, 0, 255],
-        "tag-green-bg": [0, 102, 51, 20],
+        "tag-green-bg": [0, 102, 51, 15],
         "tag-green-fg": [1, 102, 48, 255],
-        "tag-blue-bg": [26, 64, 179, 20],
+        "tag-blue-bg": [17, 68, 187, 15],
         "tag-blue-fg": [25, 60, 184, 255],
-        "tag-purple-bg": [115, 13, 179, 20],
+        "tag-purple-bg": [102, 17, 170, 15],
         "tag-purple-fg": [110, 17, 176, 255],
-        "tag-pink-bg": [166, 0, 77, 20],
+        "tag-pink-bg": [170, 0, 85, 15],
         "tag-pink-fg": [163, 0, 76, 255],
-        "tag-red-bg": [153, 13, 13, 20],
+        "tag-red-bg": [153, 0, 17, 15],
         "tag-red-fg": [159, 7, 18, 255],
         "callout-brown": [253, 239, 228, 255],
         "callout-orange": [255, 237, 212, 255],
@@ -219,6 +220,7 @@ enum SidebarPreviewPalette {
     static let dark: [String: [Double]] = [
         "background": [10, 10, 10, 255],
         "card": [23, 23, 23, 255],
+        "grouped": [255, 255, 255, 15],
         "collection": [23, 23, 23, 255],
         "control": [255, 255, 255, 19],
         "action": [255, 255, 255, 19],
@@ -249,23 +251,23 @@ enum SidebarPreviewPalette {
         "sidebar-active-dark": [255, 255, 255, 26],
         "sidebar-disabled": [82, 82, 82, 255],
         "sidebar-icon": [161, 161, 161, 255],
-        "tag-default-bg": [230, 230, 230, 41],
+        "tag-default-bg": [255, 255, 255, 15],
         "tag-default-fg": [229, 229, 229, 255],
-        "tag-brown-bg": [243, 224, 193, 41],
+        "tag-brown-bg": [238, 221, 187, 15],
         "tag-brown-fg": [245, 221, 193, 255],
-        "tag-orange-bg": [255, 211, 168, 41],
+        "tag-orange-bg": [255, 221, 170, 15],
         "tag-orange-fg": [255, 214, 168, 255],
-        "tag-yellow-bg": [255, 243, 131, 41],
+        "tag-yellow-bg": [255, 238, 136, 15],
         "tag-yellow-fg": [255, 240, 133, 255],
-        "tag-green-bg": [187, 249, 205, 41],
+        "tag-green-bg": [187, 255, 204, 15],
         "tag-green-fg": [185, 248, 207, 255],
-        "tag-blue-bg": [187, 218, 255, 41],
+        "tag-blue-bg": [187, 221, 255, 15],
         "tag-blue-fg": [190, 219, 255, 255],
-        "tag-purple-bg": [230, 211, 255, 41],
+        "tag-purple-bg": [238, 221, 255, 15],
         "tag-purple-fg": [233, 212, 255, 255],
-        "tag-pink-bg": [255, 205, 230, 41],
+        "tag-pink-bg": [255, 204, 238, 15],
         "tag-pink-fg": [252, 206, 232, 255],
-        "tag-red-bg": [255, 199, 199, 41],
+        "tag-red-bg": [255, 204, 204, 15],
         "tag-red-fg": [255, 201, 201, 255],
         "callout-brown": [44, 34, 26, 255],
         "callout-orange": [68, 19, 6, 255],

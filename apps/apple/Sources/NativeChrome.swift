@@ -284,8 +284,13 @@ private struct NativeSidebarContainer: UIViewControllerRepresentable {
 private struct NativeMainChrome: View {
     @ObservedObject var host: NativeHost
     @State private var captureOnScreen = false
+    @State private var tagSheet: TagSheet?
     @Namespace private var noteTransition
-    @State private var notePath: [IOSLibraryEditorRoute] = []
+    private enum Destination: Hashable {
+        case tag
+        case note(IOSLibraryEditorRoute)
+        case tagEditor
+    }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var settingsState: NativeSurfaceState
     @ObservedObject private var chromeState: NativeSurfaceState
@@ -334,10 +339,23 @@ private struct NativeMainChrome: View {
         presentation.value.alert
     }
 
+    private var destinations: [Destination] {
+        var path: [Destination] = []
+        if host.page == .tags, host.directoryTag != nil { path.append(.tag) }
+        if let route = host.libraryEditor { path.append(.note(route)) }
+        else if !path.isEmpty && host.editor != nil { path.append(.tagEditor) }
+        return path
+    }
+
     var body: some View {
-        NavigationStack(path: Binding(get: { notePath }, set: { path in
-            notePath = path
-            if path.isEmpty { host.dismissLibraryEditor() }
+        NavigationStack(path: Binding(get: { destinations }, set: { path in
+            guard path.count < destinations.count else { return }
+            if destinations.last == .tagEditor {
+                host.run { try await host.closeEditor() }
+                return
+            }
+            host.dismissLibraryEditor()
+            if path.isEmpty, host.directoryTag != nil { host.navigate(.tags) }
         })) {
             ZStack {
                 documentContent()
@@ -415,35 +433,7 @@ private struct NativeMainChrome: View {
                         if chrome.leading?.id != "back" && host.page != .tags {
                             ToolbarItem(placement: .topBarTrailing) {
                                 if host.page == .notes, host.vault != nil {
-                                    let tagCount = host.selectedTags.count
-                                    let filterCount = tagCount + host.quickFilters.count
-                                        + host.selectedProperties.values.reduce(0) { $0 + $1.count }
-                                    NativeToolbarButtonPair {
-                                        HStack(spacing: 0) {
-                                            Button { host.present("collection-filters") } label: {
-                                                HStack(spacing: 3) {
-                                                    Image("Collection-filter").renderingMode(.template).resizable().scaledToFit()
-                                                        .frame(width: 20, height: 20)
-                                                    if filterCount > 0 {
-                                                        Text("\(filterCount)")
-                                                            .font(.caption.weight(.semibold).monospacedDigit())
-                                                            .lineLimit(1).minimumScaleFactor(0.7)
-                                                    }
-                                                }
-                                                .foregroundStyle(filterCount > 0 ? host.appearance.tint : host.appearance.primaryIcon)
-                                                .frame(width: 44, height: 44).contentShape(Rectangle())
-                                            }
-                                            .accessibilityLabel("筛选笔记")
-                                            .accessibilityValue(tagCount > 0 && tagCount == filterCount ? "已选 \(tagCount) 个标签" : "已选 \(filterCount) 项")
-                                            NativePageMenu(host: host, chrome: chrome, hitSize: 44) {
-                                                NativeCollectionLayoutMenu(host: host, chrome: chrome)
-                                            }
-                                        }
-                                        .labelStyle(.iconOnly)
-                                        .buttonStyle(.plain)
-                                        .environment(\.iosAppearance, host.appearance)
-                                    }
-                                    .frame(width: 88, height: 44)
+                                    collectionActions(in: chrome)
                                 } else {
                                     NativePageMenu(host: host, chrome: chrome) {
                                         if host.page == .home || host.page == .notes {
@@ -456,51 +446,43 @@ private struct NativeMainChrome: View {
                     }
                 }
                 .toolbar(presentation.value.webDialogOpen ? .hidden : .visible, for: .navigationBar)
-                .modifier(NativeBottomBar {
-                    if !presentation.value.webDialogOpen, let chrome {
-                        let bottom = (chrome.bottom ?? []).filter { action in !tabs.contains { $0.id == action.id } }
-                        VStack(spacing: 0) {
-                            if !tabs.isEmpty, let capture = chrome.sections?.first(where: { $0.id == "quick-capture" })?.actions?.first {
-                                HStack(alignment: .top, spacing: -8) {
-                                    NativeTabBar(colors: host.appearance.foreground, tabs: tabs, destinations: chrome.sections?.first(where: { $0.id == "destinations" })?.actions ?? []) {
-                                        host.nativeAction(chrome, $0)
-                                    }
-                                    // A glass tab bar captures both tint and accessibility when its controls are installed.
-                                    .id(tabs.map { $0.disabled == true })
-                                    captureShortcut(capture, in: chrome)
-                                }
-                            } else if !bottom.isEmpty {
-                                HStack(spacing: 12) {
-                                    ForEach(bottom) { item in
-                                        bottomAction(item, in: chrome)
-                                            .frame(width: item.id == "search" ? 48 : nil)
-                                            .frame(maxWidth: item.id == "capture" ? .infinity : nil)
+                .modifier(libraryBottomBarPlacement)
+                .navigationDestination(for: Destination.self) { destination in
+                    switch destination {
+                    case .tag:
+                        if host.page == .tags, let tag = host.directoryTag {
+                            IOSLibraryView(host: host, noteTransition: noteTransition, showsTagNotes: true)
+                                .background(pageBackground.ignoresSafeArea())
+                                .navigationTitle("")
+                                .navigationBarTitleDisplayMode(.inline)
+                                .tagFormSheet(host: host, item: $tagSheet)
+                                .toolbar {
+                                    if let chrome {
+                                        ToolbarItem(placement: .topBarTrailing) { collectionActions(in: chrome, tag: tag) }
                                     }
                                 }
-                                .controlSize(.large)
-                                .foregroundStyle(host.appearance.primaryText)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 8)
-                            }
+                                .modifier(NativePhoneScrollEdges(enabled: usesBottomNavigation))
+                                .modifier(libraryBottomBarPlacement)
+                        }
+                    case .note(let route):
+                        let screen = IOSLibraryEditorScreen(host: host, route: route, background: pageBackground)
+                        if #available(iOS 18, *), !reduceMotion {
+                            screen.navigationTransition(.zoom(sourceID: route.transitionSource, in: noteTransition))
+                        } else {
+                            screen
+                        }
+                    case .tagEditor:
+                        if let editor = host.editor {
+                            IOSEditor(host: host, session: editor, showsBackButton: true) { EmptyView() }
+                                .id(editor.draftKey)
+                                .tint(host.appearance.tint)
+                                .navigationBarBackButtonHidden()
+                                .alert("操作未完成", isPresented: Binding(get: { host.problem != nil }, set: { if !$0 { host.problem = nil } })) {
+                                    Button("好") { host.problem = nil }
+                                } message: { Text(host.problem ?? "") }
                         }
                     }
-                })
-                // A floating panel owns its keyboard inset through the end of dismissal.
-                .ignoresSafeArea(search != nil || capture != nil || captureOnScreen ? .all : .container, edges: tabs.isEmpty ? [] : .bottom)
-                .navigationDestination(for: IOSLibraryEditorRoute.self) { route in
-                    let screen = IOSLibraryEditorScreen(host: host, route: route, background: pageBackground)
-                    if #available(iOS 18, *), !reduceMotion {
-                        screen
-                            .navigationTransition(.zoom(sourceID: route.transitionSource, in: noteTransition))
-                    } else {
-                        screen
-                    }
                 }
-        }
-        .onChange(of: host.libraryEditor, initial: true) { _, route in
-            let path = route.map { [$0] } ?? []
-            guard notePath != path else { return }
-            notePath = path
         }
         .accessibilityHidden(search != nil || capture != nil || captureOnScreen || presentation.value.navigationOpen)
         .preferredColorScheme(chrome?.theme == "dark" ? .dark : chrome?.theme == "light" ? .light : nil)
@@ -525,6 +507,72 @@ private struct NativeMainChrome: View {
         .environment(\.iosAppearance, host.appearance)
         .modifier(IOSProductText())
         .scrollIndicators(.never)
+    }
+
+    private func collectionActions(in chrome: NativeSurface, tag: String? = nil) -> some View {
+        let tagCount = host.collectionFilters.tags.count
+        let filterCount = host.collectionFilters.sheetSelectionCount
+        return NativeToolbarButtonPair(appearance: host.appearance) {
+            Button { host.present("collection-filters") } label: {
+                HStack(spacing: 3) {
+                    Image("Collection-filter").renderingMode(.template).resizable().scaledToFit()
+                        .frame(width: 20, height: 20)
+                    if filterCount > 0 {
+                        Text("\(filterCount)")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                }
+                .foregroundStyle(filterCount > 0 ? host.appearance.tint : host.appearance.primaryIcon)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("筛选笔记")
+            .accessibilityValue(tagCount > 0 && tagCount == filterCount ? "已选 \(tagCount) 个标签" : "已选 \(filterCount) 项")
+            NativePageMenu(host: host, chrome: chrome, hitSize: 44) {
+                if let tag {
+                    Section {
+                        Button("编辑标签", systemImage: "pencil") { tagSheet = TagSheet(group: false, key: tag) }
+                    }
+                }
+                NativeCollectionLayoutMenu(host: host, chrome: chrome)
+            }
+        }
+    }
+
+    private var libraryBottomBarPlacement: some ViewModifier {
+        // A floating panel owns its keyboard inset through the end of dismissal.
+        let regions: SafeAreaRegions = search != nil || capture != nil || captureOnScreen ? .all : .container
+        return NativeBottomBar(ignoredRegions: tabs.isEmpty ? [] : regions) { libraryBottomBar }
+    }
+
+    @ViewBuilder private var libraryBottomBar: some View {
+        if !presentation.value.webDialogOpen, let chrome {
+            let bottom = (chrome.bottom ?? []).filter { action in !tabs.contains { $0.id == action.id } }
+            VStack(spacing: 0) {
+                if !tabs.isEmpty, let capture = chrome.sections?.first(where: { $0.id == "quick-capture" })?.actions?.first {
+                    HStack(alignment: .top, spacing: -8) {
+                        NativeTabBar(colors: host.appearance.foreground, tabs: tabs, destinations: chrome.sections?.first(where: { $0.id == "destinations" })?.actions ?? []) {
+                            host.nativeAction(chrome, $0)
+                        }
+                        // A glass tab bar captures both tint and accessibility when its controls are installed.
+                        .id(tabs.map { $0.disabled == true })
+                        captureShortcut(capture, in: chrome)
+                    }
+                } else if !bottom.isEmpty {
+                    HStack(spacing: 12) {
+                        ForEach(bottom) { item in
+                            bottomAction(item, in: chrome)
+                                .frame(width: item.id == "search" ? 48 : nil)
+                                .frame(maxWidth: item.id == "capture" ? .infinity : nil)
+                        }
+                    }
+                    .controlSize(.large)
+                    .foregroundStyle(host.appearance.primaryText)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                }
+            }
+        }
     }
 
     private var pageBackground: Color {
@@ -1150,11 +1198,15 @@ private struct NativePhoneScrollEdges: ViewModifier {
 }
 
 private struct NativeBottomBar<Bar: View>: ViewModifier {
+    let ignoredRegions: SafeAreaRegions
     @ViewBuilder let bar: () -> Bar
-    @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.safeAreaBar(edge: .bottom, spacing: 0, content: bar)
-        } else { content.safeAreaInset(edge: .bottom, spacing: 0, content: bar) }
+    func body(content: Content) -> some View {
+        Group {
+            if #available(iOS 26.0, *) {
+                content.safeAreaBar(edge: .bottom, spacing: 0, content: bar)
+            } else { content.safeAreaInset(edge: .bottom, spacing: 0, content: bar) }
+        }
+        .ignoresSafeArea(ignoredRegions, edges: .bottom)
     }
 }
 
@@ -1185,7 +1237,11 @@ private struct NativeFloatingCaptureOverlay: View {
     var body: some View {
         ZStack {
             if let panel = surface ?? retained {
-                Color.black.opacity(fading ? 0 : 0.14).ignoresSafeArea()
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .environment(\.colorScheme, .light)
+                    .ignoresSafeArea()
+                    .opacity(fading ? 0 : 1)
                     .onTapGesture { if let surface, surface.busy != true { host.nativeAction(surface, "close") } }
                     .accessibilityHidden(true).transition(.opacity)
                 NativeDesignedPanel(host: host, id: panel.id, instance: panel.instance)
@@ -1257,11 +1313,22 @@ struct NativeCloseButton: View {
 }
 
 // Host both controls in one bar item so the toolbar keeps their individual hit regions.
-private struct NativeToolbarButtonPair<Content: View>: UIViewRepresentable {
+struct NativeToolbarButtonPair<Content: View>: UIViewRepresentable {
+    let appearance: IOSAppearance
     @ViewBuilder let content: () -> Content
 
-    private var configuration: UIHostingConfiguration<Content, EmptyView> {
-        UIHostingConfiguration(content: content).margins(.all, 0)
+    private var configuration: some UIContentConfiguration {
+        UIHostingConfiguration {
+            HStack(spacing: 0, content: content)
+                .labelStyle(.iconOnly)
+                .buttonStyle(.plain)
+                .environment(\.iosAppearance, appearance)
+        }
+        .margins(.all, 0)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIView, context: Context) -> CGSize? {
+        CGSize(width: 88, height: 44)
     }
 
     func makeUIView(context: Context) -> UIView { configuration.makeContentView() }
@@ -1275,7 +1342,7 @@ struct NativeCollectionLayoutMenu: View {
     var body: some View {
         Section("布局") {
             Picker("布局", selection: Binding(get: { host.layout }, set: { host.nativeAction(chrome, $0) })) {
-                if host.page == .tags {
+                if host.page == .tags && host.directoryTag == nil {
                     Label("标签布局", systemImage: "tag").tag("cards")
                     Label("列表布局", systemImage: "list.bullet").tag("list")
                 } else {
@@ -1286,7 +1353,7 @@ struct NativeCollectionLayoutMenu: View {
             .pickerStyle(.inline)
             .labelsHidden()
         }
-        if host.page != .tags && host.layout == "cards" {
+        if (host.page != .tags || host.directoryTag != nil) && host.layout == "cards" {
             Menu("网格列数", systemImage: "rectangle.split.2x1") {
                 Picker("网格列数", selection: $host.gridColumns) {
                     Label("1", systemImage: "rectangle").tag(1)
@@ -1428,7 +1495,7 @@ private struct LinkedVaultRow: View {
             .accessibilityLabel("笔记库操作 " + item.title)
         }
         .buttonStyle(.borderless)
-        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 12))
+        .iosFormRow(verticalPadding: 0)
         .alert("移除「\(item.title)」？", isPresented: $confirming) {
             Button("取消", role: .cancel) {}
             Button("移除", role: .destructive, action: remove)
@@ -1491,46 +1558,55 @@ private struct NativePanel: View {
     }
 
     private func panelList(_ surface: NativeSurface) -> some View {
-        IOSList {
+        IOSForm {
             if surface.busy == true || surface.loading == true { ProgressView("处理中…") }
             if let message = surface.message, !message.isEmpty { Text(message).foregroundStyle(host.appearance.secondaryText) }
             if let error = surface.error, !error.isEmpty { Text(error).foregroundStyle(host.appearance.errorText).accessibilityAddTraits(.updatesFrequently) }
             ForEach(surface.sections ?? []) { section in
-                Section {
-                    ForEach(section.fields ?? []) { field in
-                        if field.kind == "multiline" {
-                            TextEditor(text: binding(field, in: surface))
-                                .frame(minHeight: 150)
-                                .overlay(alignment: .topLeading) {
-                                    if binding(field, in: surface).wrappedValue.isEmpty {
-                                        Text(field.title).foregroundStyle(host.appearance.secondaryText).padding(.top, 8).padding(.leading, 5).allowsHitTesting(false)
+                let fields = section.fields ?? []
+                let actions = section.actions ?? []
+                if !fields.isEmpty || !actions.isEmpty || section.message?.isEmpty == false {
+                    IOSFormSection(heading: section.title) {
+                        ForEach(fields) { field in
+                            if field.id != fields.first?.id { IOSGroupedDivider() }
+                            if field.kind == "multiline" {
+                                TextEditor(text: binding(field, in: surface))
+                                    .frame(minHeight: 150)
+                                    .overlay(alignment: .topLeading) {
+                                        if binding(field, in: surface).wrappedValue.isEmpty {
+                                            Text(field.title).foregroundStyle(host.appearance.secondaryText).padding(.top, 8).padding(.leading, 5).allowsHitTesting(false)
+                                        }
                                     }
-                                }
-                                .focused($focusedField, equals: field.id)
-                                .accessibilityLabel(field.title)
-                                .disabled(field.disabled == true)
-                        } else {
-                            TextField(field.title, text: binding(field, in: surface)).focused($focusedField, equals: field.id).disabled(field.disabled == true).accessibilityLabel(field.title)
-                        }
-                    }
-                    ForEach(section.actions ?? []) { item in
-                        if surface.id == "vault", section.id == "vaults" {
-                            LinkedVaultRow(item: item) { host.nativeAction(surface, item.id) } remove: {
-                                host.nativeAction(surface, "remove-vault", value: item.id)
+                                    .focused($focusedField, equals: field.id)
+                                    .accessibilityLabel(field.title)
+                                    .disabled(field.disabled == true)
+                                    .iosFormRow()
+                            } else {
+                                TextField(field.title, text: binding(field, in: surface)).focused($focusedField, equals: field.id).disabled(field.disabled == true).accessibilityLabel(field.title)
+                                    .iosFormRow()
                             }
-                            .disabled(host.busy)
-                        } else {
-                            NativeActionButton(action: item) { host.nativeAction(surface, item.id) }
-                                .tint(item.destructive == true ? host.appearance.errorText : host.appearance.primaryText)
-                                .id(item.id)
+                        }
+                        ForEach(actions) { item in
+                            if !fields.isEmpty || item.id != actions.first?.id { IOSGroupedDivider() }
+                            if surface.id == "vault", section.id == "vaults" {
+                                LinkedVaultRow(item: item) { host.nativeAction(surface, item.id) } remove: {
+                                    host.nativeAction(surface, "remove-vault", value: item.id)
+                                }
+                                .disabled(host.busy)
+                            } else {
+                                NativeActionButton(action: item) { host.nativeAction(surface, item.id) }
+                                    .buttonStyle(IOSFormActionStyle())
+                                    .id(item.id)
+                            }
+                        }
+                        if let message = section.message, !message.isEmpty {
+                            if !fields.isEmpty || !actions.isEmpty { IOSGroupedDivider() }
+                            Text(message).foregroundStyle(host.appearance.secondaryText).textSelection(.enabled).iosFormRow()
                         }
                     }
-                    if let message = section.message, !message.isEmpty { Text(message).foregroundStyle(host.appearance.secondaryText).textSelection(.enabled) }
-                } header: { if let title = section.title { Text(title) } }
+                }
             }
         }
-        .scrollContentBackground(surface.id == "vault" ? .automatic : .hidden)
-        .scrollDismissesKeyboard(.interactively)
         .onChange(of: surface.instance, initial: true) { values = [:] }
         .onChange(of: surface.resetKey) { values = [:] }
         .onChange(of: surface.sections?.flatMap { $0.fields ?? [] }.map { $0.value }) { _, _ in
