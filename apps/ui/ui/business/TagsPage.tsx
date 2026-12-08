@@ -44,7 +44,7 @@ const tagViews = [
   { id: "all", title: "全部", icon: <TagIcon /> },
   { id: "groups", title: "标签群组", icon: groupIcon },
 ];
-const viewTabStyles = "group/view-tab flex-none gap-1.5 md:bg-control font-normal text-primary hover:bg-[color-mix(in_oklch,var(--color-background-control),var(--color-text-primary)_5%)] data-active:font-medium data-active:hover:bg-tab-active";
+const viewTabStyles = "group/view-tab flex-none gap-1.5 font-normal text-primary hover:bg-[color-mix(in_oklch,var(--tag-default-bg),var(--color-text-primary)_5%)] data-active:font-medium data-active:hover:bg-tab-active";
 const viewTabIconStyles = "text-secondary group-data-active/view-tab:text-primary group-hover/view-tab:text-inherit";
 
 type Tag = { name: string; count: number };
@@ -76,7 +76,7 @@ export function TagsPage({ tags: indexedTags, heading, vaultId, loading, connect
   const useNoteTabStyles = minimalTheme && layout === "topbar";
   const hasCreateMenu = classicTheme || minimalTheme;
   const viewTabClassName = classicTheme ? "group/view-tab gap-1.5" : viewTabStyles;
-  const { preferences, error, togglePinned, saveAppearance, updatePreferences } = useTagPreferences(vaultId);
+  const { preferences, error, saveAppearance, updatePreferences } = useTagPreferences(vaultId);
   const tags = useMemo(() => {
     const known = new Set(indexedTags.map(tag => tag.name));
     const unused = Object.keys(preferences.labels ?? {}).filter(name => !known.has(name));
@@ -93,7 +93,6 @@ export function TagsPage({ tags: indexedTags, heading, vaultId, loading, connect
   const mobile = useIsMobile();
   const docked = mobile && layout === "drawer" && hasCreateMenu;
   const [editing, setEditing] = useState<{path: string; anchor: HTMLElement; list?: string; groupId?: string; anchorIsTrigger?: boolean} | null>(null);
-  const [pinning, setPinning] = useState(false);
   const [savingMembership, setSavingMembership] = useState(false);
   const [focusPath, setFocusPath] = useState<{name: string; groupId?: string} | null>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -164,11 +163,6 @@ export function TagsPage({ tags: indexedTags, heading, vaultId, loading, connect
     (target ?? fallbackFocus())?.focus();
     setFocusPath(null);
   }, [focusPath, tags]);
-  const pin = async (path: string) => {
-    setPinning(true);
-    try { await togglePinned(path); }
-    finally { setPinning(false); }
-  };
   const mobileEmpty = (group: boolean) => <MobileEmptyState
     kind={needle ? "loupe" : "drawer"}
     title={needle ? (group ? "没有找到相关群组" : "没有找到相关标签") : (group ? "还没有标签群组" : "还没有标签")}
@@ -182,18 +176,15 @@ export function TagsPage({ tags: indexedTags, heading, vaultId, loading, connect
   const chip = (tag: Tag, label: string) => <>
           <TagDirectoryChip tag={tag} disabled={disabled || !connected} onSelect={() => onSelect(tag.name)}
             icon={<TagIcon value={preferences.icons[tag.name]} />} />
-          {connected && !disabled && <TagActionsMenu label={`标签操作 ${tag.name}`} className="ui-tag-directory-chip-menu">
+          {canEditGroups && <TagActionsMenu label={`标签操作 ${tag.name}`} className="ui-tag-directory-chip-menu">
             {(getAnchor, afterClose) => <>
-              {canEditGroups && <DropdownMenuItem onSelect={() => afterClose(() => {
+              <DropdownMenuItem onSelect={() => afterClose(() => {
                 const anchor = getAnchor()?.closest("li")?.querySelector<HTMLButtonElement>(".ui-tag-directory-chip");
                 if (!anchor) return;
                 returnPath.current = tag.name;
                 setEditing({path: tag.name, anchor, list: label, anchorIsTrigger: false});
-              })}>编辑名称/图标</DropdownMenuItem>}
-              {canEditGroups && membershipMenu(tag.name)}
-              <DropdownMenuItem disabled={pinning} onSelect={() => void pin(tag.name)}>
-                {preferences.pinned.includes(tag.name) ? "取消置顶" : "置顶标签"}
-              </DropdownMenuItem>
+              })}>编辑名称/图标</DropdownMenuItem>
+              {membershipMenu(tag.name)}
             </>}
           </TagActionsMenu>}
   </>;
@@ -687,12 +678,12 @@ function TagDraftRows({ ref, draft, disabled, onClose, onSaveLabel, updateGroups
       void commit();
     }
   }}>
-    <TableRow className="ui-tag-directory-row ui-tag-draft-row" aria-busy={busy}>
+    <TreeRow render={<TableRow />} className="ui-tag-directory-row ui-tag-draft-row" aria-busy={busy}>
       <TableCell>
         <div className="ui-tag-directory-group-name ui-tag-draft-name">
           <span className="ui-tag-directory-icon ui-tag-directory-icon-static">{isGroup ? <TagIcon value={group?.icon} fallback={groupIcon} /> : <TagIcon />}</span>
-          <div ref={nameSpace} className="min-w-0 flex-1">
-            <div className="note-property-inline ui-tag-draft-field">
+          <div ref={nameSpace} className="ui-tag-directory-text-field min-w-0 flex-1">
+            <div className="note-property-inline">
               <Textarea ref={nameInput} rows={1} enterKeyHint="done" aria-label={isGroup ? "群组名称" : "标签名称"} placeholder={isGroup ? "群组名称" : "标签名称"}
                 maxLength={isGroup ? 80 : undefined} value={name} disabled={blocked}
                 onChange={event => setName(event.target.value.replaceAll("\n", ""))}
@@ -704,8 +695,8 @@ function TagDraftRows({ ref, draft, disabled, onClose, onSaveLabel, updateGroups
         </div>
       </TableCell>
       <TableCell className="ui-tag-directory-description">
-        <div ref={descriptionSpace}>
-          {editingDescription ? <div className="note-property-inline ui-tag-draft-field">
+        <div ref={descriptionSpace} className="ui-tag-directory-text-field">
+          {editingDescription ? <div className="note-property-inline">
             <Textarea autoFocus rows={1} aria-label={descriptionLabel} placeholder="添加说明…"
               maxLength={280} value={description} readOnly={blocked} onChange={event => setDescription(event.target.value)}
               onBlur={() => setEditingDescription(false)} />
@@ -717,7 +708,7 @@ function TagDraftRows({ ref, draft, disabled, onClose, onSaveLabel, updateGroups
         </div>
       </TableCell>
       <TableCell colSpan={2} />
-    </TableRow>
+    </TreeRow>
     {(group || error) && <TableRow className="ui-tag-draft-details">
       <TableCell colSpan={4}>
         {group && <div className="text-end"><Button ref={deleteTrigger} type="button" variant="ghost" size="sm" className="text-error" disabled={blocked} onClick={() => setConfirmDelete(true)}>删除群组</Button>

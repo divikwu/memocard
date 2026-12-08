@@ -26,7 +26,7 @@ import DashboardSquare01Icon from "@hugeicons/core-free-icons/DashboardSquare01I
 import File02Icon from "@hugeicons/core-free-icons/File02Icon";
 import Globe02Icon from "@hugeicons/core-free-icons/Globe02Icon";
 import HelpCircleIcon from "@hugeicons/core-free-icons/HelpCircleIcon";
-import Image01Icon from "@hugeicons/core-free-icons/Image01Icon";
+import Image02Icon from "@hugeicons/core-free-icons/Image02Icon";
 import Loading03Icon from "@hugeicons/core-free-icons/Loading03Icon";
 import Message01Icon from "@hugeicons/core-free-icons/Message01Icon";
 import MoreHorizontalCircle01Icon from "@hugeicons/core-free-icons/MoreHorizontalCircle01Icon";
@@ -80,7 +80,7 @@ const icons = {
   File02Icon: File02Icon,
   Globe02Icon: Globe02Icon,
   HelpCircleIcon: HelpCircleIcon,
-  Image01Icon: Image01Icon,
+  Image02Icon: Image02Icon,
   Loading03Icon: Loading03Icon,
   Message01Icon: Message01Icon,
   MoreHorizontalCircle01Icon: MoreHorizontalCircle01Icon,

@@ -1,6 +1,5 @@
-import type { ReactNode, Ref } from "react";
+import type { ReactNode } from "react";
 import { Button } from "../components/button";
-import { TabsList, TabsPillTrigger } from "../components/tabs";
 import { SidebarIcon } from "./sidebar-icons";
 import { workspaceFilters } from "./navigation-model";
 import type { NoteCollectionFiltersProps } from "./NoteCollectionFilters";
@@ -18,22 +17,11 @@ export function FilterChip({ label, icon, count, ariaLabel = label, description,
   label: string; icon: ReactNode; count?: number; ariaLabel?: string; description?: string;
   selected: boolean; disabled?: boolean; onSelect: () => void;
 }) {
-  return <Button variant="secondary" className="group/filter-chip min-w-0 max-w-full border-border font-normal aria-pressed:bg-control-selected"
+  return <Button variant="secondary" className="group/filter-chip relative min-w-0 max-w-full bg-clip-border font-normal aria-pressed:bg-surface enabled:aria-pressed:bg-none
+    after:pointer-events-none after:absolute after:-inset-px after:rounded-[inherit] after:border-tint-hover aria-pressed:after:border enabled:aria-pressed:hover:after:shadow-[inset_0_0_0_0.5px_var(--color-tint-hover)]"
     aria-label={ariaLabel} aria-description={description} aria-pressed={selected} disabled={disabled} onClick={onSelect}>
     <span className="flex shrink-0 items-center text-icon-secondary group-aria-pressed/filter-chip:text-icon-primary">{icon}</span>
-    <span className="truncate group-aria-pressed/filter-chip:font-medium" title={label}>{label}</span>
+    <span className="truncate group-aria-pressed/filter-chip:font-bold after:block after:h-0 after:overflow-hidden after:font-bold after:content-[attr(title)]" title={label}>{label}</span>
     {count !== undefined && <span className="shrink-0 text-secondary tabular-nums" aria-hidden="true">{count}</span>}
   </Button>;
-}
-
-export function NoteTypeTabs({ disabled, scrollerRef, children }: Pick<NoteCollectionFiltersProps, "disabled"> & { scrollerRef: Ref<HTMLDivElement>; children: ReactNode }) {
-  const options = [{ id: "all", label: "全部类型", icon: "layers" as const }, ...workspaceFilters];
-  return <TabsList ref={scrollerRef} variant="pill" data-transparent-inactive aria-label="类型"
-    className="ui-note-recent-tags ui-collection-tabs justify-start">
-    {options.map(option => <TabsPillTrigger key={option.id} value={option.id} disabled={disabled} aria-label={option.label}>
-      <SidebarIcon name={option.icon} />
-      {option.label}
-    </TabsPillTrigger>)}
-    {children}
-  </TabsList>;
 }

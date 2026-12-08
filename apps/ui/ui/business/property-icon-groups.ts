@@ -39,7 +39,7 @@ import Settings01Icon from "@hugeicons/core-free-icons/Settings01Icon";
 import Wrench01Icon from "@hugeicons/core-free-icons/Wrench01Icon";
 import ShoppingBag01Icon from "@hugeicons/core-free-icons/ShoppingBag01Icon";
 import Rocket01Icon from "@hugeicons/core-free-icons/Rocket01Icon";
-import Image01Icon from "@hugeicons/core-free-icons/Image01Icon";
+import Image02Icon from "@hugeicons/core-free-icons/Image02Icon";
 import Camera01Icon from "@hugeicons/core-free-icons/Camera01Icon";
 import MusicNote01Icon from "@hugeicons/core-free-icons/MusicNote01Icon";
 import HeadphonesIcon from "@hugeicons/core-free-icons/HeadphonesIcon";
@@ -112,7 +112,7 @@ export const propertyIconGroups: Record<string, IconEntry[]> = {
     ["rocket", "火箭", Rocket01Icon],
   ],
   "媒体与生活": [
-    ["image", "图片", Image01Icon],
+    ["image", "图片", Image02Icon],
     ["camera", "相机", Camera01Icon],
     ["music", "音乐", MusicNote01Icon],
     ["headphones", "耳机", HeadphonesIcon],

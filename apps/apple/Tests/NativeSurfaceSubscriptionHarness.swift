@@ -420,6 +420,16 @@ enum NativeSurfaceSubscriptionProbe {
         await relaunched.loadNotes(more: true)
         guard relaunched.result.notes.count > fresh.notes.count else { return false }
         guard try await verifyReopenedVersion(relaunched, note: relaunched.result.notes[0]) else { return false }
+        relaunched.navigate(.notes, tag: "old")
+        relaunched.navigate(.tags)
+        relaunched.openTag("old")
+        try await relaunched.changeTag("old", to: "renamed")
+        guard relaunched.directoryTag == "renamed" else { return false }
+        relaunched.collectionFilters.tags = ["keep", "renamed"]
+        try await relaunched.changeTag("renamed", to: nil)
+        guard relaunched.directoryTag == nil, relaunched.collectionFilters.tags == ["keep"] else { return false }
+        relaunched.navigate(.notes, keepNotesFilters: true)
+        guard relaunched.collectionFilters.tags.isEmpty else { return false }
         try await relaunched.removeBookmark(status.vaultId)
         defaults.set(Data("invalid bookmark".utf8), forKey: "vaultBookmark")
         let failedLaunch = NativeHost()
@@ -590,7 +600,7 @@ enum NativeSurfaceSubscriptionProbe {
         host.navigate(.home)
         host.navigate(.notes, keepNotesFilters: true)
         guard host.isAwaitingCollectionData, await waitForUI("cold tab shows its own header and skeleton", until: {
-            !layout.home && layout.showsSkeleton && layout.ids.isEmpty && view.visibleCells.isEmpty
+            layout.page == .notes && layout.showsSkeleton && layout.ids.isEmpty && view.visibleCells.isEmpty
         }) else { return false }
         host.selectNoteFeatures(["links"])
         guard host.isAwaitingCollectionData, layout.showsSkeleton,
@@ -839,7 +849,7 @@ enum NativeSurfaceSubscriptionProbe {
         release.signal()
         await switching.value
         return await waitForUI("failed switch restores and refreshes the original reading window", until: {
-            host.vault === vault && host.quickFilters == ["untagged"] && host.collectionMatchesSelection && host.problem != nil
+            host.vault === vault && host.collectionFilters.features == ["untagged"] && host.collectionMatchesSelection && host.problem != nil
                 && host.revision > before && !host.loading && host.result.notes.count == 100 && host.result.notes.contains { $0.relativePath == name }
         })
     }
@@ -1067,7 +1077,7 @@ enum NativeSurfaceSubscriptionProbe {
         let view = UICollectionView(frame: CGRect(x: 0, y: 0, width: 390, height: 800), collectionViewLayout: layout)
         let ids = (0..<2_000).map(String.init)
         func update(_ items: [String], mode: IOSLibraryLayoutMode = .twoColumns(adaptive: true), inset: CGFloat = 0) {
-            layout.update(ids: items, changed: [], home: false, headerHeight: 60, footer: false,
+            layout.update(ids: items, changed: [], page: .notes, headerHeight: 60, footer: false,
                           mode: mode, listInset: inset, reset: false)
             layout.prepare()
         }

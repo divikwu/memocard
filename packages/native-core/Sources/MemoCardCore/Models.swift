@@ -148,6 +148,7 @@ struct Query: Codable {
     var folder: String?
     var query: String?
     var tags: [String]?
+    var scopeTag: String?
     var exactTags: Bool?
     var tagMatch: TagMatch?
     var quickFilters: [NoteQuickFilter]?

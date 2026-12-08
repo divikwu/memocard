@@ -1,37 +1,22 @@
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { workspaceActions, workspaceVaultActions, type WorkspaceNavigationProps } from "./navigation-model";
 export type AppSidebarProps = WorkspaceNavigationProps;
 import { Button } from "../components/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "../components/dropdown-menu";
 import { Separator } from "../components/separator";
 import { Sheet, SheetClose, SheetCloseButton, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "../components/sheet";
-import { Sidebar, SidebarContent, SidebarHeader, SidebarMenu, SidebarRail, SidebarTrigger, useSidebar } from "../components/sidebar";
+import { Sidebar, SidebarHeader, SidebarMenu, SidebarRail, SidebarTrigger, useSidebar } from "../components/sidebar";
 import { HugeiconsIcon } from "@hugeicons/react";
 import RefreshIcon from "@hugeicons/core-free-icons/RefreshIcon";
 import { SidebarIcon } from "./sidebar-icons";
 import { SidebarTreeItem } from "./sidebar-tree-item";
-import { TagNavigation } from "./tag-navigation";
 import "./sidebar.css";
 
 
 export function AppSidebar(props: AppSidebarProps) {
-  const { view, tag, tags, loadingTags = false, vaultName, vaultId, registeredVaults = [], onRenameTag, vaultStatusText, hasVaultIssue, canChooseVault, canCreateVault, needsPermission, working, onNavigate, onRefresh, draftCount = 0, onOpenDrafts } = props;
+  const { view, tag, vaultName, vaultId, registeredVaults = [], vaultStatusText, hasVaultIssue, canChooseVault, canCreateVault, needsPermission, working, onNavigate, onRefresh, draftCount = 0, onOpenDrafts } = props;
   const actions = workspaceActions(props);
   const { isMobile, setOpenMobile } = useSidebar();
-  const [tagScroller, setTagScroller] = useState<HTMLDivElement | null>(null);
-  useLayoutEffect(() => {
-    if (!tagScroller) return;
-    const updateEdges = () => {
-      tagScroller.toggleAttribute("data-overflow-top", tagScroller.scrollTop > 1);
-      tagScroller.toggleAttribute("data-overflow-bottom", tagScroller.scrollTop + tagScroller.clientHeight < tagScroller.scrollHeight - 1);
-    };
-    updateEdges();
-    const observer = new ResizeObserver(updateEdges);
-    observer.observe(tagScroller);
-    observer.observe(tagScroller.firstElementChild!);
-    tagScroller.addEventListener("scroll", updateEdges, { passive: true });
-    return () => { observer.disconnect(); tagScroller.removeEventListener("scroll", updateEdges); };
-  }, [tagScroller]);
   const navigate: AppSidebarProps["onNavigate"] = (nextView, nextTag, nextFilter) => {
     onNavigate(nextView, nextTag, nextFilter);
     if (isMobile) setOpenMobile(false);
@@ -76,9 +61,6 @@ export function AppSidebar(props: AppSidebarProps) {
         <SidebarTreeItem label={actions.tags.label} icon={<SidebarIcon name="hash" />} isActive={view === "tags"} buttonProps={{ onClick: action(actions.tags.run) }} />
       </SidebarMenu></nav>
     </SidebarHeader>
-    <SidebarContent ref={setTagScroller} className="ui-sidebar-tag-scroll" onFocusCapture={event => {
-      if (document.documentElement.dataset.uiInputModality === "keyboard") event.target.scrollIntoView({ block: "nearest" });
-    }}><div className="ui-sidebar-tag-scroll-body">{!loadingTags && <TagNavigation pinnedOnly key={vaultId || "disconnected"} vaultId={vaultId} onRename={onRenameTag} tags={tags} selected={view === "notes" ? tag : null} onSelect={path => navigate("notes", path)} />}</div></SidebarContent>
     <SidebarRail />
   </Sidebar>;
 }

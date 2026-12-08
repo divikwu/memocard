@@ -5,7 +5,7 @@ import { imageSource } from './vault-links';
 import { bindNoteImage } from './note-image';
 
 type View = {
-  ImagePlus: ComponentType<Omit<SVGProps<SVGSVGElement>, "strokeWidth"> & { size?: number; strokeWidth?: number }>;
+  ImageIcon: ComponentType<Omit<SVGProps<SVGSVGElement>, "strokeWidth"> & { size?: number; strokeWidth?: number }>;
   MoreHorizontal: ComponentType<Omit<SVGProps<SVGSVGElement>, "strokeWidth"> & { size?: number; strokeWidth?: number }>;
   Maximize: ComponentType<Omit<SVGProps<SVGSVGElement>, "strokeWidth"> & { size?: number; strokeWidth?: number }>;
   Trash2: ComponentType<Omit<SVGProps<SVGSVGElement>, "strokeWidth"> & { size?: number; strokeWidth?: number }>;
@@ -22,7 +22,7 @@ type View = {
 };
 
 export function createImagePropertyEditor(view: View) {
-  const { ImagePlus, MoreHorizontal, Maximize, Trash2, Button, Skeleton, Popover, PopoverContent, PopoverTrigger, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, ImageViewer } = view;
+  const { ImageIcon, MoreHorizontal, Maximize, Trash2, Button, Skeleton, Popover, PopoverContent, PopoverTrigger, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, ImageViewer } = view;
 function PropertyImage({source, name, preview = false}:{source:string; name:string; preview?:boolean}) {
   const ref = useRef<HTMLImageElement>(null);
   const [failed, setFailed] = useState(false);
@@ -66,7 +66,7 @@ function ImagePropertyEditor({name, value, noteId, notePath, vaultBinding, edita
     return changeImage(async () => (await request<Attachment | null>('pickImage',{noteId,notePath,...(vaultBinding ? {vaultBinding} : {})}))?.markdownPath ?? null);
   }
   const failure = error && <div className="mt-2 space-y-2"><p role="alert" className="text-sm text-error">{error}</p><div className="flex gap-2">{retryValue !== null && <Button type="button" variant="outline" size="sm" disabled={busy || importing} onClick={() => { void changeImage(async () => retryValue); }}>重试保存</Button>}<Button type="button" variant="ghost" size="sm" disabled={busy || importing} onClick={() => { setRetryValue(null); setError(''); setOpen(false); }}>关闭</Button></div></div>;
-  const upload = <Button type="button" variant="ghost" size="sm" className={value ? 'w-full justify-start font-normal' : 'note-property-edit w-full text-left font-normal'} disabled={busy || importing} aria-label={`${value ? '替换' : '上传'}图片 ${name}`} onClick={() => { void pick(); }}>{value && <ImagePlus />}{importing ? '正在导入…' : value ? '替换图片' : <span className="note-property-empty">空</span>}</Button>;
+  const upload = <Button type="button" variant="ghost" size="sm" className={value ? 'w-full justify-start font-normal' : 'note-property-edit w-full text-left font-normal'} disabled={busy || importing} aria-label={`${value ? '替换' : '上传'}图片 ${name}`} onClick={() => { void pick(); }}>{value && <ImageIcon />}{importing ? '正在导入…' : value ? '替换图片' : <span className="note-property-empty">空</span>}</Button>;
   return <div ref={anchor} className="flex min-w-0 flex-col items-start">
     {value ? <Popover open={open} onOpenChange={next => { if (!importing) { setOpen(next); setError(''); } }}><PopoverTrigger render={<Button variant="ghost" className="note-property-image-trigger" aria-label={`预览图片 ${name}`} />}>{source ? <PropertyImage key={source} source={source} name={name} /> : <span className="text-sm text-secondary">图片路径无法显示</span>}</PopoverTrigger><PopoverContent align="start" className="note-property-image-popup p-2" aria-label={`图片预览 ${name}`}>
       <div className="note-property-image-toolbar flex pb-2"><DropdownMenu><DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`图片菜单 ${name}`} disabled={busy || importing} />}><MoreHorizontal /></DropdownMenuTrigger><DropdownMenuContent align="end">

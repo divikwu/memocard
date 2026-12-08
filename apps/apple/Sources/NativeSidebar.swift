@@ -34,10 +34,8 @@ struct NativeNavigationSidebar: View {
     @ObservedObject private var surfaceState: NativeSurfaceState
     @ObservedObject private var appearance: NativeSurfaceAppearanceState
     @State private var snapshot: NativeSurface?
-    @State private var pinnedOpen = true
     @Environment(\.colorScheme) private var colorScheme
     @ScaledMetric(relativeTo: .body) private var navigationIconSize: CGFloat = 20
-    @ScaledMetric(relativeTo: .subheadline) private var tagIconSize: CGFloat = 16
     private static let logo = UIImage(named: "MemoCardLogo")
     init(host: NativeHost) {
         self.host = host
@@ -48,7 +46,6 @@ struct NativeNavigationSidebar: View {
     private var surface: NativeSurface? {
         surfaceState.surface.flatMap { $0.presented == true ? $0 : nil } ?? snapshot
     }
-    private var radius: CGFloat { surface?.rowRadius.map { CGFloat($0) } ?? theme.corners.element }
     private func actions(_ id: String) -> [NativeAction] { surface?.sections?.first { $0.id == id }?.actions ?? [] }
     private func color(_ key: String) -> Color {
         if let rgba = appearance.value.palette?[key], rgba.count == 4 {
@@ -66,13 +63,7 @@ struct NativeNavigationSidebar: View {
     }
     private func send(_ id: String) { if let surface { host.nativeAction(surface, id) } }
     var body: some View {
-        ViewThatFits(in: .vertical) {
-            VStack(spacing: 0) {
-                header.fixedSize(horizontal: false, vertical: true)
-                ScrollView { pinnedTags }.frame(minHeight: SidebarTokens.touchTargetSize)
-            }
-            ScrollView { VStack(spacing: 0) { header; pinnedTags } }
-        }
+        ScrollView { header }
         .scrollIndicators(.never)
         .modifier(IOSProductText()).foregroundStyle(color("sidebar-foreground"))
         .background(color("sidebar").ignoresSafeArea())
@@ -81,7 +72,6 @@ struct NativeNavigationSidebar: View {
         .accessibilityAction(.escape) { send("close") }
         .onReceive(surfaceState.$surface) { surface in
             if let current = surface, current.presented == true {
-                if snapshot?.resetKey != current.resetKey { pinnedOpen = true }
                 snapshot = current
             }
         }
@@ -111,42 +101,22 @@ struct NativeNavigationSidebar: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12)
             }
             VStack(spacing: 2) {
-                ForEach(actions("pages")) { item in row(item, primary: true) }
-            }
-        }.padding(SidebarTokens.horizontalPadding)
-    }
-
-    private var pinnedTags: some View {
-        VStack(spacing: 4) {
-            let pinned = actions("pinned-tags")
-            if !pinned.isEmpty {
-                Button { pinnedOpen.toggle() } label: {
-                    HStack(spacing: 4) {
-                        Text("置顶标签").fontWeight(.medium)
-                        NativeSidebarIcon(symbol: "right", size: 16).foregroundStyle(color("sidebar-icon")).rotationEffect(.degrees(pinnedOpen ? 90 : 0))
-                        Spacer(minLength: 0)
-                    }.padding(.horizontal, 12).frame(minHeight: SidebarTokens.touchTargetSize).contentShape(Rectangle())
-                }.buttonStyle(.plain).foregroundStyle(color("muted-foreground"))
-                    .accessibilityValue(pinnedOpen ? "已展开" : "已收起")
-                if pinnedOpen {
-                    LazyVStack(spacing: 2) { ForEach(pinned) { item in row(item, primary: false) } }
+                ForEach(actions("pages")) { item in row(item) }
+                if let error = surface?.error, !error.isEmpty {
+                    Text(error).foregroundStyle(theme.errorText)
                 }
             }
-            if let error = surface?.error, !error.isEmpty {
-                Text(error).foregroundStyle(theme.errorText)
-            }
         }.padding(SidebarTokens.horizontalPadding)
     }
 
-    private func row(_ item: NativeAction, primary: Bool) -> some View {
+    private func row(_ item: NativeAction) -> some View {
         let disabled = item.disabled == true
-        let iconSize = primary ? navigationIconSize : tagIconSize
         return Button { send(item.id) } label: {
-            HStack(spacing: primary ? 12 : SidebarTokens.contentGap) {
+            HStack(spacing: 12) {
                 if let emoji = item.emoji, !emoji.isEmpty {
-                    Text(emoji).font(.system(size: iconSize)).accessibilityHidden(true)
+                    Text(emoji).font(.system(size: navigationIconSize)).accessibilityHidden(true)
                 } else if let icon = item.icon {
-                    NativeSidebarIcon(symbol: icon, size: iconSize)
+                    NativeSidebarIcon(symbol: icon, size: navigationIconSize)
                         .foregroundStyle(color(disabled ? "icon-disabled" : "sidebar-icon"))
                 }
                 Text(item.title).fontWeight(item.selected == true ? .medium : .regular)
@@ -157,7 +127,7 @@ struct NativeNavigationSidebar: View {
         }
         .buttonStyle(NativeSidebarButtonStyle(selected: item.selected == true,
                                               color: color(colorScheme == .dark ? "sidebar-active-dark" : "sidebar-accent"),
-                                              radius: primary ? .greatestFiniteMagnitude : radius))
+                                              radius: .greatestFiniteMagnitude))
         .disabled(disabled).foregroundStyle(color(disabled ? "sidebar-disabled" : "sidebar-foreground"))
         .accessibilityLabel(item.path ?? item.title)
         .accessibilityAddTraits(item.selected == true ? .isSelected : [])
@@ -175,12 +145,12 @@ struct NativeMoreNavigation: View {
 
     var body: some View {
         NavigationStack {
-            IOSList {
+            IOSForm {
                 if let surface = state.surface {
                     ForEach((surface.sections ?? []).reversed()) { section in
                         let items = (section.actions ?? []).filter { section.id != "pages" || $0.id == "calendar" }
                         if !items.isEmpty {
-                            Section {
+                            IOSFormSection(heading: section.id == "library" ? "笔记库" : section.title) {
                                 ForEach(items) { item in
                                     Button { host.nativeAction(surface, item.id) } label: {
                                         Label {
@@ -190,14 +160,15 @@ struct NativeMoreNavigation: View {
                                             else if let icon = item.icon { NativeSidebarIcon(symbol: icon, size: 20) }
                                         }
                                     }
+                                    .buttonStyle(IOSFormActionStyle())
+                                    .overlay(alignment: .top) { if item.id != items.first?.id { IOSGroupedDivider() } }
                                     .accessibilityIdentifier("more-" + item.id)
                                     .disabled(item.disabled == true)
                                 }
-                            } header: {
-                                if section.id == "library" { Text("笔记库") }
-                                else if let title = section.title { Text(title) }
-                            } footer: {
-                                if let message = section.message { Text(message) }
+                            }
+                            if let message = section.message {
+                                Text(message).font(.footnote).foregroundStyle(host.appearance.secondaryText)
+                                    .padding(.horizontal, IOSGroupedList.rowInset)
                             }
                         }
                     }
@@ -257,9 +228,6 @@ private enum NativeSidebarPreviewData {
                     NativeAction(id: "calendar", title: "日历", icon: "calendar", disabled: true),
                     NativeAction(id: "tags", title: "标签", icon: "hash"),
                 ]),
-                NativeSection(id: "pinned-tags", actions: state == .populated ? [
-                    NativeAction(id: "tag:体验/使用指南", title: "体验/使用指南", icon: "hash", emoji: "📘")
-                ] : []),
                 NativeSection(id: "library", actions: [NativeAction(id: "vault", title: "侧栏布局示例")]),
             ]
         )]

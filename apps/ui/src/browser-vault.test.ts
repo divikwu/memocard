@@ -984,6 +984,54 @@ describe("independent browser vault", () => {
     expect((await call<NotePage>(h.core, "queryNotes", { quickFilter: "links" })).filterCounts).toEqual({ untagged: 2, images: 1, links: 0 });
   });
 
+  it("pages by effective content type and combines it with image and tag filters", async () => {
+    const h = await open();
+    const forcedImage = createId(), forcedText = createId();
+    const add = (id: string, body: string, override = "") => h.notes.children.set(`${id}.md`,
+      new TestFile(`${id}.md`, source(id, body, override && `memocard:contentTypeOverride: memocard:${override}\n`)));
+    add(noteId, "![photo](./assets/photo.png)");
+    add(secondId, "正文".repeat(60) + "\n\n![photo](./assets/photo.png)");
+    add(forcedImage, "手动设为图片", "image");
+    add(forcedText, "![photo](./assets/photo.png)", "text");
+    const query = { contentType: "image", limit: 1 };
+    const first = await call<NotePage>(h.core, "queryNotes", query);
+    expect(first.nextCursor).toBeTruthy();
+    const next = await call<NotePage>(h.core, "queryNotes", { ...query, cursor: first.nextCursor });
+    expect([...first.notes, ...next.notes].map(note => note.id).sort()).toEqual([noteId, forcedImage].sort());
+    expect(next.nextCursor).toBeNull();
+    await expect(call(h.core, "queryNotes", { contentType: "text", limit: 1, cursor: first.nextCursor })).rejects.toMatchObject({ code: "CURSOR_QUERY_MISMATCH" });
+    const text = await call<NotePage>(h.core, "queryNotes", { contentType: "text", quickFilter: "images", tags: ["日常"] });
+    expect(text.notes.map(note => note.id).sort()).toEqual([secondId, forcedText].sort());
+    await expect(call(h.core, "queryNotes", { contentType: "links" })).rejects.toMatchObject({ code: "INVALID_PARAMS" });
+  });
+
+  it("counts relative and short-name aliases of one attachment once in content type filters", async () => {
+    const h = await open();
+    const body = "文".repeat(100) + "\n\n![](./photo.png) ![[photo.png]]";
+    h.notes.children.set(`${noteId}.md`, new TestFile(`${noteId}.md`, source(noteId, body)));
+    h.notes.children.set("photo.png", new TestFile("photo.png", "image"));
+    const page = await call<NotePage>(h.core, "queryNotes", { contentType: "text" });
+    expect(page.notes.map(note => note.id)).toContain(noteId);
+  });
+
+  it("keeps a query on its snapshot when a concurrent scan drops a note during alias resolution", async () => {
+    const h = await open();
+    const name = `${noteId}.md`;
+    h.notes.children.set(name, new TestFile(name, source(noteId, "![](../assets/photo.png) ![[photo.png]]")));
+    h.notes.children.set("other.md", new TestFile("other.md", source(secondId, "plain")));
+    const assets = await h.root.getDirectoryHandle("assets");
+    assets.children.set("photo.png", new TestFile("photo.png", "image"));
+    const entries = assets.entries.bind(assets);
+    vi.spyOn(assets, "entries").mockImplementationOnce(async function* () {
+      h.notes.children.delete(name);
+      await call(h.core, "getNote", { id: secondId });
+      yield* entries();
+    });
+    const page = await call<NotePage>(h.core, "queryNotes", { contentType: "image", quickFilter: "images" });
+    expect(page.notes.map(note => note.id)).toEqual([noteId]);
+    expect((await call<NotePage>(h.core, "queryNotes", { contentType: "image" })).notes).toEqual([]);
+  });
+
   it("ORs multi-select groups, ANDs tags with types before paging, and preserves legacy AND tags", async () => {
     const h = await open();
     const bodies = ["#alpha ![photo](photo.png)", "#beta https://example.com", "#alpha #beta plain", "![photo](photo.png)"];

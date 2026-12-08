@@ -8,6 +8,7 @@ import UIKit
 struct NativeDesignedPanel: View {
     @Environment(\.iosAppearance) private var theme
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.pixelLength) private var pixelLength
     @ObservedObject var host: NativeHost
     @ObservedObject private var surfaceState: NativeSurfaceState
     @ObservedObject private var appearance: NativeSurfaceAppearanceState
@@ -114,7 +115,7 @@ struct NativeDesignedPanel: View {
                     let compactHeight = min(20 + captureTextHeight + captureExtrasHeight + captureToolbarHeight + 8, geometry.size.height)
                     let restingHeight = captureExpanded ? min(closingExpandedHeight ?? geometry.size.height, geometry.size.height) : compactHeight
                     let displayedHeight = min(geometry.size.height, max(compactHeight, restingHeight - drag))
-                    let shape = RoundedRectangle(cornerRadius: theme.corners.page)
+                    let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
                     floatingPanelShadow(
                         captureContent(extraTextHeight: displayedHeight - compactHeight)
                             .foregroundStyle(color("foreground"))
@@ -166,7 +167,7 @@ struct NativeDesignedPanel: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         .overlayPreferenceValue(CaptureCaretAnchor.self) { anchor in
                             if let anchor, let query = tagInput.query, drag == 0, surface?.busy != true, preview == nil {
-                                InlineTagSuggestions(identifier: "capture-tag-suggestions", choose: tagInput.choose,
+                                InlineTagSuggestions(host: host, identifier: "capture-tag-suggestions", choose: tagInput.choose,
                                     dismiss: tagInput.dismissSuggestions, tags: captureSuggestions, query: query,
                                     caret: geometry[anchor], size: geometry.size,
                                     cardTop: geometry.size.height - displayedHeight,
@@ -385,8 +386,10 @@ struct NativeDesignedPanel: View {
                                 ForEach(images) { item in
                                     if let path = item.imagePath {
                                         Button { tagInput.endEditing(); preview = item } label: {
+                                            let shape = RoundedRectangle(cornerRadius: theme.corners.element)
                                             NativeAssetImage(host: host, path: path, maxPixels: 240).scaledToFill().frame(width: 80, height: 80)
-                                                .clipped().clipShape(RoundedRectangle(cornerRadius: theme.corners.element))
+                                                .clipShape(shape)
+                                                .overlay { shape.strokeBorder(Color(uiColor: IOSSemanticColors.border), lineWidth: pixelLength) }
                                         }
                                         .buttonStyle(.plain).accessibilityLabel(item.title.replacingOccurrences(of: "移除", with: "预览"))
                                         .overlay(alignment: .topTrailing) {
@@ -412,13 +415,16 @@ struct NativeDesignedPanel: View {
             .padding(.top, 20)
             HStack(spacing: 4) {
                 Button(action: tagInput.insertHash) {
-                    Image(systemName: "number").font(.system(size: 20))
+                    Image("Capture-tag").renderingMode(.template).resizable().scaledToFit()
+                        .frame(width: 20, height: 20)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .accessibilityLabel("插入标签").accessibilityIdentifier("capture-tag-picker").disabled(surface?.busy == true)
                 if let session = host.capture { IOSPhotoButton(session: session, host: host).disabled(host.busy) }
                 else if let add = section("images")?.actions?.first(where: { $0.id == "image" }) {
-                    Button { tagInput.endEditing(); send(add.id) } label: { Image(systemName: "photo.badge.plus").font(.system(size: 20)).frame(width: 44, height: 44).contentShape(Rectangle()) }
+                    Button { tagInput.endEditing(); send(add.id) } label: {
+                        NativeSidebarIcon(symbol: "tag-image", size: 20).frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
                         .accessibilityLabel(add.title).disabled(add.disabled == true)
                 }
                 if let actions = section("more")?.actions, !actions.isEmpty {
@@ -495,13 +501,8 @@ private struct CaptureBodyInput: View {
             .hidden().accessibilityHidden(true)
             .overlay {
                 CaptureTextInput(text: $text, input: input, fontSize: fontSize, textColor: theme.foreground.text,
+                                 prompt: text.isEmpty && !input.isComposing ? prompt : nil, promptColor: UIColor(placeholderColor),
                                  tagColors: tagColors, enabled: enabled)
-                    .overlay(alignment: .topLeading) {
-                        if text.isEmpty {
-                            Text(prompt).foregroundStyle(placeholderColor).padding(.horizontal, 16).padding(.top, 8)
-                                .allowsHitTesting(false).accessibilityHidden(true)
-                        }
-                    }
             }
             .modifier(IOSProductText())
     }
@@ -629,7 +630,7 @@ struct NativeAssetImage: View {
     var body: some View {
         Group {
             if let thumbnail { Image(uiImage: thumbnail).resizable() }
-            else { Image(systemName: "photo").resizable().scaledToFit().foregroundStyle(theme.secondaryIcon) }
+            else { Image("Sidebar-tag-image").renderingMode(.template).resizable().scaledToFit().foregroundStyle(theme.secondaryIcon) }
         }
         .task(id: [path, host.vault?.binding.uuidString ?? ""]) {
             thumbnail = nil

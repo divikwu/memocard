@@ -108,8 +108,8 @@ struct IOSPropertyOptions: View {
         }
         let canCreate = !field.isContentType && validNewName && colors[needle] == nil
         NavigationStack {
-            IOSList {
-                Section {
+            IOSForm {
+                IOSFormSection {
                     NativeTagFlow(spacing: IOSTypography.tagHorizontalSpacing, verticalSpacing: tagVerticalSpacing) {
                         ForEach(selected, id: \.self) { name in
                             if field.isContentType {
@@ -137,14 +137,13 @@ struct IOSPropertyOptions: View {
                                 else if let match = rows.first, match.name == needle, !bodyOnly.contains(needle) { pick(needle) }
                             }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-                    .contentShape(Rectangle()).onTapGesture { searching = true }
+                    .iosFormRow().onTapGesture { searching = true }
                 }
-                Section {
+                IOSFormSection(heading: field.isContentType ? "选择一个选项" : "选择或创建一个选项") {
                     if canCreate && !composing {
                         Button { pick(needle, create: true) } label: {
                             HStack { Text("创建"); PropertyPill(value: needle, color: nil) }
-                        }.accessibilityLabel("创建 " + needle)
+                        }.buttonStyle(IOSFormActionStyle()).accessibilityLabel("创建 " + needle)
                     }
                     ForEach(rows) { option in
                         HStack(spacing: 8) {
@@ -160,17 +159,18 @@ struct IOSPropertyOptions: View {
                                     Image(systemName: "ellipsis").foregroundStyle(host.appearance.secondaryIcon).frame(width: 44, height: 44)
                                 }.buttonStyle(.plain).accessibilityLabel("编辑 " + option.name)
                             }
-                        }.listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 8))
+                        }.iosFormRow(verticalPadding: 0)
+                            .overlay(alignment: .top) {
+                                if canCreate && !composing || option.id != rows.first?.id { IOSGroupedDivider() }
+                            }
                     }
                     if rows.isEmpty && !canCreate {
                         IOSLibraryEmptyState(appearance: host.appearance, art: needle.isEmpty ? "EmptyDrawer" : "EmptyLoupe",
                                              title: needle.isEmpty ? "还没有选项" : "没有匹配项",
-                                             detail: needle.isEmpty ? "输入名称即可创建。" : "试试其他关键词。")
+                                             detail: needle.isEmpty ? "输入名称即可创建。" : "试试其他关键词。", showsBackground: false)
                     }
-                } header: { Text(field.isContentType ? "选择一个选项" : "选择或创建一个选项").textCase(nil) }
+                }
             }
-            .listStyle(.insetGrouped).listSectionSpacing(16).scrollDismissesKeyboard(.interactively)
-            .contentMargins(.horizontal, IOSLibraryView.pageMargin, for: .scrollContent)
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if !isTags && !field.isContentType {
@@ -311,23 +311,28 @@ private struct PropertyOptionSettings: View {
     var body: some View {
         NavigationStack {
             IOSForm {
-                Section {
-                    HStack {
-                        TextField("名称", text: $name).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        Button { info = true } label: {
-                            Image(systemName: "info.circle.fill").foregroundStyle(theme.secondaryIcon)
-                        }.buttonStyle(.plain).accessibilityLabel("编辑范围")
+                VStack(alignment: .leading, spacing: 6) {
+                    IOSFormSection {
+                        HStack {
+                            TextField("名称", text: $name).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            Button { info = true } label: {
+                                Image(systemName: "info.circle.fill").foregroundStyle(theme.secondaryIcon)
+                            }.buttonStyle(.plain).accessibilityLabel("编辑范围")
+                        }.iosFormRow()
                     }
-                } footer: {
-                    if let invalid { Text(invalid).foregroundStyle(theme.errorText) }
-                    else if isTag { Text("重命名会更新整个笔记库中使用此标签的笔记。") }
+                    Group {
+                        if let invalid { Text(invalid).foregroundStyle(theme.errorText) }
+                        else if isTag { Text("重命名会更新整个笔记库中使用此标签的笔记。") }
+                    }
+                    .font(.footnote).foregroundStyle(theme.secondaryText)
+                    .padding(.horizontal, IOSGroupedList.rowInset)
                 }
-                Section {
+                IOSFormSection {
                     Button(role: .destructive) { confirming = true } label: {
                         Label("删除", systemImage: "trash")
-                    }
+                    }.buttonStyle(IOSFormActionStyle())
                 }
-                Section("颜色") {
+                IOSFormSection(heading: "颜色") {
                     ForEach(palette, id: \.0) { key, label in
                         Button { color = key } label: {
                             HStack(spacing: 10) {
@@ -338,12 +343,14 @@ private struct PropertyOptionSettings: View {
                                 Spacer()
                                 if color == key { Image(systemName: "checkmark") }
                             }.contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityLabel(label).accessibilityAddTraits(color == key ? .isSelected : [])
+                        }
+                        .buttonStyle(IOSFormActionStyle())
+                        .overlay(alignment: .top) { if key != palette.first?.0 { IOSGroupedDivider() } }
+                        .accessibilityLabel(label).accessibilityAddTraits(color == key ? .isSelected : [])
                     }
                 }
                 if let failure { Text(failure).foregroundStyle(theme.errorText) }
             }
-            .listSectionSpacing(16)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) { PropertyPill(value: cleaned.isEmpty ? option.name : cleaned, color: color) }

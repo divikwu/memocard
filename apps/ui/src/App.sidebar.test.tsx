@@ -257,7 +257,7 @@ describe("sidebar workspace actions", () => {
     expect(await dialog.findByText("暂无标签")).toBeTruthy();
   });
 
-  it("keeps multiple tags and one type through paging and background refresh", async () => {
+  it("keeps tags, features and content type through paging and background refresh", async () => {
     const original = bridge.request.getMockImplementation()!;
     bridge.request.mockImplementation((operation: string, params?: Record<string, unknown>) => {
       if (operation === "listTags") return Promise.resolve({ tags: [{ name: "生活", count: 1 }, { name: "工作", count: 1 }] });
@@ -274,9 +274,10 @@ describe("sidebar workspace actions", () => {
     await user.click(screen.getByRole("button", { name: "筛选标签 工作" }));
     await user.click(screen.getByRole("button", { name: "完成" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    const query = { tags: ["工作", "生活"], tagMatch: "any", exactTags: true, quickFilter: "links" };
+    await user.click(screen.getByRole("tab", { name: "手记" }));
+    const query = { tags: ["工作", "生活"], tagMatch: "any", exactTags: true, quickFilter: "links", contentType: "text" };
     expect(screen.getByRole("button", { name: "筛选笔记，已选 3 项" })).toBeTruthy();
-    expect(within(screen.getByRole("tablist", { name: "类型" })).getByRole("tab", { name: "全部类型" }).getAttribute("aria-selected")).toBe("false");
+    expect(within(screen.getByRole("tablist", { name: "内容类型" })).getByRole("tab", { name: "全部类型" }).getAttribute("aria-selected")).toBe("false");
     await user.click(screen.getByRole("button", { name: "加载更多" }));
     await waitFor(() => expect(bridge.request).toHaveBeenLastCalledWith("queryNotes", expect.objectContaining({ ...query, cursor: "next-page" })));
     bridge.request.mockClear();
@@ -437,7 +438,8 @@ describe('mobile page navigation',()=>{
     await screen.findByRole('button',{name:'笔记库：侧栏测试库'});
     const navigation=await screen.findByRole('dialog',{name:'笔记导航'});
     expect(within(navigation).queryByRole('button',{name:'标签操作 生活'})).toBeNull();
-    await user.click(await within(navigation).findByRole('button',{name:'生活'}));
+    await user.click(within(navigation).getByRole('button',{name:'标签'}));
+    await user.click(await screen.findByRole('button',{name:'查看标签 生活 的笔记'}));
     await waitFor(()=>expect(screen.queryByRole('dialog',{name:'笔记导航'})).toBeNull());
     const title=await screen.findByRole('button',{name:'标签操作 生活'});
     await user.click(title);
@@ -461,7 +463,8 @@ describe('mobile page navigation',()=>{
     await waitFor(()=>expect(screen.getByRole('list',{name:'笔记列表'}).getAttribute('data-layout')).toBe('list'));
     expect(localStorage.getItem('memocard:note-layout')).toBe('list');
     await user.click(screen.getByRole('button',{name:'打开导航'}));
-    await user.click(await screen.findByRole('button',{name:'生活'}));
+    await user.click(await screen.findByRole('button',{name:'标签'}));
+    await user.click(await screen.findByRole('button',{name:'查看标签 生活 的笔记'}));
     await user.click(await screen.findByRole('button',{name:'标签操作 生活'}));
     expect((await screen.findByRole('menuitemradio',{name:'列表'})).getAttribute('aria-checked')).toBe('true');
     await user.click(screen.getByRole('menuitemradio',{name:'卡片'}));
@@ -475,7 +478,8 @@ describe('mobile page navigation',()=>{
     const user=userEvent.setup();render(<App />);
     await screen.findByRole('button',{name:'打开 新内容'});
     await user.click(screen.getByRole('button',{name:'打开导航'}));
-    await user.click(await screen.findByRole('button',{name:'生活'}));
+    await user.click(await screen.findByRole('button',{name:'标签'}));
+    await user.click(await screen.findByRole('button',{name:'查看标签 生活 的笔记'}));
     await user.click(await screen.findByRole('button',{name:'标签操作 生活'}));
     expect((await screen.findByRole('menuitemradio',{name:'列表'})).getAttribute('aria-checked')).toBe('true');
     await user.click(screen.getByRole('menuitemradio',{name:'卡片'}));
@@ -807,7 +811,7 @@ it("dismisses the mobile sheet at the desktop breakpoint without reopening on re
   expect(screen.getByRole("button", { name: "打开导航" }).getAttribute("aria-expanded")).toBe("false");
 });
 
-it('shares vault-backed tag pins and icons instead of restoring stale browser settings', async () => {
+it('reads vault-backed tag icons while ignoring legacy pin shortcuts', async () => {
   localStorage.setItem('memocard:tags:test-vault', JSON.stringify({pinned:['stale'],icons:{stale:'❌'}}));
   let appearance: TagPreferenceState = {pinned:['生活'],icons:{'生活':'☕'},contentHash:'shared-tags',initialized:true};
   const original = bridge.request.getMockImplementation()!;
@@ -830,8 +834,8 @@ it('shares vault-backed tag pins and icons instead of restoring stale browser se
   expect(screen.queryByText('stale')).toBeNull();
   expect(bridge.request.mock.calls.some(([operation]) => operation === 'setTagPreferences')).toBe(false);
   await user.click(screen.getByRole('button',{name:'标签操作 生活'}));
-  await user.click(await screen.findByRole('menuitem',{name:'取消置顶'}));
-  await waitFor(() => expect(appearance.pinned).toEqual([]));
-  expect(appearance.pinned).toEqual([]);
+  await screen.findByRole('menuitem',{name:'编辑名称/图标'});
+  expect(screen.queryByRole('menuitem',{name:/置顶/})).toBeNull();
+  expect(appearance.pinned).toEqual(['生活']);
   expect(appearance.icons).toEqual({'生活':'☕'});
 });

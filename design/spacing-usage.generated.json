@@ -1104,8 +1104,7 @@
       "step": "1",
       "value": "1",
       "consumers": [
-        "apps/ui/ui/business/QuickCapture.tsx",
-        "apps/ui/ui/business/tag-navigation.tsx"
+        "apps/ui/ui/business/QuickCapture.tsx"
       ]
     },
     {
@@ -1194,7 +1193,6 @@
         "apps/ui/ui/business/PropertyIconPicker.tsx",
         "apps/ui/ui/business/TagsPage.tsx",
         "apps/ui/ui/business/tag-navigation-editor.tsx",
-        "apps/ui/ui/business/tag-navigation.tsx",
         "apps/ui/ui/components/badge.tsx",
         "apps/ui/ui/components/dropdown-menu.tsx",
         "apps/ui/ui/components/select.tsx",
@@ -1312,7 +1310,6 @@
         "apps/ui/ui/business/NoteSearchDialog.tsx",
         "apps/ui/ui/business/PropertyIconPicker.tsx",
         "apps/ui/ui/business/sidebar.tsx",
-        "apps/ui/ui/business/tag-navigation.tsx",
         "apps/ui/ui/components/input-group.tsx",
         "apps/ui/ui/components/select.tsx",
         "apps/ui/ui/components/sidebar.tsx",

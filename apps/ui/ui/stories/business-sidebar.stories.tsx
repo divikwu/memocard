@@ -13,7 +13,7 @@ const meta = {
   title: "business/sidebar",
   id: "ui-business-sidebar",
   component: AppSidebar,
-  parameters: { layout: "fullscreen", docs: { description: { component: "当前 token 和组件构建的导航业务层。展示置顶标签，并提供共享置顶/图标偏好、标签名称编辑和笔记库入口；仅使用隔离示例数据。手机宽度下使用侧滑导航和底部笔记库菜单。" } } },
+  parameters: { layout: "fullscreen", docs: { description: { component: "当前 token 和组件构建的导航业务层。提供标签目录和笔记库入口。手机宽度下使用侧滑导航和底部笔记库菜单。" } } },
   args: {
     view: "notes", tag: "项目/MemoCard", tags, vaultName: "我的笔记", vaultId: "ui-sidebar-story", connected: true, canTrash: true,
     registeredVaults: [{ vaultId: "ui-sidebar-story", name: "我的笔记", active: true }, { vaultId: "ui-sidebar-work", name: "工作笔记", active: false }],
@@ -29,12 +29,10 @@ type Story = StoryObj<typeof meta>;
 function SidebarStory(args: AppSidebarProps) {
   const mode = usePreviewMode();
   const [location, setLocation] = useState({ view: args.view, tag: args.tag, quickFilter: args.quickFilter });
-  const [items, setItems] = useState(args.tags);
-  const [notice, setNotice] = useState("");
   const [openMobile, setOpenMobile] = useState(false);
   return <SidebarProvider className="ui-theme sb-unstyled" data-ui-theme={mode} persistState={false} keyboardShortcut={false} openMobile={openMobile} onOpenMobileChange={setOpenMobile}>
-    <AppSidebar {...args} {...location} tags={items} onNavigate={(view, tag = null, quickFilter = null) => { args.onNavigate(view, tag, quickFilter); setLocation({ view, tag, quickFilter }); setNotice(""); }} onNewNote={() => { args.onNewNote(); setNotice("新建笔记入口已触发"); }} onSearch={() => { args.onSearch(); setNotice("搜索入口已触发"); }} onSelectVault={create => { args.onSelectVault(create); setNotice(create ? "创建笔记库入口已触发" : "打开笔记库入口已触发"); }} onActivateVault={id => { args.onActivateVault(id); setNotice(`切换笔记库入口已触发：${id}`); }} onReauthorize={() => { args.onReauthorize(); setNotice("重新授权入口已触发"); }} onRenameTag={async (from, to) => { await args.onRenameTag?.(from, to); setItems(current => current.map(tag => tag.name === from ? {...tag, name: to} : tag)); setLocation(current => ({...current, tag: current.tag === from ? to : current.tag})); }} />
-    <main className="min-w-0 flex-1 bg-body p-6"><div className="flex items-center gap-3"><SidebarTrigger /><h1 className="font-heading text-2xl">{location.view === "home" ? "主页" : location.view === "settings" ? "笔记库设置" : location.view === "trash" ? "回收站" : location.tag || location.quickFilter || "所有笔记"}</h1></div><p className="mt-4 max-w-xl text-sm text-secondary">通过「标签」入口浏览完整目录，或打开置顶标签菜单编辑名称和图标。缩窄画布后，点击左上角导航按钮检查 H5 交互。</p>{notice && <p role="status" className="mt-4 text-sm">{notice}</p>}<Button type="button" variant="outline" className="mt-4 md:hidden" onClick={() => setOpenMobile(true)}>打开笔记导航</Button></main>
+    <AppSidebar {...args} {...location} onNavigate={(view, tag = null, quickFilter = null) => { args.onNavigate(view, tag, quickFilter); setLocation({ view, tag, quickFilter }); }} />
+    <main className="min-w-0 flex-1 bg-body p-6"><div className="flex items-center gap-3"><SidebarTrigger /><h1 className="font-heading text-2xl">{location.view === "home" ? "主页" : location.view === "settings" ? "笔记库设置" : location.view === "trash" ? "回收站" : location.tag || location.quickFilter || "所有笔记"}</h1></div><p className="mt-4 max-w-xl text-sm text-secondary">通过「标签」入口浏览完整目录。缩窄画布后，点击左上角导航按钮检查 H5 交互。</p><Button type="button" variant="outline" className="mt-4 md:hidden" onClick={() => setOpenMobile(true)}>打开笔记导航</Button></main>
   </SidebarProvider>;
 }
 
@@ -47,13 +45,7 @@ export const PermissionRequired: Story = { args: { needsPermission: true, canCre
 export const Working: Story = { args: { working: true } };
 export const LongNames: Story = { args: { vaultName: "用于验证中文和英文字体以及长名称截断的笔记库 MemoCard Workspace", tags: [...tags, { name: "这是一个用于验证长标签名称截断和完整可访问名称的标签", count: 123456 }] } };
 export const NestedAlignment: Story = {
-  args: { vaultId: "ui-sidebar-alignment-story", tag: "生活/咖啡", tags: [{ name: "生活", count: 8 }, { name: "生活/咖啡", count: 3 }, { name: "生活/植物", count: 5 }] },
-  beforeEach: () => {
-    const key = "memocard:tags:ui-sidebar-alignment-story";
-    const previous = localStorage.getItem(key);
-    localStorage.setItem(key, JSON.stringify({ pinned: ["生活/咖啡", "生活/植物"] }));
-    return () => { if (previous === null) localStorage.removeItem(key); else localStorage.setItem(key, previous); };
-  },
+  args: { view: "tags", tag: null },
 };
 
 export const NestedAlignmentRegression: Story = {
@@ -82,36 +74,7 @@ export const NestedAlignmentRegression: Story = {
     const sidebar = canvasElement.ownerDocument.querySelector<HTMLElement>(".ui-business-sidebar[data-sidebar=sidebar], .ui-business-sidebar [data-sidebar=sidebar]")!;
     await expect(getComputedStyle(sidebar).backgroundColor).toBe(tokenColor(sidebar, "--color-background-sidebar"));
     await expect(page.queryByRole("button", { name: "展开或收起快捷筛选" })).toBeNull();
-    for (const name of ["生活/咖啡", "生活/植物"]) {
-      const row = await page.findByRole("button", { name });
-      await waitFor(async () => {
-        const icon = row.querySelector<HTMLElement>(".ui-sidebar-row-icon")!;
-        const label = row.querySelector<HTMLElement>(":scope > span:last-of-type")!;
-        const range = row.ownerDocument.createRange();
-        range.selectNodeContents(label);
-        const iconBox = icon.getBoundingClientRect();
-        const labelBox = label.getBoundingClientRect();
-        const textBox = range.getBoundingClientRect();
-        // Rows can grow with the current line-height while retaining their hit target.
-        await expect(row.getBoundingClientRect().height).toBeGreaterThanOrEqual(mobile ? 48 : 32);
-        await expect(row.getBoundingClientRect().height).toBeGreaterThan(textBox.height);
-        await expect(iconBox.width).toBeGreaterThan(0);
-        await expect(getComputedStyle(row).textAlign).toBe("left");
-        await expect(getComputedStyle(label).textAlign).toBe("left");
-        const gap = !mobile && row.closest(".ui-sidebar-tag-section") ? 10 : 8;
-        await expect(labelBox.left - iconBox.right).toBeCloseTo(gap, 0);
-        // A flexing label box alone misses native button text centering: measure the text itself.
-        await expect(textBox.left - iconBox.right).toBeCloseTo(gap, 0);
-        const badge = row.closest(".ui-sidebar-tree-row")?.querySelector<HTMLElement>(".ui-sidebar-row-actions > [data-sidebar=menu-badge]");
-        if (badge && getComputedStyle(badge).display !== "none") {
-          await expect(row.getBoundingClientRect().right - badge.getBoundingClientRect().right).toBeCloseTo(4, 0);
-          await expect(badge.getBoundingClientRect().left).toBeGreaterThan(textBox.right);
-        }
-      });
-    }
-    await expect(page.getByRole("button", { name: "生活/咖啡" })).toHaveAttribute("aria-current", "page");
-    await expect(getComputedStyle(page.getByRole("button", { name: "生活/咖啡" })).fontWeight).toBe("500");
-    await expect(getComputedStyle(page.getByRole("button", { name: "生活/植物" })).fontWeight).toBe("400");
+    await expect(page.getByRole("button", { name: "标签" })).toBeVisible();
     const calendar = page.getByRole("button", { name: "日历" });
     await expect(calendar).toHaveAttribute("aria-disabled", "true");
     await expect(getComputedStyle(calendar).pointerEvents).toBe("none");

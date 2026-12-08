@@ -2467,6 +2467,8 @@ final class VaultStoreTests: XCTestCase {
         XCTAssertTrue(next["nextCursor"] is NSNull)
         let combined = try await call(core, "queryNotes", ["propertyFilters": selection, "tags": ["trip"], "contentType": "text", "quickFilter": "links"])
         XCTAssertEqual(ids(combined), [first])
+        let scoped = try await call(core, "queryNotes", ["scopeTag": "trip", "propertyFilters": ["stage": ["Open"]]])
+        XCTAssertEqual(Set(ids(scoped)), [first, second])
         let stages = try await call(core, "queryNotes", ["propertyFilters": ["stage": ["Open", "Done"], "topics": ["Design"]]])
         XCTAssertEqual(Set(ids(stages)), [first, third])
         let unknown = try await call(core, "queryNotes", ["propertyFilters": ["stage": ["Unavailable"]]])
@@ -2499,6 +2501,30 @@ final class VaultStoreTests: XCTestCase {
         XCTAssertEqual((images["notes"] as? [[String: Any]])?.compactMap { $0["id"] as? String }, [photo])
         let text = try await call(core, "queryNotes", ["contentType": "text"])
         XCTAssertEqual((text["notes"] as? [[String: Any]])?.compactMap { $0["id"] as? String }, [cover])
+    }
+
+    func testTagScopeContainsAllFilterResultsAndCountsAcrossPages() async throws {
+        let core = try await store()
+        let first = try await save(core, body: "#field #red https://example.com/one")
+        let second = try await save(core, body: "#field #blue https://example.com/two")
+        _ = try await save(core, body: "#field #green plain")
+        _ = try await save(core, body: "#field/child #red https://example.com/child")
+        _ = try await save(core, body: "#red https://example.com/outside")
+        let all = try await call(core, "queryNotes", ["scopeTag": "field"])
+        XCTAssertEqual((all["notes"] as? [[String: Any]])?.count, 3)
+        XCTAssertEqual(all["quickFilterTagCounts"] as? [String: Int], ["field": 3, "red": 1, "blue": 1, "green": 1])
+        XCTAssertEqual((all["filterCounts"] as? [String: Int])?["links"], 2)
+        let filters: [String: Any] = ["scopeTag": "field", "quickFilters": ["links"], "tags": ["red", "blue"], "tagMatch": "any", "limit": 1]
+        let page = try await call(core, "queryNotes", filters)
+        XCTAssertEqual(page["quickFilterTagCounts"] as? [String: Int], ["field": 2, "red": 1, "blue": 1])
+        let cursor = try XCTUnwrap(page["nextCursor"] as? String)
+        let last = try await call(core, "queryNotes", filters.merging(["cursor": cursor]) { _, new in new })
+        let rows = (page["notes"] as! [[String: Any]]) + (last["notes"] as! [[String: Any]])
+        XCTAssertEqual(Set(rows.compactMap { $0["id"] as? String }), [first["id"] as! String, second["id"] as! String])
+        XCTAssertTrue(last["nextCursor"] is NSNull)
+        await expectCode("CURSOR_QUERY_MISMATCH") {
+            _ = try await self.call(core, "queryNotes", filters.merging(["scopeTag": "red", "cursor": cursor]) { _, new in new })
+        }
     }
 
     func testMultipleFilterGroupsBeforePagination() async throws {

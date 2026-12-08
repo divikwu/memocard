@@ -205,7 +205,7 @@ final class IOSLibraryCollectionLayout: UICollectionViewLayout {
     private var measuredWidth: CGFloat = 0
     private var headerHeight: CGFloat = 0
     private var footerHeight: CGFloat = 44
-    var home = true
+    private(set) var page: LibraryPage = .home
     var hasFooter = false
     var showsSkeleton = false {
         didSet { if showsSkeleton != oldValue { invalidateLayout() } }
@@ -214,18 +214,21 @@ final class IOSLibraryCollectionLayout: UICollectionViewLayout {
     private var listInset: CGFloat = 0
     private var contentWidth: CGFloat { max(0, measuredWidth - 2 * IOSLibraryView.pageMargin) }
     var columnWidth: CGFloat { mode.itemWidth(in: contentWidth, listInset: listInset) }
-    private var sectionSpacing: CGFloat { (home || mode == .list) && measuredWidth < 768 ? 12 : 16 }
+    private var sectionSpacing: CGFloat { (page == .home || mode == .list) && measuredWidth < 768 ? 12 : 16 }
     private var headerFrame: CGRect {
         CGRect(x: IOSLibraryView.pageMargin, y: 8, width: contentWidth, height: headerHeight)
     }
-    private var bodyTop: CGFloat { headerFrame.maxY + (headerHeight > 0 ? sectionSpacing : 0) }
+    private var bodyTop: CGFloat {
+        guard headerHeight > 0 else { return headerFrame.maxY }
+        return headerFrame.maxY + (page == .notes || page == .tags ? IOSLibraryView.tabContentSpacing : sectionSpacing)
+    }
     private var itemsEnd: CGFloat? { columns.compactMap { $0.last.map { frames[$0].maxY + listInset } }.max() }
     private var footerFrame: CGRect {
         CGRect(x: IOSLibraryView.pageMargin, y: itemsEnd.map { $0 + sectionSpacing } ?? bodyTop,
                width: contentWidth, height: hasFooter ? footerHeight : 0)
     }
 
-    func update(ids next: [String], changed: Set<String>, home nextHome: Bool, headerHeight nextHeight: CGFloat, footer: Bool,
+    func update(ids next: [String], changed: Set<String>, page nextPage: LibraryPage, headerHeight nextHeight: CGFloat, footer: Bool,
                 mode nextMode: IOSLibraryLayoutMode, listInset nextInset: CGFloat, reset: Bool) {
         let layoutChanged = mode != nextMode || listInset != nextInset
         if layoutChanged {
@@ -240,7 +243,7 @@ final class IOSLibraryCollectionLayout: UICollectionViewLayout {
             for id in changed { heights[id] = nil }
         }
         var first = 0
-        if !reset && !layoutChanged && home == nextHome && headerHeight == nextHeight {
+        if !reset && !layoutChanged && page == nextPage && headerHeight == nextHeight {
             while first < min(ids.count, next.count), ids[first] == next[first], !changed.contains(next[first]) { first += 1 }
         }
         dirtyFrom = min(dirtyFrom, first)
@@ -250,7 +253,7 @@ final class IOSLibraryCollectionLayout: UICollectionViewLayout {
             indices = Dictionary(uniqueKeysWithValues: next.enumerated().map { ($0.element, $0.offset) })
         }
         headerHeight = nextHeight
-        home = nextHome
+        page = nextPage
         hasFooter = footer
         // Diffable updates can query geometry before UIKit calls prepare().
         arrange()
@@ -489,6 +492,7 @@ private struct CollectionInputs: Equatable {
     let appearance: IOSAppearance
     let category: UIContentSizeCategory
     let width: CGFloat
+    let listInset: CGFloat
     let mode: IOSLibraryLayoutMode
     let headerHeight: CGFloat
     let cards: Bool
@@ -500,6 +504,7 @@ private struct CollectionInputs: Equatable {
 }
 
 struct IOSLibraryCollection<Header: View, Footer: View>: UIViewRepresentable {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var host: NativeHost
     let noteTransition: Namespace.ID
     let width: CGFloat
@@ -510,7 +515,7 @@ struct IOSLibraryCollection<Header: View, Footer: View>: UIViewRepresentable {
     let hasFooter: Bool
     @ViewBuilder let header: Header
     @ViewBuilder let footer: Footer
-    private var listInset: CGFloat { mode == .list && host.appearance.minimal ? 8 : 0 }
+    private var listInset: CGFloat { mode == .list ? host.appearance.listModuleInset(in: colorScheme) : 0 }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -650,6 +655,7 @@ struct IOSLibraryCollection<Header: View, Footer: View>: UIViewRepresentable {
             if kind == IOSLibraryCollectionLayout.listBackground {
                 cell.backgroundColor = UIColor(parent.host.appearance.collection)
                 cell.layer.cornerRadius = parent.host.appearance.corners.card
+                cell.layer.cornerCurve = .continuous
                 cell.isUserInteractionEnabled = false
                 cell.accessibilityElementsHidden = true
                 return
@@ -703,7 +709,7 @@ struct IOSLibraryCollection<Header: View, Footer: View>: UIViewRepresentable {
             let host = parent.host
             let next = CollectionInputs(selection: host.collectionQuery, result: host.resultQuery, version: host.collectionResultVersion,
                                        revision: host.revision, appearance: host.appearance, category: view.traitCollection.preferredContentSizeCategory,
-                                       width: parent.width, mode: parent.mode, headerHeight: parent.headerHeight, cards: parent.hasCards, footer: parent.hasFooter,
+                                       width: parent.width, listInset: parent.listInset, mode: parent.mode, headerHeight: parent.headerHeight, cards: parent.hasCards, footer: parent.hasFooter,
                                        opening: host.isOpeningVault, load: host.collectionLoad, failure: host.collectionFailure, skeleton: host.isAwaitingCollectionData)
             guard next != inputs else { return }
             updating = true
@@ -714,10 +720,9 @@ struct IOSLibraryCollection<Header: View, Footer: View>: UIViewRepresentable {
             let old = inputs
             inputs = next
             let changing = old?.selection != next.selection
-            let home = host.page == .home
             let rows = next.cards ? host.result.notes : []
             let ids = rows.map(\.id)
-            let reflow = old?.mode != next.mode || old?.width != next.width || old?.category != next.category
+            let reflow = old?.mode != next.mode || old?.width != next.width || old?.category != next.category || old?.listInset != next.listInset
             let resetMeasurements = reflow || next.appearance != old?.appearance
             let refreshContent = resetMeasurements || next.revision != old?.revision
             let changed = Set(rows.compactMap { note -> String? in
@@ -736,7 +741,7 @@ struct IOSLibraryCollection<Header: View, Footer: View>: UIViewRepresentable {
             }
             if changing || next.opening { pendingRestore = true }
             notes = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
-            layout.update(ids: ids, changed: changed, home: home, headerHeight: parent.headerHeight, footer: next.footer,
+            layout.update(ids: ids, changed: changed, page: host.page, headerHeight: parent.headerHeight, footer: next.footer,
                           mode: next.mode, listInset: parent.listInset, reset: resetMeasurements)
             var viewport = view.bounds
             if pendingRestore && host.collectionMatchesSelection {

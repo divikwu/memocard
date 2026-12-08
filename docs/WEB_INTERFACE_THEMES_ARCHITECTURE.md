@@ -2,7 +2,7 @@
 
 状态：A–D 已在当前工作树实现，验证记录见第 11 节。日期：2026-11-04。
 
-范围：项目随版本发布的内置 Web 主题；保持现有经典、简约的样式和功能。H5 采用明确的响应式布局；原生外框与协议保持现状。本轮实施组合目录、稳定框架、共享导航和浮层作用域；偏好 v2 与主题自身字体/圆角默认值留待真实需求。
+范围：项目随版本发布的内置 Web 主题；保持两套内置主题的样式和功能。H5 采用明确的响应式布局；原生外框与协议保持现状。本轮实施组合目录、稳定框架、共享导航和浮层作用域；偏好 v2 与主题自身字体/圆角默认值留待真实需求。
 
 ## 1. 核心决策
 
@@ -18,10 +18,12 @@ Obsidian 官方的公开主题机制以 CSS 变量与样式为主，推荐低特
 
 | 界面主题 | 视觉 | 桌面布局引用 | 窄屏布局引用 | 状态 |
 | --- | --- | --- | --- | --- |
-| 经典 / classic | 当前基础视觉 | rail | drawer | 已有产品 |
-| 轻简 / minimal | 当前简约视觉 | topbar | drawer | 已有产品 |
+| 轻简 / classic | 当前基础视觉 | rail | drawer | 已有产品 |
+| 经典 / minimal | 当前简约视觉 | topbar | drawer | 已有产品 |
 | paper | 64rem 工作区宽度 | topbar | drawer | 浏览器测试 |
 | experimental | 测试视觉 | experimental | drawer | 测试布局 fixture，不加入产品 |
+
+主题 ID 与已保存的偏好保持稳定。下文 2026 年 11 月的验收记录沿用当时的主题名称。
 
 简约迁移后在窄屏仍保持当前抽屉外观与触摸尺寸。将布局改成 drawer 不等于把用户选择改成 classic；当前视觉参数必须在该组合下与迁移前一致，不能把桌面标签菜单的 36px 行密度传播到移动抽屉。
 
@@ -99,7 +101,7 @@ Frame 始终拥有现有顶部导航区、侧导航区和内容区。Adapter 只
 | 笔记行宽、字号、行高、段距 | 既有正文排版偏好 | 主题切换不能改写阅读设置 |
 | 权限、保存前校验、搜索、笔记库与草稿 | 业务内核 | 不属于主题差异 |
 
-`rail` 和 `topbar` 管理各自的外框与导航结构，`minimal.css` 管理轻简的标题字号、行高和留白。集合、顶部导航和详情外框共用 `--workspace-max-width`。两种布局共用 `WebMoreDrawer` 的行样式。
+`rail` 和 `topbar` 管理各自的外框与导航结构，`minimal.css` 管理经典的标题字号、行高和留白。集合、顶部导航和详情外框共用 `--workspace-max-width`。两种布局共用 `WebMoreDrawer` 的行样式。
 
 沿用现有 `ui/theme.css`、palette 和 token registry。只增加有实际消费者的参数；为工作区最大宽度、留白、菜单密度等建立语义角色，不引入一个可配置任意 CSS/页面结构的 DSL。
 
@@ -140,8 +142,8 @@ Storybook/Preview 的独立示例可各有作用域。既有 documentElement 外
 
 - 当前主题存在，窄屏改用它声明的 drawer：正常响应式解析，保留视觉主题和用户选择。
 - 某布局不支持当前视口：选择该视口的共享布局，记录 layoutFallback，不重写 requestedThemeId。
-- 主题未知或目标资源失败：保留当前可用组合；冷启动采用经典/共享抽屉，记录 themeFallback，保留 requestedThemeId。
-- iOS 工作区使用经典、轻简主题。设置页用 SwiftUI Form 展示笔记库、外观和内容风格三个分组，选择项写回共享偏好。原生导航和表单跟随所选颜色模式。
+- 主题未知或目标资源失败：保留当前可用组合；冷启动采用轻简/共享抽屉，记录 themeFallback，保留 requestedThemeId。
+- iOS 浅色可选经典或轻简，深色固定使用经典。设置页用 SwiftUI Form 展示笔记库、外观和内容风格三个分组，选择项写回共享偏好。原生导航和表单跟随所选颜色模式。
 
 一个 AppearanceRuntime 负责加载与提交：
 
@@ -181,7 +183,7 @@ ui/
       catalog.ts                # 主题与布局只读目录
       contracts.ts              # 组合与布局 Interface
       AppearanceRuntime.tsx     # 环境解析、资源加载、原子提交
-      themes/minimal.css        # 简约视觉参数；经典直接复用基础视觉
+      themes/minimal.css        # 经典视觉参数；轻简使用基础视觉
     layouts/
       sidebar.tsx               # 侧栏/抽屉和现有页头按钮
       topbar.tsx                # 顶部导航出口

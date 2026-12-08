@@ -71,6 +71,50 @@ struct IOSGroupedSheetList<Content: View>: View {
     }
 }
 
+struct IOSGroupedSearchField: View {
+    @Environment(\.iosAppearance) private var theme
+    @Binding var query: String
+    let prompt: String
+    let icon: String
+    let focused: FocusState<Bool>.Binding
+    let identifier: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(theme.primaryIcon)
+                .accessibilityHidden(true)
+            TextField(prompt, text: $query, prompt: Text(prompt).foregroundStyle(theme.secondaryText))
+                .foregroundStyle(theme.primaryText)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .onSubmit { focused.wrappedValue = false }
+                .focused(focused)
+                .accessibilityIdentifier(identifier)
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill").font(.body)
+                        .foregroundStyle(theme.secondaryIcon)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清除搜索")
+            }
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, query.isEmpty ? 14 : 2)
+        .padding(.vertical, 2)
+        .frame(minHeight: 44)
+        .background(theme.control, in: Capsule())
+        .padding(.horizontal, IOSGroupedList.rowInset)
+        .frame(maxWidth: 600)
+        .frame(maxWidth: .infinity)
+    }
+}
+
 private struct CollectionFilterPage: View {
     let host: NativeHost
     @ObservedObject var state: NativeSurfaceState
@@ -94,23 +138,18 @@ private struct CollectionFilterPage: View {
             let tags = showsTags ? optionGroups(matching: sections.filter { $0.id.hasPrefix("group:") }) : []
             let applied = sections.first { $0.id == "applied" }?.actions ?? []
             VStack(spacing: 0) {
-                search(category)
+                IOSGroupedSearchField(query: $query, prompt: category?.title.map { "搜索" + $0 } ?? "搜索筛选条件",
+                                      icon: "line.3.horizontal.decrease", focused: $focused,
+                                      identifier: category == nil ? "collection-filter-search" : "collection-filter-option-search")
+                    .padding(.top, categoryID == nil ? 18 : 4)
                     .padding(.bottom, 8)
                 IOSGroupedSheetList(spacing: categoryID == nil ? 24 : 8, topInset: categoryID == nil ? 24 : 12) {
                     if let categoryID {
-                        let selected = applied.filter { $0.path == categoryID && matchesSearch($0) }
-                        let remaining = categoryID == "tags" ? tags : matches
-                        if !selected.isEmpty {
-                            options(selected, in: surface, fromSearch: false)
-                                .accessibilityElement(children: .contain)
-                                .accessibilityLabel("已选项")
-                        }
-                        if !remaining.isEmpty {
-                            groupedOptions(remaining, in: surface, fromSearch: false)
-                                .accessibilityElement(children: .contain)
-                                .accessibilityLabel("未选项")
-                        } else if selected.isEmpty {
+                        let groups = categoryID == "tags" ? tags : matches
+                        if groups.isEmpty {
                             status(term.isEmpty ? category?.message ?? "暂无选项" : "没有匹配的筛选条件")
+                        } else {
+                            groupedOptions(groups, in: surface, fromSearch: false)
                         }
                     } else if term.isEmpty {
                         if !applied.isEmpty {
@@ -149,46 +188,9 @@ private struct CollectionFilterPage: View {
         presentCategory(category)
     }
 
-    private func search(_ category: NativeSection?) -> some View {
-        let prompt = category?.title.map { "搜索" + $0 } ?? "搜索筛选条件"
-        return HStack(spacing: 10) {
-            Image(systemName: "line.3.horizontal.decrease")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(theme.primaryIcon)
-                .accessibilityHidden(true)
-            TextField(prompt, text: $query, prompt: Text(prompt).foregroundStyle(theme.secondaryText))
-                .foregroundStyle(theme.primaryText)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-                .onSubmit { focused = false }
-                .focused($focused)
-                .accessibilityIdentifier(category == nil ? "collection-filter-search" : "collection-filter-option-search")
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill").font(.body)
-                        .foregroundStyle(theme.secondaryIcon)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("清除搜索")
-            }
-        }
-        .padding(.leading, 14)
-        .padding(.trailing, query.isEmpty ? 14 : 2)
-        .padding(.vertical, 2)
-        .frame(minHeight: 44)
-        .background(theme.control, in: Capsule())
-        .padding(.top, categoryID == nil ? 18 : 4)
-        .padding(.horizontal, 16)
-        .frame(maxWidth: 600)
-        .frame(maxWidth: .infinity)
-    }
-
     private func categoryList(_ categories: [NativeSection], title: String) -> some View {
         IOSGroupedSection(heading: title) {
-            IOSGroupedRows(items: categories, dividerInset: IOSGroupedList.categoryTextInset) { category in
+            IOSGroupedRows(items: categories, dividerInset: IOSGroupedList.categoryTextInset, singleLineHeight: IOSGroupedList.rowHeight) { category in
                 Button { openCategory(category) } label: {
                     IOSGroupedRowLabel(title: category.title ?? "") {
                         NativeSidebarIcon(symbol: category.icon ?? "tag-layers", size: IOSGroupedList.iconSize)
@@ -212,7 +214,7 @@ private struct CollectionFilterPage: View {
     private func optionGroups(matching sections: [NativeSection]) -> [NativeSection] {
         sections.compactMap { section in
             var group = section
-            group.actions = section.actions?.filter { (categoryID == nil || $0.selected != true) && matchesSearch($0) }
+            group.actions = section.actions?.filter(matchesSearch)
             return group.actions?.isEmpty == false ? group : nil
         }
     }
@@ -241,18 +243,19 @@ private struct CollectionFilterPage: View {
         Text(message).font(.subheadline).foregroundStyle(theme.secondaryText)
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modifier(IOSGroupedCard())
+            .modifier(IOSGroupedCard(singleLineHeight: 48, verticalPadding: 16))
     }
 }
 
 struct IOSGroupedRowLabel<Icon: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.iosAppearance) private var theme
     let title: String
     @ViewBuilder let icon: Icon
 
     var body: some View {
         HStack(spacing: IOSGroupedList.labelSpacing) {
-            icon.foregroundStyle(theme.minimal ? theme.secondaryIcon : theme.primaryIcon)
+            icon.foregroundStyle(theme.usesMinimalTheme(in: colorScheme) ? theme.secondaryIcon : theme.primaryIcon)
                 .frame(width: IOSGroupedList.iconColumn, alignment: .leading)
                 .accessibilityHidden(true)
             Text(title).foregroundStyle(theme.primaryText)
@@ -263,7 +266,7 @@ struct IOSGroupedRowLabel<Icon: View>: View {
 struct IOSGroupedRows<Item: Identifiable, Row: View>: View {
     let items: [Item]
     var dividerInset = IOSGroupedList.rowInset
-    var capsule = false
+    var singleLineHeight: CGFloat = IOSGroupedList.rowHeight
     @ViewBuilder let row: (Item) -> Row
 
     var body: some View {
@@ -277,7 +280,7 @@ struct IOSGroupedRows<Item: Identifiable, Row: View>: View {
             }
         }
         .buttonStyle(FilterRowButtonStyle())
-        .modifier(IOSGroupedCard(capsule: capsule))
+        .modifier(IOSGroupedCard(singleLineHeight: singleLineHeight))
     }
 }
 
@@ -286,6 +289,7 @@ private struct FilterRowButtonStyle: ButtonStyle {
 }
 
 private struct AppliedCollectionFilters: View {
+    private static let rowHeight: CGFloat = 54
     @Environment(\.iosAppearance) private var theme
     @ScaledMetric(relativeTo: .body) private var tagHeight = IOSTypography.lineHeight
     @ScaledMetric(relativeTo: .body) private var tagVerticalSpacing = IOSTypography.tagVerticalSpacing
@@ -297,12 +301,12 @@ private struct AppliedCollectionFilters: View {
     var body: some View {
         let selected = Dictionary(grouping: items, by: \.path)
         IOSGroupedSection(heading: "已应用") {
-            IOSGroupedRows(items: categories.filter { selected[$0.id] != nil }) { category in
+            IOSGroupedRows(items: categories.filter { selected[$0.id] != nil }, singleLineHeight: Self.rowHeight) { category in
                 let values = selected[category.id] ?? []
                 let title = category.title ?? ""
                 HStack(spacing: 0) {
                     Button { open(category) } label: {
-                        HStack(alignment: .top, spacing: IOSTypography.tagHorizontalSpacing) {
+                        HStack(alignment: .top, spacing: 12) {
                             Text(title).foregroundStyle(theme.primaryText)
                                 .frame(minHeight: tagHeight)
                             NativeTagFlow(spacing: IOSTypography.tagHorizontalSpacing, verticalSpacing: tagVerticalSpacing) {
@@ -315,7 +319,7 @@ private struct AppliedCollectionFilters: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, IOSGroupedList.rowInset)
                         .padding(.vertical, 8)
-                        .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
                         .contentShape(Rectangle())
                     }
                     .accessibilityLabel("编辑\(title)筛选")
@@ -338,7 +342,7 @@ private struct AppliedCollectionFilters: View {
     }
 }
 
-private struct IOSChoiceRows: View {
+struct IOSChoiceRows: View {
     @ScaledMetric(relativeTo: .body) private var checkboxSize: CGFloat = 20
     let items: [NativeAction]
     let identifierPrefix: String
@@ -347,7 +351,7 @@ private struct IOSChoiceRows: View {
     var body: some View {
         let iconInset = CollectionFilterOption.iconWidth + CollectionFilterOption.labelSpacing
         let inset = IOSGroupedList.rowInset + checkboxSize + CollectionFilterOption.checkboxSpacing + iconInset
-        IOSGroupedRows(items: items, dividerInset: inset, capsule: items.count == 1) { item in
+        IOSGroupedRows(items: items, dividerInset: inset, singleLineHeight: CollectionFilterOption.rowHeight) { item in
             CollectionFilterOption(checkboxSize: checkboxSize, item: item) { select(item) }
                 .accessibilityIdentifier(identifierPrefix + item.id)
         }
@@ -355,6 +359,7 @@ private struct IOSChoiceRows: View {
 }
 
 private struct CollectionFilterOption: View {
+    static let rowHeight: CGFloat = 48
     static let checkboxSpacing: CGFloat = 12
     static let iconWidth: CGFloat = 18
     static let labelSpacing: CGFloat = 8
@@ -393,7 +398,7 @@ private struct CollectionFilterOption: View {
             }
             .padding(.horizontal, IOSGroupedList.rowInset)
             .padding(.vertical, 8)
-            .frame(minHeight: 48)
+            .frame(minHeight: Self.rowHeight)
             .contentShape(Rectangle())
         }
         .disabled(item.disabled == true)

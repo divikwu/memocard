@@ -20,7 +20,7 @@ test("exports navigation, tag, settings and editor icons with vector template me
     const expected = [
       ...sidebar.map(name => `Sidebar-${name}`),
       ...Object.keys(settingsSvgs), ...Object.keys(editorSvgs),
-      "Vault-add", "Layout-cards", "Layout-list", "Collection-filter", "Property-sort",
+      "Sidebar-tag-01", "Capture-tag", "Tags-add", "Vault-add", "Layout-cards", "Layout-list", "Collection-filter", "Property-sort",
     ];
     assert.deepEqual(names.sort(), expected.map(name => `${name}.imageset`).sort());
     for (const name of names) {

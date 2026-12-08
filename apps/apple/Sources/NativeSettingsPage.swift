@@ -6,36 +6,39 @@ struct NativeSettingsPage: View {
     let send: (String, String?) -> Void
 
     @Environment(\.iosAppearance) private var theme
+    @Environment(\.colorScheme) private var colorScheme
     @State private var statusExpanded = false
 
-    private var usesFilterLayout: Bool { theme["interfaceTheme"] == "classic" }
+    private var minimal: Bool { theme.usesMinimalTheme(in: colorScheme) }
 
     @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 20
+    @ScaledMetric(relativeTo: .body) private var iconColumn: CGFloat = 24
     @ScaledMetric(relativeTo: .body) private var rowHeight = IOSGroupedList.rowHeight
-    private static let rowIcons = [
+    private static let labelSpacing: CGFloat = 14
+    static let rowIcons = [
         "choose": "Sidebar-tag-folder", "reauthorize": "Sidebar-tag-shield", "refresh": "Settings-Refresh01",
         "status": "Sidebar-tag-database", "indexed": "Sidebar-tag-files", "pending": "Sidebar-tag-clock",
         "issues": "Settings-AlertCircle", "indexedAt": "Sidebar-tag-calendar",
         "interfaceTheme": "Settings-Layout01", "theme": "Settings-DarkMode", "palette": "Settings-PaintBoard",
-        "neutralPalette": "Settings-Colors", "radius": "Settings-SquareRoundCorner",
+        "neutralPalette": "Settings-Colors",
         "headingFont": "Settings-Heading", "bodyFont": "Settings-TextFont",
-        "measure": "Settings-HorizontalResize", "flow": "Settings-ParagraphSpacing",
-        "resetAppearance": "Settings-Refresh01", "resetTypography": "Settings-Refresh01",
+        "bodyMargin": "Settings-HorizontalResize", "lineSpacing": "Settings-ParagraphSpacing",
+        "resetAppearance": "Settings-Refresh01",
         "retryTheme": "Settings-Refresh01", "retryFont": "Settings-Refresh01",
     ]
 
     @ViewBuilder private func rowLabel(_ title: String, id: String) -> some View {
         if let asset = Self.rowIcons[id] {
             let icon = Image(asset).renderingMode(.template).resizable().scaledToFit().accessibilityHidden(true)
-            if usesFilterLayout {
+            if !minimal {
                 IOSGroupedRowLabel(title: title) {
                     icon.frame(width: IOSGroupedList.iconSize, height: IOSGroupedList.iconSize)
                 }
             } else {
-                Label {
-                    Text(title).foregroundStyle(theme.primaryText)
-                } icon: {
+                HStack(spacing: Self.labelSpacing) {
                     icon.frame(width: iconSize, height: iconSize).foregroundStyle(theme.secondaryIcon)
+                        .frame(width: iconColumn)
+                    Text(title).foregroundStyle(theme.primaryText)
                 }
             }
         } else {
@@ -44,44 +47,16 @@ struct NativeSettingsPage: View {
     }
 
     var body: some View {
-        Group {
-            if usesFilterLayout {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
-                        if surface.loading == true { ProgressView("正在读取笔记库…") }
-                        ForEach(surface.sections ?? []) { section in
-                            IOSGroupedSection(heading: section.title) {
-                                sectionRows(section).modifier(IOSGroupedCard())
-                                if let message = section.message {
-                                    Text(message).font(.footnote).foregroundStyle(theme.secondaryText)
-                                        .padding(.horizontal, IOSGroupedList.rowInset)
-                                }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 24)
-                    .frame(maxWidth: 600)
-                    .frame(maxWidth: .infinity)
-                }
-            } else {
-                IOSForm {
-                    if surface.loading == true { ProgressView("正在读取笔记库…") }
-                    ForEach(surface.sections ?? []) { section in
-                        Section {
-                            sectionRows(section)
-                                .modifier(IOSGroupedCard())
-                                .listRowBackground(Color.clear)
-                                .listRowInsets(EdgeInsets())
-                                .listRowSeparator(.hidden)
-                        } header: {
-                            if let title = section.title { Text(title).foregroundStyle(theme.secondaryText) }
-                        } footer: {
-                            if let message = section.message { Text(message).foregroundStyle(theme.secondaryText) }
-                        }
+        IOSGroupedSheetList(spacing: minimal ? 32 : 24, topInset: minimal ? 12 : 24) {
+            if surface.loading == true { ProgressView("正在读取笔记库…") }
+            ForEach(surface.sections ?? []) { section in
+                IOSGroupedSection(heading: section.title) {
+                    sectionRows(section).modifier(IOSGroupedCard(singleLineHeight: rowHeight))
+                    if let message = section.message {
+                        Text(message).font(.footnote).foregroundStyle(theme.secondaryText)
+                            .padding(.horizontal, IOSGroupedList.rowInset)
                     }
                 }
-                .scrollContentBackground(.hidden)
             }
         }
         .accessibilityIdentifier("settings-form")
@@ -120,9 +95,9 @@ struct NativeSettingsPage: View {
         .accessibilityValue(statusExpanded ? "已展开" : "已收起")
         if statusExpanded {
             ForEach(fields) { field in
-                if usesFilterLayout { rowDivider }
+                if !minimal { rowDivider }
                 statusDetail(field)
-                    .padding(.leading, usesFilterLayout ? 0 : IOSGroupedList.rowInset)
+                    .padding(.leading, minimal ? IOSGroupedList.rowInset : 0)
             }
         }
     }
@@ -138,7 +113,19 @@ struct NativeSettingsPage: View {
     }
 
     @ViewBuilder private func fieldRow(_ field: NativeField) -> some View {
-        if field.kind == "toggle" {
+        if field.id == "interfaceTheme" && colorScheme == .dark {
+            row {
+                LabeledContent {
+                    Text(IOSAppearance.minimalThemeTitle).foregroundStyle(theme.controlText)
+                } label: {
+                    rowLabel(field.title, id: field.id)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(field.title)
+            .accessibilityValue(IOSAppearance.minimalThemeTitle)
+            .accessibilityIdentifier("settings-interfaceTheme")
+        } else if field.kind == "toggle" {
             row {
                 Toggle(isOn: Binding(get: { field.value == "true" }, set: { send(field.id, String($0)) })) {
                     rowLabel(field.title, id: field.id)
@@ -146,7 +133,8 @@ struct NativeSettingsPage: View {
             }
         } else {
             IOSChoiceMenuRow(title: field.title, options: field.options ?? [],
-                             selection: Binding(get: { field.value }, set: { send(field.id, $0) })) {
+                             selection: Binding(get: { field.value }, set: { send(field.id, $0) }),
+                             optionSwatch: field.id == "palette" ? { Color(uiColor: theme.accent(for: $0).fill) } : nil) {
                 rowLabel(field.title, id: field.id)
             }
             .accessibilityIdentifier("settings-" + field.id)
@@ -161,10 +149,10 @@ struct NativeSettingsPage: View {
     }
 
     @ViewBuilder private var rowDivider: some View {
-        if usesFilterLayout {
+        if !minimal {
             IOSGroupedDivider().frame(height: 0, alignment: .top).zIndex(1)
         } else {
-            IOSGroupedDivider(leadingInset: 54)
+            IOSGroupedDivider(leadingInset: IOSGroupedList.rowInset + iconColumn + Self.labelSpacing)
         }
     }
 
@@ -177,7 +165,16 @@ struct NativeSettingsPage: View {
                 row {
                     if let subtitle = item.subtitle {
                         LabeledContent {
-                            Text(subtitle).foregroundStyle(theme.controlText)
+                            if item.id == "choose" {
+                                HStack(spacing: 6) {
+                                    Text(subtitle).lineLimit(1).truncationMode(.tail)
+                                    Image(systemName: "chevron.forward")
+                                        .font(.footnote.weight(.semibold)).fixedSize().accessibilityHidden(true)
+                                }
+                                .foregroundStyle(theme.controlText)
+                            } else {
+                                Text(subtitle).foregroundStyle(theme.controlText)
+                            }
                         } label: {
                             rowLabel(item.title, id: item.id)
                         }
@@ -199,13 +196,28 @@ struct IOSChoiceMenuRow<Label: View>: View {
     let title: String
     let options: [NativeAction]
     @Binding var selection: String
+    var minimumHeight: CGFloat?
+    var optionSwatch: ((String) -> Color)?
     @ViewBuilder let label: Label
 
     var body: some View {
         let value = options.first { $0.id == selection }?.title ?? selection
         Menu {
             Picker(title, selection: $selection) {
-                ForEach(options) { Text($0.title).tag($0.id) }
+                ForEach(options) { option in
+                    if let color = optionSwatch?(option.id) ?? option.color.map(IOSAppearance.tagColor) {
+                        SwiftUI.Label {
+                            Text(option.title)
+                        } icon: {
+                            Image(size: CGSize(width: 20, height: 20)) { context in
+                                let dot = Path(ellipseIn: CGRect(x: 5, y: 5, width: 10, height: 10))
+                                context.fill(dot, with: .color(color))
+                            }.renderingMode(.original)
+                        }.tag(option.id)
+                    } else {
+                        Text(option.title).tag(option.id)
+                    }
+                }
             }
         } label: {
             LabeledContent {
@@ -217,7 +229,7 @@ struct IOSChoiceMenuRow<Label: View>: View {
             } label: {
                 label
             }
-            .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: minimumHeight ?? rowHeight, alignment: .leading)
             .padding(.horizontal, IOSGroupedList.rowInset)
             .contentShape(Rectangle())
         }

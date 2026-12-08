@@ -248,13 +248,15 @@ it("ignores later legacy edits after a new preference is saved, but falls back w
 it("connects all eight palette choices, both neutral choices and reset to the real settings controls", async () => {
   const user = userEvent.setup();
   render(<WebAppearanceProvider><WebSettings state={settingsState()} /></WebAppearanceProvider>);
-  const palette = screen.getByRole("combobox", { name: "强调色" });
+  const palette = screen.getByRole("combobox", { name: "主题色" });
   await user.click(palette);
-  expect(await screen.findAllByRole("option")).toHaveLength(8);
+  const paletteOptions = await screen.findAllByRole("option");
+  expect(paletteOptions.map(option => option.querySelector('[aria-hidden="true"][data-web-palette]')?.getAttribute("data-web-palette")))
+    .toEqual(WEB_PALETTES.map(option => option.value));
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
   for (const value of ["lime", "green", "emerald", "teal", "cyan", "sky", "blue", "mono"]) {
-    await choose(user, "强调色", WEB_PALETTES.find(option => option.value === value)!.label);
+    await choose(user, "主题色", WEB_PALETTES.find(option => option.value === value)!.label);
     expect(document.documentElement.dataset.webPalette).toBe(value);
     expect(JSON.parse(localStorage.getItem(key)!).palette).toBe(value);
   }
@@ -267,7 +269,7 @@ it("connects all eight palette choices, both neutral choices and reset to the re
     await choose(user, "中性色", WEB_NEUTRALS.find(option => option.value === value)!.label);
     expect(document.documentElement.dataset.webNeutral).toBe(value);
   }
-  await choose(user, "强调色", "蓝色");
+  await choose(user, "主题色", "蓝色");
   await user.click(screen.getByRole("button", { name: /^恢复默认$/ }));
   expect(JSON.parse(localStorage.getItem(key)!)).toEqual(DEFAULT_WEB_APPEARANCE);
 });
@@ -306,17 +308,17 @@ it("persists the interface theme independently of color mode and restores it on 
   const user = userEvent.setup();
   localStorage.setItem(key, JSON.stringify({ theme: "dark" }));
   const view = render(<WebAppearanceProvider><WebSettings state={settingsState()} /></WebAppearanceProvider>);
-  expect(screen.getByRole("combobox", { name: "界面主题" }).textContent).toContain("轻简");
-  await choose(user, "界面主题", "经典");
+  expect(screen.getByRole("combobox", { name: "界面主题" }).textContent).toContain("经典");
+  await choose(user, "界面主题", "轻简");
   expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ theme: "dark", interfaceTheme: "classic" });
   await user.click(settingChoice("颜色模式", "浅色"));
   expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ theme: "light", interfaceTheme: "classic" });
   view.unmount();
   render(<WebAppearanceProvider><WebSettings state={settingsState()} /></WebAppearanceProvider>);
-  expect(screen.getByRole("combobox", { name: "界面主题" }).textContent).toContain("经典");
+  expect(screen.getByRole("combobox", { name: "界面主题" }).textContent).toContain("轻简");
   await user.click(screen.getAllByRole("button", { name: "恢复默认" })[0]);
   expect(JSON.parse(localStorage.getItem(key)!)).toEqual(DEFAULT_WEB_APPEARANCE);
-  expect(screen.getByRole("combobox", { name: "界面主题" }).textContent).toContain("轻简");
+  expect(screen.getByRole("combobox", { name: "界面主题" }).textContent).toContain("经典");
   receive({ interfaceTheme: "unknown", theme: "dark" });
   expect(screen.getByRole("combobox", { name: "界面主题" }).textContent).toContain("暂不可用");
   expect(settingChoice("颜色模式", "深色").getAttribute("aria-pressed")).toBe("true");

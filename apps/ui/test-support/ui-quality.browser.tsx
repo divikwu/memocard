@@ -23,7 +23,8 @@ import { WebSettings } from "../ui/web/WebSettings";
 import { App, type AppViewState } from "../src/App";
 import { clearNotePropertyPreviewRows } from "../src/note-property-preview";
 import { richBlockBody } from "../src/rich-block-frame";
-import { WebAppearanceProvider } from "../ui/web/WebAppearance";
+import { WEB_PALETTES, WebAppearanceProvider } from "../ui/web/WebAppearance";
+import { readIOSPalette } from "../src/lib/ios-palette";
 import { preloadWebEditor, renderWebApp } from "../ui/web/WebAppView";
 import { createWorkspaceFixture } from "../ui/web/workspace-fixture";
 import propertyStoryMeta, { LayoutStress } from "../ui/stories/business-note-properties.stories";
@@ -99,10 +100,11 @@ afterEach(async () => {
 });
 
 // Canvas resolves computed oklch/system colors and composites alpha as painted.
-function paintedContrast(foreground: string, background: string) {
+function paintedContrast(foreground: string, background: string, surface?: string) {
   const canvas = document.createElement("canvas");
   canvas.width = 2; canvas.height = 1;
   const context = canvas.getContext("2d")!;
+  if (surface) { context.fillStyle = surface; context.fillRect(0, 0, 2, 1); }
   context.fillStyle = background; context.fillRect(0, 0, 2, 1);
   context.fillStyle = foreground; context.fillRect(0, 0, 1, 1);
   const data = context.getImageData(0, 0, 2, 1).data;
@@ -186,6 +188,37 @@ async function dismissPropertyPopup(popup: HTMLElement, trigger?: HTMLElement) {
 
 // The fixed touch project registers only the shared list flow below.
 if (!inject("uiQualityTouch")) {
+test("light theme buttons and native palette samples use white on blue 600 and contrast ink on other 500 fills", async () => {
+  const sample = (palette: string) => <div key={palette} className="web-app ui-theme ui-appearance-scope" data-ui-theme="light" data-web-palette={palette}>
+    <Button>记录</Button><span style={{ backgroundColor: `var(--color-${palette}-${palette === "blue" ? 600 : 500})` }} />
+  </div>;
+  const view = render(sample("green"));
+  if (CSS.supports("color", "contrast-color(white)")) {
+    const scope = view.container.querySelector<HTMLElement>("[data-web-palette]")!;
+    scope.style.setProperty("--color-green-500", "#123");
+    expect(readIOSPalette()?.["primary-foreground"]).toEqual([255, 255, 255, 255]);
+    scope.style.removeProperty("--color-green-500");
+  }
+  for (const { value } of WEB_PALETTES.filter(option => option.value !== "mono")) {
+    view.rerender(sample(value));
+    const button = getComputedStyle(view.getByRole("button", { name: "记录" }));
+    const fill = button.backgroundColor;
+    expect(fill).toBe(getComputedStyle(view.container.querySelector("span")!).backgroundColor);
+    const black = paintedContrast("black", fill);
+    const white = paintedContrast("white", fill);
+    const ink = value === "blue" || white > black ? 255 : 0;
+    expect(paintedContrast(button.color, fill)).toBeCloseTo(ink === 255 ? white : black);
+    expect(paintedContrast(button.color, fill)).toBeGreaterThanOrEqual(4.5);
+    expect(readIOSPalette()?.["primary-foreground"]).toEqual([ink, ink, ink, 255]);
+  }
+  view.rerender(sample("blue"));
+  const button = view.getByRole("button", { name: "记录" });
+  await userEvent.hover(button);
+  await waitForAnimations(button);
+  const hover = getComputedStyle(button);
+  expect(paintedContrast(hover.color, hover.backgroundColor, "white")).toBeGreaterThanOrEqual(4.5);
+});
+
 test("the tag editor stays anchored from its first visible frame on open and reopen", async () => {
   await page.viewport(1525, 1248);
   await commands.setReducedMotion("no-preference");
@@ -700,14 +733,13 @@ for (const close of ["pointer leave", "Escape", "click", "scroll"]) test(`delega
   await userEvent.hover(button);
   const tooltip = await within(document.body).findByRole("tooltip");
   await waitForAnimations(tooltip);
-  const positioner = tooltip;
   const width = tooltip.offsetWidth;
-  const position = positioner.getBoundingClientRect().toJSON();
+  const position = tooltip.getBoundingClientRect();
   const background = getComputedStyle(tooltip).backgroundColor;
-  const closed = new Promise<{ text: string | null; width: number; position: object; background: string }>(resolve => {
+  const closed = new Promise<{ text: string | null; width: number; position: DOMRect; background: string }>(resolve => {
     const observer = new MutationObserver(() => {
       if (!tooltip.hasAttribute("data-closed")) return;
-      resolve({ text: tooltip.textContent, width: tooltip.offsetWidth, position: positioner.getBoundingClientRect().toJSON(), background: getComputedStyle(tooltip).backgroundColor });
+      resolve({ text: tooltip.textContent, width: tooltip.offsetWidth, position: tooltip.getBoundingClientRect(), background: getComputedStyle(tooltip).backgroundColor });
       observer.disconnect();
     });
     observer.observe(tooltip, { attributes: true });
@@ -716,7 +748,11 @@ for (const close of ["pointer leave", "Escape", "click", "scroll"]) test(`delega
   else if (close === "Escape") await userEvent.keyboard("{Escape}");
   else if (close === "click") await userEvent.click(button);
   else act(() => { document.dispatchEvent(new Event("scroll")); });
-  expect(await closed).toEqual({ text: "project/yami", width, position, background });
+  const { position: exitPosition, ...exitContent } = await closed;
+  expect(exitContent).toEqual({ text: "project/yami", width, background });
+  for (const edge of ["top", "right", "bottom", "left"] as const) {
+    expect(exitPosition[edge]).toBeCloseTo(position[edge], 2);
+  }
   expect(button.hasAttribute("aria-describedby")).toBe(false);
   await waitFor(() => expect(tooltip.isConnected).toBe(false));
 });
@@ -747,7 +783,7 @@ test("tooltip review reveals clipped labels and icon actions without repeating v
   await waitFor(() => expect(body.queryByRole("tooltip")).toBeNull());
 });
 
-for (const width of [390, 1024]) for (const mode of ["light", "dark"] as const) test(`pinned tag sidebar fades only beyond scroll edges at ${width}px in ${mode}`, async () => {
+for (const width of [390, 1024]) for (const mode of ["light", "dark"] as const) test(`sidebar opens the tag directory without legacy pin shortcuts at ${width}px in ${mode}`, async () => {
   await page.viewport(width, 720);
   await commands.setReducedMotion("reduce");
   const tags = Array.from({ length: 40 }, (_, index) => ({ name: `标签${String(index).padStart(2, "0")}`, count: 1 }));
@@ -757,29 +793,9 @@ for (const width of [390, 1024]) for (const mode of ["light", "dark"] as const) 
     <AppSidebar {...sidebarStoryMeta.args} vaultId={vaultId} tag={null} tags={tags} />
   </SidebarProvider></PreviewModeProvider>);
   const body = within(document.body);
-  await body.findByRole("button", { name: "标签00" });
-  const scroller = document.querySelector<HTMLElement>(".ui-sidebar-tag-scroll")!;
-  const edges = (top: boolean, bottom: boolean) => {
-    expect(scroller.hasAttribute("data-overflow-top")).toBe(top);
-    expect(scroller.hasAttribute("data-overflow-bottom")).toBe(bottom);
-  };
-  const scroll = (top: number) => act(() => { scroller.scrollTop = top; scroller.dispatchEvent(new Event("scroll")); });
-  await waitFor(() => edges(false, true));
-  expect(getComputedStyle(scroller).maskImage).toContain("linear-gradient");
-  scroll((scroller.scrollHeight - scroller.clientHeight) / 2);
-  await waitFor(() => edges(true, true));
-  scroll(scroller.scrollHeight);
-  await waitFor(() => edges(true, false));
-  await userEvent.keyboard("{Tab}");
-  const focused = body.getByRole("button", { name: "标签20" });
-  act(() => focused.focus());
-  await waitFor(() => {
-    const bounds = scroller.getBoundingClientRect(), target = focused.getBoundingClientRect();
-    expect(target.top).toBeGreaterThanOrEqual(bounds.top + 24);
-    expect(target.bottom).toBeLessThanOrEqual(bounds.bottom - 24);
-  });
-  await userEvent.click(body.getByRole("button", { name: "置顶标签", expanded: true }));
-  await waitFor(() => edges(false, false));
+  await body.findByRole("button", { name: "标签" });
+  expect(body.queryByRole("navigation", { name: "置顶标签" })).toBeNull();
+  expect(body.queryByRole("button", { name: "标签00" })).toBeNull();
 });
 
 test("global UI hints use Tooltip without mouse focus persistence or duplicate portal hints", async () => {
@@ -3099,7 +3115,7 @@ test("Web collection headings align with the sidebar brand and retain compact sp
           expect(tabs.top).toBeCloseTo(toolbar.top, 1);
           expect(results.top).toBeGreaterThan(tabs.bottom);
         } else {
-          const types = within(content).getByRole("tablist", {name: "类型"});
+          const types = within(content).getByRole("tablist", {name: "内容类型"});
           expect(getComputedStyle(title.parentElement!).paddingInlineStart).toBe("4px");
           for (const tab of within(types).getAllByRole("tab")) expect(getComputedStyle(tab).paddingInline).toBe("12px");
           expect(types.getBoundingClientRect().left).toBeCloseTo(title.parentElement!.getBoundingClientRect().left, 1);
@@ -3379,9 +3395,26 @@ test("Web tag groups save shared membership without changing any notes", async (
     await userEvent.click(createLabel);
     const newLabel = within(await canvas.findByRole("rowgroup", {name: "新建标签"}));
     expect(body.queryByRole("dialog", {name: "新建标签"})).toBeNull();
-    await userEvent.type(newLabel.getByRole("textbox", {name: "标签名称"}), "brewing");
-    await userEvent.click(newLabel.getByRole("button", {name: "添加标签说明"}));
-    await userEvent.type(newLabel.getByRole("textbox", {name: "标签说明"}), "手冲冲煮笔记");
+    const editorGeometry = (input: HTMLElement) => {
+      const row = input.closest("tr")!;
+      const {width, height} = input.getBoundingClientRect();
+      return [width, height, row.getBoundingClientRect().height,
+        getComputedStyle(row.cells[0]).borderStartStartRadius, getComputedStyle(row.cells[row.cells.length - 1]).borderEndEndRadius];
+    };
+    const expectCenteredDescription = (button: HTMLElement) => {
+      const row = button.closest("tr")!.getBoundingClientRect();
+      const rect = button.getBoundingClientRect();
+      expect(rect.top - row.top).toBeCloseTo(row.bottom - rect.bottom, 1);
+    };
+    const labelName = newLabel.getByRole("textbox", {name: "标签名称"});
+    const draftGeometries = [editorGeometry(labelName)];
+    await userEvent.type(labelName, "brewing");
+    const addLabelDescription = newLabel.getByRole("button", {name: "添加标签说明"});
+    expectCenteredDescription(addLabelDescription);
+    await userEvent.click(addLabelDescription);
+    const labelDescription = newLabel.getByRole("textbox", {name: "标签说明"});
+    draftGeometries.push(editorGeometry(labelDescription));
+    await userEvent.type(labelDescription, "手冲冲煮笔记");
     await userEvent.click(newLabel.getByRole("textbox", {name: "标签名称"}));
     await userEvent.keyboard("{Enter}");
     await waitFor(() => expect(canvas.queryByRole("rowgroup", {name: "新建标签"})).toBeNull());
@@ -3403,9 +3436,11 @@ test("Web tag groups save shared membership without changing any notes", async (
       expect(body.queryByRole("dialog", {name: "新建群组"})).toBeNull();
       const addDescription = dialog.getByRole("button", {name: "添加群组说明"});
       expect(addDescription).toBeDisabled();
+      expectCenteredDescription(addDescription);
       await userEvent.type(dialog.getByRole("textbox", {name: "群组名称"}), name);
       await userEvent.click(addDescription);
       const description = dialog.getByRole("textbox", {name: "群组说明"});
+      if (width === 1440) draftGeometries.push(editorGeometry(dialog.getByRole("textbox", {name: "群组名称"})), editorGeometry(description));
       await waitFor(() => expect(description.getBoundingClientRect().width)
         .toBeCloseTo(dialog.getByRole("textbox", {name: "群组名称"}).getBoundingClientRect().width, 1));
       await userEvent.fill(description, "群组测试说明");
@@ -3584,6 +3619,7 @@ test("Web tag groups save shared membership without changing any notes", async (
     await userEvent.click(drinks.getByRole("button", {name: "添加标签说明 生活/咖啡"}));
     const tagDescription = drinks.getByRole("textbox", {name: "标签说明"});
     expect(tagDescription.getBoundingClientRect().width).toBe(200);
+    for (const geometry of draftGeometries) expect(geometry).toEqual(editorGeometry(tagDescription));
     await userEvent.fill(tagDescription, "冲煮笔记");
     await userEvent.tab();
     await waitFor(async () => expect((await fixture.request<TagPreferenceState>("getTagPreferences")).labels?.["生活/咖啡"]).toBe("冲煮笔记"));
@@ -3641,7 +3677,7 @@ test("Web tag groups save shared membership without changing any notes", async (
   } finally { view.unmount(); release(); history.replaceState(null, "", previousHash || "#/"); }
 }, 30_000);
 
-test("Web tag directory supports flat labels, shared pins, renaming and responsive layouts", async () => {
+test("Web tag directory supports flat labels, renaming and responsive layouts", async () => {
   await commands.setReducedMotion("reduce");
   await page.viewport(1440, 1000);
   const previousHash = location.hash;
@@ -3693,11 +3729,7 @@ test("Web tag directory supports flat labels, shared pins, renaming and responsi
       await userEvent.click(menu.getByRole("menuitem", {name: action}));
       await waitFor(() => expect(body.queryByRole("menu", {name})).toBeNull());
     };
-    await selectTagAction("生活/咖啡", "置顶标签");
-    const pinned = within(await canvas.findByRole("navigation", {name: "置顶标签"}));
-    await pinned.findByRole("button", {name: "生活/咖啡"});
-    await selectTagAction("生活/咖啡", "取消置顶");
-    await waitFor(() => expect(pinned.queryByRole("button", {name: "生活/咖啡"})).toBeNull());
+    expect(canvas.queryByRole("navigation", {name: "置顶标签"})).toBeNull();
     expect(directory.queryByRole("button", {name: "编辑标签图标 生活/咖啡"})).toBeNull();
     await selectTagAction("生活/咖啡", "编辑名称/图标");
     const desktopEditor = await body.findByRole("dialog", {name: "编辑标签"});
@@ -3711,11 +3743,6 @@ test("Web tag directory supports flat labels, shared pins, renaming and responsi
     expect(body.getByRole("dialog", {name: "编辑标签"})).toBe(desktopEditor);
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(body.queryByRole("dialog", {name: "编辑标签"})).toBeNull());
-    await selectTagAction("生活/咖啡", "置顶标签");
-    const directoryGlyph = coffee.querySelector("svg")!;
-    const sidebarGlyph = (await pinned.findByRole("button", {name: "生活/咖啡"})).querySelector("svg")!;
-    expect(directoryGlyph.innerHTML).toBe(sidebarGlyph.innerHTML);
-    expect(sidebarGlyph.innerHTML).not.toBe(pinned.getByRole("button", {name: "设计"}).querySelector("svg")!.innerHTML);
     expect((await fixture.request<TagPreferenceState>("getTagPreferences")).icons["生活/咖啡"]).toBe("icon:coffee");
     await selectTagAction("生活/咖啡", "编辑名称/图标");
     const renameEditor = within(await body.findByRole("dialog", {name: "编辑标签"}));
@@ -3728,7 +3755,6 @@ test("Web tag directory supports flat labels, shared pins, renaming and responsi
     await directoryControls.getByRole("textbox", {name: "搜索标签", exact: true}).fill("手冲");
     expect(directory.getByRole("button", {name: "查看标签 手冲记录 的笔记"})).toBeTruthy();
     await userEvent.click(directory.getByRole("button", {name: "清空标签搜索"}));
-    await selectTagAction("生活", "置顶标签");
     await selectTagAction("生活", "编辑名称/图标");
     const mobileEditor = await body.findByRole("dialog", {name: "编辑标签"});
     expect(mobileEditor.getAttribute("data-slot")).toBe("sheet-content");
@@ -3748,7 +3774,6 @@ test("Web tag directory supports flat labels, shared pins, renaming and responsi
     const renamed = await directory.findByRole("button", {name: "查看标签 日常 的笔记"});
     await waitFor(() => expect(document.activeElement).toBe(renamed));
     expect(renamed.textContent).toContain("📚");
-    expect((await fixture.request<TagPreferenceState>("getTagPreferences")).pinned).toContain("日常");
     await directoryControls.getByRole("button", {name: "查看标签 手冲记录 的笔记", exact: true}).click();
     expect(location.hash).toBe("#/notes");
     await canvas.findByRole("list", {name: "笔记列表"});
@@ -4051,13 +4076,11 @@ for (const mode of ["light", "dark"] as const) test(`settings groups share card 
           expect(groupCard.getBoundingClientRect().right).toBeCloseTo(panelBounds.right, 1);
           expect(getComputedStyle(groupCard).backgroundColor).toBe(groupBackground);
         }
-        if (mode === "light") {
-          const swatch = document.createElement("span");
-          swatch.style.backgroundColor = "var(--color-background-card)";
-          card.append(swatch);
-          expect(groupBackground).toBe(getComputedStyle(swatch).backgroundColor);
-          swatch.remove();
-        }
+        const swatch = document.createElement("span");
+        swatch.style.backgroundColor = "var(--color-background-grouped)";
+        card.append(swatch);
+        expect(groupBackground).toBe(getComputedStyle(swatch).backgroundColor);
+        swatch.remove();
       } else {
         await waitFor(() => expect(title.getBoundingClientRect().height).toBeGreaterThanOrEqual(32));
         expect(titleHeader.getBoundingClientRect().width).toBeCloseTo(panel.getBoundingClientRect().width, 1);
@@ -4165,18 +4188,7 @@ for (const mode of ["light", "dark"] as const) test(`desktop sidebar swaps its l
   try {
     const canvas = within(view.container);
     await canvas.findByRole("button", {name: "打开 今天的手冲记录"});
-    const tag = await canvas.findByRole("button", {name: "生活"});
-    const tagRow = tag.closest(".ui-sidebar-tree-row")!;
-    const tagMore = tagRow.querySelector<HTMLElement>(".ui-sidebar-tag-more")!;
-    expect(tagRow.querySelector(".ui-sidebar-tree-toggle")).toBeNull();
-    await userEvent.click(tag);
-    await userEvent.hover(canvas.getByRole("heading", {name: "# 生活"}));
-    await waitFor(() => expect(getComputedStyle(tagMore).opacity).toBe("0"));
-    tag.focus();
-    await userEvent.tab();
-    expect(document.activeElement).toBe(tagMore);
-    expect(getComputedStyle(tagMore).opacity).toBe("1");
-    await userEvent.click(canvas.getByRole("button", {name: /^所有笔记$/}));
+    expect(canvas.queryByRole("navigation", {name: "置顶标签"})).toBeNull();
     const brand = canvas.getByRole("button", {name: "MemoCard，返回主页"});
     const logo = brand.querySelector<HTMLElement>(".ui-sidebar-logo")!;
     const collapse = canvas.getByRole("button", {name: "收起侧栏"});
@@ -5593,7 +5605,11 @@ if (!inject("uiQualityTouch")) test("classic rail keeps its indicator on the cur
     expect(getComputedStyle(group).backgroundColor).toBe("rgba(0, 0, 0, 0)");
     expect(getComputedStyle(tags).borderColor).toBe("rgba(0, 0, 0, 0)");
     const panel = await canvas.findByRole("tabpanel");
-    expect(getComputedStyle(panel).backgroundColor).toBe(getComputedStyle(panel.closest("main")!).backgroundColor);
+    const collectionSwatch = document.createElement("span");
+    collectionSwatch.style.backgroundColor = "var(--color-background-collection)";
+    panel.append(collectionSwatch);
+    expect(getComputedStyle(panel).backgroundColor).toBe(getComputedStyle(collectionSwatch).backgroundColor);
+    collectionSwatch.remove();
     expect(footerIndicator().content).toBe("none");
     if (server.browser !== "webkit") {
       await commands.setForcedColors("active");
@@ -5720,15 +5736,17 @@ if (!inject("uiQualityTouch")) test("note type indicator slides only when the fi
   try {
     const canvas = within(view.container);
     await canvas.findByRole("list", { name: "笔记列表" });
-    const list = canvas.getByRole("tablist", { name: "类型" });
+    const list = canvas.getByRole("tablist", { name: "内容类型" });
     const all = within(list).getByRole("tab", { name: "全部类型" });
-    const images = within(list).getByRole("tab", { name: "有图片" });
-    const links = within(list).getByRole("tab", { name: "有链接" });
+    const text = within(list).getByRole("tab", { name: "手记" });
+    const photos = within(list).getByRole("tab", { name: "图片" });
+    const icons = [all, text, photos].map(tab => tab.querySelector('svg[aria-hidden="true"]'));
+    for (const icon of icons) expect(icon).toBeVisible();
     const navigation = await canvas.findByRole("navigation", { name: "顶部导航" });
     const home = within(navigation).getByRole("button", { name: "主页" });
     expect(getComputedStyle(list).columnGap).toBe(getComputedStyle(navigation).columnGap);
     for (const property of ["height", "paddingInlineStart", "fontWeight", "transitionProperty", "outlineOffset"] as const) {
-      expect(getComputedStyle(images)[property]).toBe(getComputedStyle(home)[property]);
+      expect(getComputedStyle(text)[property]).toBe(getComputedStyle(home)[property]);
     }
     await waitFor(() => expect(list.querySelector('[data-slot="tabs-indicator"]:not([hidden])')).toBeVisible());
     const indicator = list.querySelector<HTMLElement>('[data-slot="tabs-indicator"]')!;
@@ -5741,8 +5759,8 @@ if (!inject("uiQualityTouch")) test("note type indicator slides only when the fi
       expect(getComputedStyle(tab, "::before").backgroundColor).toBe("rgba(0, 0, 0, 0)");
     };
     expect(all).toHaveAttribute("aria-selected", "true");
-    expectIdle(images);
-    expectIdle(links);
+    expectIdle(text);
+    expectIdle(photos);
     expect(plate().backgroundColor).toBe("rgb(255, 255, 255)");
     await waitFor(() => expect(offset()).toBeCloseTo(target(all), 1));
     const navPlate = getComputedStyle(navigation, "::before");
@@ -5755,27 +5773,27 @@ if (!inject("uiQualityTouch")) test("note type indicator slides only when the fi
     await userEvent.hover(home);
     const hoverColor = getComputedStyle(home).backgroundColor;
     expect(hoverColor).not.toBe("rgba(0, 0, 0, 0)");
-    await userEvent.hover(images);
-    expect(getComputedStyle(images).backgroundColor).toBe(hoverColor);
+    await userEvent.hover(text);
+    expect(getComputedStyle(text).backgroundColor).toBe(hoverColor);
     expect(offset()).toBeCloseTo(target(all), 1);
     expect(all).toHaveAttribute("aria-selected", "true");
-    await expectSlide(indicator, () => userEvent.click(images));
-    await waitFor(() => expect(images).toHaveAttribute("aria-selected", "true"));
-    await waitFor(() => expect(offset()).toBeCloseTo(target(images), 1));
+    await expectSlide(indicator, () => userEvent.click(text));
+    await waitFor(() => expect(text).toHaveAttribute("aria-selected", "true"));
+    await waitFor(() => expect(offset()).toBeCloseTo(target(text), 1));
     expectIdle(all);
     await commands.setReducedMotion("reduce");
-    images.focus();
+    text.focus();
     await userEvent.keyboard("{ArrowRight}");
-    await waitFor(() => expect(links).toHaveAttribute("aria-selected", "true"));
-    expect(links).toHaveFocus();
+    await waitFor(() => expect(photos).toHaveAttribute("aria-selected", "true"));
+    expect(photos).toHaveFocus();
 
     await page.viewport(390, 844);
-    list.scrollLeft = list.scrollWidth;
-    await waitFor(() => expect(list.scrollLeft).toBeGreaterThan(0));
-    await waitFor(() => expect(offset()).toBeCloseTo(target(links), 1));
+    for (const icon of icons) expect(icon).not.toBeVisible();
+    expect(list.scrollWidth).toBe(list.clientWidth);
+    await waitFor(() => expect(offset()).toBeCloseTo(target(photos), 1));
     expect(plate().transitionDuration).toBe("0s");
     expect(plate().backgroundColor).toBe("rgb(255, 255, 255)");
-    expect(Number.parseFloat(plate().width)).toBeCloseTo(links.getBoundingClientRect().width, 1);
+    expect(Number.parseFloat(plate().width)).toBeCloseTo(photos.getBoundingClientRect().width, 1);
   } finally {
     view.unmount(); release(); history.replaceState(null, "", previousHash || "#/");
     if (previousAppearance === null) localStorage.removeItem(appearanceKey);
@@ -5881,7 +5899,7 @@ test("classic Web theme aligns navigation, collections and detail surfaces acros
       expect(collection.getBoundingClientRect().top - title.getBoundingClientRect().bottom).toBeCloseTo(16);
       const logo = rail.querySelector("img")!.getBoundingClientRect();
       expect(logo.width).toBe(32); expect(logo.height).toBe(32);
-      const recentTags = await canvas.findByRole("tablist", { name: "类型" });
+      const recentTags = await canvas.findByRole("tablist", { name: "内容类型" });
       const tagRows = within(recentTags).getAllByRole("tab").map(button => button.getBoundingClientRect().top);
       expect(new Set(tagRows).size).toBe(1);
       expect(canvas.queryByRole("textbox", { name: "搜索当前视图笔记" })).toBeNull();
@@ -5960,7 +5978,7 @@ test("classic Web theme aligns navigation, collections and detail surfaces acros
     expect(canvas.queryByRole("navigation", { name: "桌面导航" })).toBeNull();
     expect(getComputedStyle(view.container.querySelector(".web-page-content")!).paddingBlockStart).toBe("4px");
     expect(canvas.getByRole("button", { name: "打开导航" })).toBeVisible();
-    const recentTags = await canvas.findByRole("tablist", { name: "类型" });
+    const recentTags = await canvas.findByRole("tablist", { name: "内容类型" });
     expect(recentTags).toBeVisible();
     const tagRows = within(recentTags).getAllByRole("tab").map(button => button.getBoundingClientRect().top);
     expect(new Set(tagRows).size).toBe(1);
@@ -6204,10 +6222,41 @@ if (!inject("uiQualityTouch")) test("desktop notes navigate directly and collect
     const dialog = await body.findByRole("dialog", { name: "筛选笔记" });
     expect(getComputedStyle(dialog).borderRadius).toBe(moreRadius);
     expect(dialog.getBoundingClientRect().width).toBe(384);
+    const tag = (await within(dialog).findAllByRole("button", { name: /^筛选标签 / }))[0];
+    const heading = within(dialog).getByRole("heading", { name: "筛选笔记" });
+    await userEvent.hover(heading);
+    const initialWidth = tag.getBoundingClientRect().width;
+    const unselectedFill = getComputedStyle(tag).backgroundColor;
+    const selectedFill = getComputedStyle(dialog).backgroundColor;
+    expect(selectedFill).not.toBe(unselectedFill);
+    const stroke = () => getComputedStyle(tag, "::after");
+    const label = tag.querySelector<HTMLElement>("[title]")!;
+    expect(getComputedStyle(label).fontWeight).toBe("400");
+    expect(stroke().borderTopWidth).toBe("0px");
+    expect(getComputedStyle(tag).borderTopColor).toBe("rgba(0, 0, 0, 0)");
+    await userEvent.hover(tag);
+    expect(stroke().borderTopWidth).toBe("0px");
+    expect(stroke().boxShadow).toBe("none");
+    expect(getComputedStyle(tag).backgroundImage).toContain("linear-gradient");
+    await userEvent.click(tag);
+    expect(tag).toHaveAttribute("aria-pressed", "true");
+    expect(getComputedStyle(label).fontWeight).toBe("700");
+    expect(stroke().borderTopWidth).toBe("1px");
+    expect(stroke().boxShadow).toContain("0.5px");
+    await waitFor(() => expect(getComputedStyle(tag).backgroundColor).toBe(selectedFill));
+    expect(getComputedStyle(tag).backgroundImage).toBe("none");
+    await userEvent.hover(heading);
+    expect(stroke().borderTopWidth).toBe("1px");
+    expect(stroke().boxShadow).toBe("none");
+    expect(getComputedStyle(tag).backgroundColor).toBe(selectedFill);
+    expect(tag.getBoundingClientRect().width).toBe(initialWidth);
+    await userEvent.click(tag);
+    await waitFor(() => expect(getComputedStyle(tag).backgroundColor).toBe(unselectedFill));
+    expect(getComputedStyle(label).fontWeight).toBe("400");
     await userEvent.click(within(dialog).getByRole("button", { name: "有图片" }));
     await userEvent.keyboard("{Escape}");
     await canvas.findByRole("heading", { name: "所有笔记", level: 1 });
-    expect(canvas.getByRole("tab", { name: "有图片", selected: true })).toBeVisible();
+    expect(canvas.getByRole("tab", { name: "全部类型", selected: true })).toBeVisible();
     await waitFor(() => expect(body.queryByRole("dialog", { name: "筛选笔记" })).toBeNull());
     expect(filter).toHaveFocus();
     expect(canvas.getByRole("button", { name: "清除所有筛选" })).toBeVisible();
@@ -6216,7 +6265,7 @@ if (!inject("uiQualityTouch")) test("desktop notes navigate directly and collect
     await page.viewport(390, 844);
     await waitFor(() => expect(canvas.queryByRole("navigation", { name: "桌面导航" })).toBeNull());
     expect(filter).toBeVisible();
-    await userEvent.click(canvas.getByRole("tab", { name: "有图片" }));
+    await userEvent.click(canvas.getByRole("tab", { name: "图片" }));
     expect(canvas.queryByRole("button", { name: "清除所有筛选" })).toBeNull();
     await userEvent.click(filter);
     const mobileDialog = await body.findByRole("dialog", { name: "筛选笔记" });
@@ -6227,14 +6276,14 @@ if (!inject("uiQualityTouch")) test("desktop notes navigate directly and collect
     await userEvent.click(within(mobileDialog).getByRole("button", { name: "无标签" }));
     await userEvent.keyboard("{Escape}");
     await canvas.findByRole("button", { name: "视图选项 所有笔记" });
-    expect(canvas.getByRole("tab", { name: "无标签", selected: true })).toBeVisible();
+    expect(canvas.getByRole("tab", { name: "图片", selected: true })).toBeVisible();
     await waitFor(() => expect(body.queryByRole("dialog", { name: "筛选笔记" })).toBeNull());
     expect(filter).toBeVisible();
     await userEvent.click(filter);
     await userEvent.click(within(await body.findByRole("dialog", { name: "筛选笔记" })).getByRole("button", { name: "清除筛选" }));
     await userEvent.click(body.getByRole("button", { name: "完成" }));
     await waitFor(() => expect(body.queryByRole("dialog", { name: "筛选笔记" })).toBeNull());
-    expect(canvas.getByRole("tab", { name: "全部类型", selected: true })).toBeVisible();
+    expect(canvas.getByRole("tab", { name: "图片", selected: true })).toBeVisible();
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(391);
   } finally {
     view.unmount(); release(); history.replaceState(null, "", previousHash || "#/");

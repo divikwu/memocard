@@ -1,13 +1,13 @@
 # MemoCard token 定义规范
 
-现行产品、唯一 Storybook 和状态 Preview 共用 Luma / UI SDK 主题。默认浅色、黑白强调色、Neutral、Noto Sans、8px 控件圆角。入口与职责总览见[设计维护入口](README.md)，工程消费见[Token 消费映射](token-consumption.md)。
+现行产品、唯一 Storybook 和状态 Preview 共用 Luma / UI SDK 主题。默认浅色、黑白主题色、Neutral、Noto Sans、8px 控件圆角。入口与职责总览见[设计维护入口](README.md)，工程消费见[Token 消费映射](token-consumption.md)。
 
 ## 权威来源
 
 | 内容 | 当前来源 | 维护边界 |
 | --- | --- | --- |
 | 语义颜色、字体标尺、尺寸、圆角、动效、Tailwind 别名 | [theme.css](../apps/ui/ui/theme.css) | 产品和 Storybook 使用同一份定义；`@theme reference inline` 提供工具类映射 |
-| 强调色与中性色覆盖 | [web-palette.css](../apps/ui/ui/web/web-palette.css)、[WebAppearance](../apps/ui/ui/web/WebAppearance.tsx) | 明暗/系统、8 种强调色、2 种中性色；显式覆盖同名语义角色 |
+| 主题色与中性色覆盖 | [web-palette.css](../apps/ui/ui/web/web-palette.css)、[WebAppearance](../apps/ui/ui/web/WebAppearance.tsx) | 黑白主题色随中性色切换。浅色模式的蓝色主按钮取 600 阶配白字，其他六种彩色填充取 500 阶，按黑白对比度选字色。深色模式取 300 阶填充、950 阶前景，独立的强调文字与图标取 200 阶。 |
 | UI 字体与圆角选择 | [preview-appearance](../apps/ui/ui/preview-appearance.ts)、[preview-mode](../apps/ui/ui/preview-mode.tsx)、[字体资源](../apps/ui/ui/preview-fonts.ts) | 名称源于早期预览目录，现由产品和示例共同消费 |
 | 笔记内容风格 | [preferences.ts](../apps/ui/src/features/typography/preferences.ts)、[TypographyProvider](../apps/ui/src/features/typography/TypographyProvider.tsx)、[web-typography.css](../apps/ui/ui/web/web-typography.css) | 字号、行宽、行高和段距；字体跟随 UI 外观 |
 | 标签及 Callout | [tag.css](../apps/ui/ui/business/tag.css)、[note-content.css](../apps/ui/ui/business/note-content.css) | 复用主题色系，局部角色和保存标识由业务组件拥有 |

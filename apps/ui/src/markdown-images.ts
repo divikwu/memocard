@@ -18,7 +18,11 @@ const imageParser = unified().use(remarkParse).use(remarkGfm).use(wikiMarkdown).
   .use(remarkRehype, { allowDangerousHtml: true }).use(rehypeRaw).use(rehypeSanitize, markdownSchema);
 type PreviewImage = { source: string; alt: string };
 type Analysis = { type: ContentType; images: PreviewImage[] };
-export async function analyzeNoteContent(note: Pick<Note, "body" | "tags" | "relativePath" | "cardPreview" | "contentTypeOverride"> & {vaultBinding?: string}): Promise<Analysis> {
+type ImageReference = { target: string; sourcePath: string; wiki: boolean; vaultBinding?: string };
+export async function analyzeNoteContent(
+  note: Pick<Note, "body" | "tags" | "relativePath" | "cardPreview" | "contentTypeOverride"> & {vaultBinding?: string},
+  resolve: (ref: ImageReference) => Promise<ResolvedLink> = ref => request("resolveLink", ref),
+): Promise<Analysis> {
   const { body = "", tags = [], relativePath, cardPreview, contentTypeOverride } = note;
   const images = new Map<string, PreviewImage>();
   if (!cardPreview?.images.length && !mayContainMarkdownImage(body)) {
@@ -67,7 +71,7 @@ export async function analyzeNoteContent(note: Pick<Note, "body" | "tags" | "rel
     const ref = deferred.get(source);
     if (!ref) return;
     try {
-      const result = await request<ResolvedLink>("resolveLink", { ...ref, vaultBinding: note.vaultBinding });
+      const result = await resolve({ ...ref, vaultBinding: note.vaultBinding });
       if (result.kind === "image") aliases.set(source, resolvedImageURL(result.path));
     } catch { /* The preview handles missing and ambiguous images. */ }
   }));

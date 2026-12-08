@@ -166,7 +166,7 @@ export const ColoredInlineTagRegression: Story = {
     const tag = field.querySelector<HTMLElement>(`.rich-inline-tag[data-tag="${encodeURIComponent("工作")}"]`)!;
     const defaultTag = field.querySelector<HTMLElement>(`.rich-inline-tag[data-tag="${encodeURIComponent("未设色")}"]`)!;
     const probe = canvasElement.ownerDocument.createElement("span");
-    probe.style.cssText = "color:var(--color-text-green);background:color-mix(in oklab,var(--color-text-green) var(--tag-bg-opacity),transparent)";
+    probe.style.cssText = "color:var(--color-text-green);background:color-mix(in oklab,var(--color-text-green) 6%,transparent)";
     canvasElement.append(probe);
     await expect(getComputedStyle(tag).color).toBe(getComputedStyle(probe).color);
     await expect(getComputedStyle(tag).backgroundColor).toBe(getComputedStyle(probe).backgroundColor);

@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MobileTagActions } from "@ui/business/MobileTagActions";
-import { TagNavigation } from "@ui/business/tag-navigation";
-import { SidebarProvider } from "@ui/components/sidebar";
 
 const props = { tag:"工作/设计", vaultId:"tag-actions-test", onRename:vi.fn() };
 beforeEach(() => {
@@ -14,22 +12,6 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
-
-it("shares pin and unpin state with the sidebar and restores title focus", async () => {
-  const user = userEvent.setup();
-  render(<><SidebarProvider><TagNavigation pinnedOnly vaultId={props.vaultId} tags={[{name:"工作",count:1},{name:props.tag,count:1}]} selected={props.tag} onSelect={vi.fn()} /></SidebarProvider><MobileTagActions {...props} /></>);
-  const trigger = screen.getByRole("button", {name:`标签操作 ${props.tag}`});
-  await user.click(trigger);
-  await user.click(await screen.findByRole("menuitem", {name:"置顶标签"}));
-  await waitFor(() => expect(document.activeElement).toBe(trigger));
-  const nav = within(screen.getByRole("navigation", {name:"置顶标签"}));
-  expect(nav.getByRole("button", {name:props.tag})).toBeTruthy();
-  expect(nav.queryByRole("button", {name:/标签操作/})).toBeNull();
-  await user.click(trigger);
-  await user.click(await screen.findByRole("menuitem", {name:"取消置顶"}));
-  await waitFor(() => expect(screen.queryByRole("navigation", {name:"置顶标签"})).toBeNull());
-  await waitFor(() => expect(document.activeElement).toBe(trigger));
-});
 
 it("edits the name and icon in a sheet and migrates the shared preferences", async () => {
   localStorage.setItem(`memocard:tags:${props.vaultId}`, JSON.stringify({pinned:[props.tag],icons:{}}));
@@ -86,15 +68,6 @@ it("keeps the edit sheet open until a pending rename completes", async () => {
   await waitFor(() => expect(screen.queryByRole("dialog", {name:"编辑标签"})).toBeNull());
 });
 
-it("keeps the action menu open when pin preferences cannot be saved", async () => {
-  const user = userEvent.setup(); render(<MobileTagActions {...props} />);
-  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("storage unavailable"); });
-  await user.click(screen.getByRole("button", {name:`标签操作 ${props.tag}`}));
-  await user.click(await screen.findByRole("menuitem", {name:"置顶标签"}));
-  expect(await screen.findByRole("alert")).toHaveProperty("textContent", "无法保存标签设置，请检查浏览器存储权限。");
-  expect(screen.getByRole("menu", {name:`标签操作 ${props.tag}`})).toBeTruthy();
-});
-
 it.each(["所有笔记", "有图片"])("offers saved layout choices without tag actions on %s", async title => {
   localStorage.setItem("memocard:note-layout", "list");
   const user = userEvent.setup();
@@ -116,5 +89,6 @@ it("separates layout choices from tag actions", async () => {
   await userEvent.setup().click(screen.getByRole("button", {name:`标签操作 ${props.tag}`}));
   expect(await screen.findAllByRole("menuitemradio")).toHaveLength(2);
   expect(screen.getByRole("separator")).toBeTruthy();
+  expect(screen.queryByRole("menuitem", {name: /置顶/})).toBeNull();
   expect(screen.getByRole("menuitem", {name:"编辑名称／图标"})).toBeTruthy();
 });

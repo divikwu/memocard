@@ -1,4 +1,4 @@
-import type { BridgeRequest, BridgeResponse, Coverage, Note, NotePage, NoteQuickFilter, PropertyChange, VaultStatus } from "@memocard/contracts";
+import type { BridgeRequest, BridgeResponse, ContentType, Coverage, Note, NotePage, NoteQuickFilter, PropertyChange, VaultStatus } from "@memocard/contracts";
 import type { Document } from "yaml";
 import { createId } from "./uuid";
 import { inlineTags } from "./inline-tags";
@@ -69,7 +69,7 @@ export class BrowserVault {
   private readonly picker: () => BrowserPicker | undefined;
   private readonly lock: BrowserLock;
   private readonly supported: () => boolean;
-  private readonly decodeImage: (blob: Blob) => Promise<void>;
+  private readonly decodeImage?: (blob: Blob) => Promise<void>;
   private readonly parseLegacy: typeof parseBrowserNote;
   private readonly parseCompatible: typeof parseObsidianNote;
   private readonly sessionId = createId();
@@ -83,12 +83,7 @@ export class BrowserVault {
     this.picker = options.picker ? () => options.picker : browserPicker;
     this.lock = options.lock ?? browserLock;
     this.supported = options.supported ?? browserFileAccessSupported;
-    this.decodeImage = options.decodeImage ?? (async (blob) => {
-      const image = await createImageBitmap(blob);
-      const valid = image.width > 0 && image.height > 0;
-      image.close();
-      if (!valid) throw new Error("empty image");
-    });
+    this.decodeImage = options.decodeImage;
     this.parseLegacy = options.parseLegacy ?? (async (...args: Parameters<typeof parseBrowserNote>) => (await import("./browser-files")).parseBrowserNote(...args));
     this.parseCompatible = options.parseCompatible ?? (async (...args: Parameters<typeof parseObsidianNote>) => (await import("./browser-files")).parseObsidianNote(...args));
   }
@@ -585,12 +580,22 @@ export class BrowserVault {
     });
   }
 
+  private async linkResolver(selected: Binding, snapshot: Snapshot) {
+    if (!snapshot.coverage.complete) throw new BrowserVaultError("SCAN_INCOMPLETE", "笔记库尚未完整读取，无法安全解析链接。");
+    const { browserLinkResolver } = await import("./browser-link-resolver");
+    const resolve = await browserLinkResolver(selected.handle, snapshot.parsed);
+    this.requireBinding(selected);
+    return resolve;
+  }
+
   private async query(selected: Binding, params: Record<string, unknown>): Promise<NotePage> {
     const sort = params.sort ?? 'createdAt';
     if (typeof sort !== 'string' || !['createdAt', 'updatedAt', 'pinnedAt', 'relevance'].includes(sort) || (params.pinned !== undefined && typeof params.pinned !== 'boolean')) throw new BrowserVaultError('INVALID_PARAMS', '笔记排序或固定筛选无效。');
     const query = params.query === undefined ? "" : checkString(params.query, "query");
     const tags = params.tags === undefined ? [] : validatedTags(params.tags);
     const exactTags = params.exactTags === true;
+    const contentType = params.contentType;
+    if (contentType !== undefined && contentType !== "text" && contentType !== "image") throw new BrowserVaultError("INVALID_PARAMS", "内容类型无效。");
     const quickFilter = params.quickFilter as NoteQuickFilter | undefined;
     if (quickFilter !== undefined && !["untagged", "images", "links"].includes(quickFilter)) throw new BrowserVaultError("INVALID_PARAMS", "快捷筛选条件无效。");
     const tagMatch = params.tagMatch ?? "all";
@@ -608,11 +613,23 @@ export class BrowserVault {
     const byUpdate = sort === 'updatedAt' || sort === 'relevance';
     const sortAt = (note: Note) => byUpdate ? note.updatedAt : sort === 'pinnedAt' ? pins.pins[note.id] ?? note.createdAt : note.createdAt;
     const sortDates = new Map(snapshot.parsed.map(({ note }) => [note.id, parseDate(sortAt(note))]));
-    const queryHash = await sha256(textBytes(JSON.stringify({ query, tags, ...(exactTags ? {exactTags} : {}), quickFilter, quickFilters, tagMatch, from, to, limit, folder: params.folder, deleted: params.deleted ?? false, sort, pinned: params.pinned, ...(params.includeCardPreview === true && {includeCardPreview:true}) })));
+    const queryHash = await sha256(textBytes(JSON.stringify({ query, tags, contentType, ...(exactTags ? {exactTags} : {}), quickFilter, quickFilters, tagMatch, from, to, limit, folder: params.folder, deleted: params.deleted ?? false, sort, pinned: params.pinned, ...(params.includeCardPreview === true && {includeCardPreview:true}) })));
     const previews = await import("./browser-card-previews").then(module => module.cardPreviewProperties(
       selected.handle, this.compatible, snapshot.parsed, () => this.active(selected)
     )).catch(() => undefined);
-    const snapshotHash = await sha256(textBytes(JSON.stringify({ binding: selected.binding, notes: snapshot.parsed.map(({ note }) => [note.id, note.contentHash, note.relativePath, ...(quickFilters.includes("images") ? [Boolean(previews?.get(note.id)?.images.length)] : []), ...(byUpdate ? [note.updatedAt] : [])]), pending: snapshot.coverage.pending, issues: snapshot.coverage.issues, pins: pins.contentHash })));
+    const contentTypes = new Map<string, ContentType>();
+    if (contentType) {
+      const { analyzeNoteContent } = await import("./markdown-images");
+      let resolver: ReturnType<typeof this.linkResolver> | undefined;
+      for (const { note } of snapshot.parsed) {
+        const type = note.contentTypeOverride ?? (await analyzeNoteContent({ ...note, cardPreview: previews?.get(note.id) }, async ref => {
+          resolver ??= this.linkResolver(selected, snapshot);
+          return (await resolver)(ref.target, ref.sourcePath, ref.wiki);
+        })).type;
+        contentTypes.set(note.id, type);
+      }
+    }
+    const snapshotHash = await sha256(textBytes(JSON.stringify({ binding: selected.binding, notes: snapshot.parsed.map(({ note }) => [note.id, note.contentHash, note.relativePath, ...(contentType ? [contentTypes.get(note.id)] : []), ...(quickFilters.includes("images") ? [Boolean(previews?.get(note.id)?.images.length)] : []), ...(byUpdate ? [note.updatedAt] : [])]), pending: snapshot.coverage.pending, issues: snapshot.coverage.issues, pins: pins.contentHash })));
     let after: { id: string; createdAt: string } | undefined;
     if (params.cursor !== undefined) {
       let cursor: unknown;
@@ -637,8 +654,10 @@ export class BrowserVault {
     const afterDate = after ? parseDate(after.createdAt) : 0;
     const { noteQuickFilters } = await import("./note-filters");
     const filters = new Map(snapshot.parsed.map(({ note }) => {
-      const cached = this.parsedCache.get(note.relativePath)!;
-      const bodyFilters = cached.quickFilters ??= noteQuickFilters(note);
+      const cached = this.parsedCache.get(note.relativePath);
+      const bodyFilters = cached?.parsed.note === note
+        ? (cached.quickFilters ??= noteQuickFilters(note))
+        : noteQuickFilters(note);
       const hasCover = previews?.get(note.id)?.images.length;
       return [note.id, hasCover && !bodyFilters.includes("images") ? [...bodyFilters, "images" as const] : bodyFilters];
     }));
@@ -656,6 +675,7 @@ export class BrowserVault {
       return (!folder || note.relativePath.startsWith(`${folder}/`)) && !!note.deletedAt === (params.deleted ?? false)
         && (params.pinned === undefined || Boolean(pins.pins[note.id]) === params.pinned)
         && (sort !== 'pinnedAt' || Boolean(pins.pins[note.id]))
+        && (!contentType || contentTypes.get(note.id) === contentType)
         && (!quickFilters.length || quickFilters.some(filter => filters.get(note.id)!.includes(filter)))
         && ((note.title ?? "") + "\n" + note.body).normalize("NFC").toLowerCase().includes(normalized) && (!tags.length || tags[tagMatch === "any" ? "some" : "every"]((tag) => note.tags.some(value => value === tag || (!exactTags && value.startsWith(tag + "/")))))
         && (from === undefined || createdDate >= from) && (to === undefined || createdDate < to)
@@ -681,39 +701,12 @@ export class BrowserVault {
     return { notes, nextCursor, coverage: snapshot.coverage, filterCounts, recentQuickFilterTags, quickFilterTagCounts };
   }
 
-  private async decodeAttachment(params: Record<string, unknown>) {
-    let bytes: Uint8Array;
-    try {
-      const base64 = checkString(params.base64, "base64");
-      if (base64.length > 28 * 1024 * 1024) throw new Error("too large");
-      bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
-    } catch { throw new BrowserVaultError("INVALID_ATTACHMENT", "图片内容无效或超过 20 MB。"); }
-    if (!bytes.length || bytes.byteLength > 20 * 1024 * 1024) throw new BrowserVaultError("INVALID_ATTACHMENT", "图片不能为空或超过 20 MB。");
-    const { imageType } = await import('./browser-image-type');
-    const type = imageType(bytes);
-    if (!type) throw new BrowserVaultError("INVALID_ATTACHMENT", "请选择有效的 PNG、JPEG、GIF、WebP、HEIC 或 HEIF 图片。");
-    if (type.extension === "heic") throw new BrowserVaultError("UNSUPPORTED_ATTACHMENT", "此浏览器无法可靠读取 HEIC 或 HEIF 图片，请先转换为 PNG 或 JPEG。");
-    try { await this.decodeImage(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: type.mime })); }
-    catch { throw new BrowserVaultError("INVALID_ATTACHMENT", "无法解码这张图片，请重新选择有效的 PNG、JPEG、GIF 或 WebP 图片。"); }
-    return { bytes, extension: type.extension };
-  }
-
   private async attachment(selected: Binding, params: Record<string, unknown>): Promise<unknown> {
     this.invalidateSnapshot();
     const name = checkString(params.name, "name");
     if (!name || /[/\\]/.test(name) || name.includes("\0")) throw new BrowserVaultError("INVALID_ATTACHMENT", "图片名称不能包含目录。");
-    let content: Blob | Uint8Array;
-    let extension: string;
-    if (params.file instanceof Blob && /\.dng$/i.test(name)) {
-      const { isDngFile } = await import('./dng-file');
-      if (!await isDngFile(params.file)) throw new BrowserVaultError("INVALID_ATTACHMENT", "无法识别这张 DNG 原片。");
-      content = params.file;
-      extension = "dng";
-    } else {
-      const image = await this.decodeAttachment(params);
-      content = image.bytes;
-      extension = image.extension;
-    }
+    const { readImageAttachment } = await import("./browser-image-type");
+    const { content, extension } = await readImageAttachment(name, params, this.decodeImage);
     return this.lock(`memocard:browser:vault:${selected.vaultId}`, async () => {
       const snapshot = await this.scan(selected);
       const id = params.noteId === undefined ? undefined : canonicalId(params.noteId);
@@ -851,23 +844,8 @@ export class BrowserVault {
     if (operation === "resolveLink") {
       const target = checkString(params.target, "target"), sourcePath = checkString(params.sourcePath, "sourcePath");
       const snapshot = await this.scan(selected);
-      if (!snapshot.coverage.complete) throw new BrowserVaultError("SCAN_INCOMPLETE", "笔记库尚未完整读取，无法安全解析链接。");
-      const paths = snapshot.parsed.map(item => item.note.relativePath);
-      const walk = async (directory: BrowserDirectoryHandle, parent = ""): Promise<void> => {
-        for await (const [name, child] of directory.entries()) {
-          if (name.startsWith(".")) continue;
-          const path = parent + name;
-          if (child.kind === "directory") await walk(child, path + "/");
-          else if (/\.(png|jpe?g|webp|gif|heic|heif|dng)$/i.test(path)) paths.push(path);
-        }
-      };
-      await walk(selected.handle);
-      this.requireBinding(selected);
-      const { linkCandidates } = await import('./link-candidates');
-      const matches = linkCandidates(target, sourcePath, paths, params.wiki === true);
-      if (matches.length !== 1) throw new BrowserVaultError(matches.length ? "AMBIGUOUS_LINK" : "LINK_NOT_FOUND", matches.length ? "链接匹配多份文件，请使用完整路径。" : "找不到链接目标。");
-      const note = snapshot.parsed.find(item => item.note.relativePath === matches[0])?.note;
-      return note ? { kind: "note", id: note.id, path: matches[0] } : { kind: "image", path: matches[0] };
+      const resolve = await this.linkResolver(selected, snapshot);
+      return resolve(target, sourcePath, params.wiki === true);
     }
     if (operation === "listFolders") {
       const snapshot = await this.snapshotFor("listFolders", selected);

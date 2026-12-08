@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useState } from "react";
-import type { NoteQuickFilter } from "@memocard/contracts";
+import type { ContentType, NoteQuickFilter } from "@memocard/contracts";
 import { cleanup, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -120,35 +120,29 @@ it("clears all filters from the toolbar without opening the drawer and restores 
   expect(document.activeElement).toBe(trigger);
 });
 
-it("syncs single-select types between tabs and drawer while preserving tags", async () => {
+it("switches content types independently of drawer filters", async () => {
   const change = vi.fn();
   function Filters() {
-    const [quickFilters, setQuickFilters] = useState<NoteQuickFilter[]>([]);
-    const props = { tags: [{ name: "设计", count: 2 }], activeTags: ["设计"], quickFilters, filterCounts: { untagged: 3, images: 7, links: 24 }, onChange: (tags: string[], types: NoteQuickFilter[]) => { change(tags, types); setQuickFilters(types); } };
+    const [contentType, onContentTypeChange] = useState<ContentType | null>(null);
+    const [quickFilters, setQuickFilters] = useState<NoteQuickFilter[]>(["links"]);
+    const props = { tags: [{ name: "设计", count: 2 }], activeTags: ["设计"], contentType, onContentTypeChange, quickFilters,
+      onChange: (tags: string[], features: NoteQuickFilter[]) => { change(tags, features); setQuickFilters(features); } };
     return <NoteCollection filters={props} notes={[]} hasMore={false} paging={false} loadMoreDisabled={false} canOpen canCreate
       onNewNote={() => {}} onOpen={() => {}} onSelectTag={() => {}} onLoadMore={() => {}} onError={() => {}} formatDate={value => value} />;
   }
   const user = userEvent.setup();
   render(<Filters />);
-  const toolbar = within(screen.getByRole("tablist", { name: "类型" }));
-  expect(toolbar.getByRole("tab", { name: "有图片" }).textContent).toBe("有图片");
-  await user.click(toolbar.getByRole("tab", { name: "有图片" }));
-  await user.click(toolbar.getByRole("tab", { name: "有链接" }));
-  expect(change).toHaveBeenLastCalledWith(["设计"], ["links"]);
-  await user.click(toolbar.getByRole("tab", { name: "有链接" }));
-  expect(change).toHaveBeenLastCalledWith(["设计"], ["links"]);
+  const tabs = within(screen.getByRole("tablist", { name: "内容类型" }));
+  expect(tabs.getAllByRole("tab").map(tab => tab.textContent)).toEqual(["全部类型", "手记", "图片"]);
+  await user.click(tabs.getByRole("tab", { name: "图片" }));
   await user.click(screen.getByRole("button", { name: /^筛选笔记/ }));
   const dialog = within(await screen.findByRole("dialog", { name: "筛选笔记" }));
   expect(dialog.getByRole("button", { name: "有链接", pressed: true })).toBeTruthy();
   await user.click(dialog.getByRole("button", { name: "有图片" }));
   await user.click(dialog.getByRole("button", { name: "完成" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(change).toHaveBeenLastCalledWith(["设计"], ["images"]);
-  expect(toolbar.getByRole("tab", { name: "有图片", selected: true })).toBeTruthy();
-  expect(toolbar.queryAllByRole("tab", { selected: true })).toHaveLength(1);
-  await user.click(toolbar.getByRole("tab", { name: "无标签" }));
-  expect(change).toHaveBeenLastCalledWith(["设计"], ["untagged"]);
-  expect(toolbar.getByRole("tab", { name: "无标签", selected: true })).toBeTruthy();
-  await user.click(toolbar.getByRole("tab", { name: "全部类型" }));
-  expect(change).toHaveBeenLastCalledWith(["设计"], []);
+  expect(tabs.getByRole("tab", { name: "图片", selected: true })).toBeTruthy();
+  await user.click(tabs.getByRole("tab", { name: "全部类型" }));
+  expect(tabs.getByRole("tab", { name: "全部类型", selected: true })).toBeTruthy();
+  expect(change.mock.calls).toEqual([[["设计"], ["images"]]]);
 });

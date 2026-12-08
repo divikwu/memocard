@@ -56,7 +56,7 @@
 | `apps/ui/ui/business/NoteCollection.tsx` | 当前集合视图 | 卡片/列表、布局偏好、标签、空态与分页 | collection / type / space | `apps/ui/ui/business/NoteCollection.test.tsx`；`apps/ui/ui/stories/business-note-collection.stories.tsx` | 真实大库性能和设备滚动另验 |
 | `apps/ui/ui/business/NoteCollectionFilters.tsx` | 笔记集合筛选 | 标签多选、类型单选与清除筛选 | collection / drawer / focus / state | `apps/ui/ui/business/NoteCollectionFilters.test.tsx`；`apps/ui/test-support/ui-quality.browser.tsx` | 真机软键盘与大字另验 |
 | `apps/ui/ui/business/NoteCollectionFilterDrawer.tsx` | 按需加载筛选抽屉 | 标签、类型组合与关闭后焦点返回 | collection / drawer / state | `apps/ui/ui/business/NoteCollectionFilters.test.tsx`；`apps/ui/test-support/ui-quality.browser.tsx` | 真机软键盘另验 |
-| `apps/ui/ui/business/NoteCollectionFilterChips.tsx` | 共享筛选胶囊 | 顶部 Tab 与抽屉类型单选、计数及选中状态同步 | collection / state / responsive | `apps/ui/ui/business/NoteCollectionFilters.test.tsx`；`apps/ui/test-support/ui-quality.browser.tsx` | 真机触控另验 |
+| `apps/ui/ui/business/NoteCollectionFilterChips.tsx` | 共享筛选胶囊 | 筛选抽屉中的笔记特征、标签、计数及选中状态 | collection / state / responsive | `apps/ui/ui/business/NoteCollectionFilters.test.tsx`；`apps/ui/test-support/ui-quality.browser.tsx` | 真机触控另验 |
 | `apps/ui/ui/business/TagDirectoryList.tsx` | 共享标签目录列表 | 字母分组、标签胶囊、图标、笔记数量与筛选选中状态 | tag / state / responsive | `apps/ui/ui/business/TagsPage.test.tsx`；`apps/ui/ui/business/NoteCollectionFilters.test.tsx` | 长标签与移动端另验 |
 | `apps/ui/ui/business/NoteDeleteDialog.tsx` | 当前删除确认与原生投影 | 版本保护、取消、busy与成功/失败 | destructive / overlay | `apps/ui/ui/business/TrashPage.test.tsx`；`apps/ui/ui/web/WebApp.test.tsx` | 真实写入与系统确认组合另验 |
 | `apps/ui/ui/business/ChoicePropertyEditor.tsx` | 按需选项编辑器适配 | 首次打开加载，保留共享状态与保存控制器 | property / overlay / state | `apps/ui/ui/business/ChoicePropertyEditor.test.tsx` | 随属性弹层维护；真实设备另验 |
@@ -79,7 +79,7 @@
 | `apps/ui/ui/business/RichMarkdownEditor.tsx` | 当前富文本适配 | Tiptap 事务、选区、块菜单、图片/链接/数学和折叠 | editor / typeset / selection | `apps/ui/ui/business/Editor.test.tsx`；`apps/ui/ui/business/RichAdapters.test.tsx`；`apps/ui/ui/stories/business-editor.stories.tsx` | 复杂输入法、触摸选区与所有语法组合未全覆盖 |
 | `apps/ui/ui/business/NoteOutline.tsx` | Web 笔记浮动目录 | 自动标题层级、悬停/键盘展开、跳转、滚动高亮与折叠章节定位 | navigation / editor / selection | `apps/ui/test-support/note-typography.browser.tsx` | 桌面 Web；移动端和原生不展示 |
 | `apps/ui/ui/business/TagColorStyles.tsx` | 当前标签样式接线 | 共享动态颜色规则与当前note-properties样式 | tag / color | `apps/ui/ui/business/tag-colors.test.tsx` | 全部颜色组合与跨窗口另验 |
-| `apps/ui/ui/business/TagsPage.tsx` | 当前标签目录 | 层级浏览、路径搜索、笔记计数、置顶、名称与图标编辑 | tag / table / state / responsive | `apps/ui/ui/business/TagsPage.test.tsx`；`apps/ui/ui/stories/web-workspace.stories.tsx`；`apps/ui/test-support/ui-quality.browser.tsx` | 真实大库性能、软键盘与辅助技术另验 |
+| `apps/ui/ui/business/TagsPage.tsx` | 当前标签目录 | 层级浏览、路径搜索、笔记计数、名称与图标编辑 | tag / table / state / responsive | `apps/ui/ui/business/TagsPage.test.tsx`；`apps/ui/ui/stories/web-workspace.stories.tsx`；`apps/ui/test-support/ui-quality.browser.tsx` | 真实大库性能、软键盘与辅助技术另验 |
 | `apps/ui/ui/business/TagsLoading.tsx` | 标签加载 | 标签目录布局和标签组占位；保留读取状态 | tag / state / theme | `apps/ui/ui/stories/web-workspace.stories.tsx` | 页面模块和标签数据读取共用标签组占位 |
 | `apps/ui/ui/business/TrashPage.tsx` | 当前回收站视图与原生投影 | 读取、只读预览、恢复、永久删除与确认/失败 | trash / state / destructive | `apps/ui/ui/business/TrashPage.test.tsx`；`apps/ui/ui/stories/web-workspace.stories.tsx` | 真实回收文件和跨进程状态另验 |
 | `apps/ui/ui/business/TrashLoading.tsx` | 回收站加载 | 标题、日期与操作列占位 | trash / state / responsive | `apps/ui/ui/business/TrashPage.test.tsx` | 操作占位随永久删除能力调整 |
@@ -91,9 +91,8 @@
 | `apps/ui/ui/business/rich-icons.tsx` | 当前编辑器内部适配 | 格式、图片、Callout、代码或图标；保留选区/撤销契约 | editor / selection / content | `apps/ui/ui/business/RichAdapters.test.tsx`；`apps/ui/ui/business/Editor.test.tsx`；`apps/ui/ui/stories/business-editor.stories.tsx` | 内部组合无需独立Story；触摸/IME与复杂选区另验 |
 | `apps/ui/ui/business/sidebar-icons.tsx` | 当前标签导航内部组件 | 标签名称编辑、图标与 Emoji 选择 | sidebar / tag / state | `apps/ui/ui/business/sidebar.test.tsx`；`apps/ui/ui/stories/business-sidebar.stories.tsx` | 内部组件随侧栏组合维护；大树/真实触摸另验 |
 | `apps/ui/ui/business/sidebar-tree-item.tsx` | 当前标签导航内部组件 | 标签名称编辑、图标与 Emoji 选择 | sidebar / tag / state | `apps/ui/ui/business/sidebar.test.tsx`；`apps/ui/ui/stories/business-sidebar.stories.tsx` | 内部组件随侧栏组合维护；大树/真实触摸另验 |
-| `apps/ui/ui/business/sidebar.tsx` | 当前业务侧栏 | 库管理、导航、标签搜索/展开/置顶与H5抽屉 | sidebar / state / responsive | `apps/ui/ui/business/sidebar.test.tsx`；`apps/ui/ui/stories/business-sidebar.stories.tsx` | 真机手势、系统picker与大字另验 |
+| `apps/ui/ui/business/sidebar.tsx` | 当前业务侧栏 | 笔记库管理、页面导航与 H5 抽屉 | sidebar / state / responsive | `apps/ui/ui/business/sidebar.test.tsx`；`apps/ui/ui/stories/business-sidebar.stories.tsx` | 真机手势、系统picker与大字另验 |
 | `apps/ui/ui/business/tag-navigation-editor.tsx` | 当前标签导航内部组件 | 标签名称编辑、图标与 Emoji 选择 | sidebar / tag / state | `apps/ui/ui/business/sidebar.test.tsx`；`apps/ui/ui/stories/business-sidebar.stories.tsx` | 内部组件随侧栏组合维护；大树/真实触摸另验 |
-| `apps/ui/ui/business/tag-navigation.tsx` | 当前标签导航内部组件 | 标签名称编辑、图标与 Emoji 选择 | sidebar / tag / state | `apps/ui/ui/business/sidebar.test.tsx`；`apps/ui/ui/stories/business-sidebar.stories.tsx` | 内部组件随侧栏组合维护；大树/真实触摸另验 |
 | `apps/ui/ui/components/accordion.tsx` | 折叠分组控件 | UI SDK Accordion；独立展开、键盘控制与高度动画 | state / motion / focus | `apps/ui/ui/business/NoteCollectionFilters.test.tsx` | 组合测试由消费端维护 |
 | `apps/ui/ui/components/badge.tsx` | UI SDK / HTML控件适配 | badge；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-badge.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
 | `apps/ui/ui/components/breadcrumb.tsx` | UI SDK / HTML控件适配 | breadcrumb；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-breadcrumb.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
@@ -117,7 +116,7 @@
 | `apps/ui/ui/components/separator.tsx` | UI SDK / HTML控件适配 | separator；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-separator.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
 | `apps/ui/ui/components/sheet-swipe.tsx` | UI SDK / HTML控件适配 | sheet-swipe；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-sheet.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
 | `apps/ui/ui/components/sheet.tsx` | UI SDK / HTML控件适配 | sheet；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-sheet.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
-| `apps/ui/ui/components/sidebar.tsx` | 当前业务侧栏 | 库管理、导航、标签搜索/展开/置顶与H5抽屉 | sidebar / state / responsive | `apps/ui/ui/business/sidebar.test.tsx`；`apps/ui/ui/stories/business-sidebar.stories.tsx` | 真机手势、系统picker与大字另验 |
+| `apps/ui/ui/components/sidebar.tsx` | 当前业务侧栏 | 笔记库管理、页面导航与 H5 抽屉 | sidebar / state / responsive | `apps/ui/ui/business/sidebar.test.tsx`；`apps/ui/ui/stories/business-sidebar.stories.tsx` | 真机手势、系统picker与大字另验 |
 | `apps/ui/ui/components/skeleton.tsx` | UI SDK / HTML控件适配 | skeleton；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-skeleton.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
 | `apps/ui/ui/components/spinner.tsx` | UI SDK / HTML控件适配 | spinner；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-spinner.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
 | `apps/ui/ui/components/switch.tsx` | UI SDK / HTML控件适配 | switch；props、状态、样式、键盘和焦点职责 | theme / type / size / focus | `apps/ui/ui/stories/luma-switch.stories.tsx` | 组合测试由消费端维护；设备/辅助技术/嵌套弹层矩阵另验 |
@@ -144,13 +143,13 @@
 | `apps/ui/ui/web/WorkspaceFrame.tsx` | 稳定工作区宿主 | 固定内容路径、布局区域与外观作用域 | layout / focus / state | `apps/ui/ui/web/WebApp.test.tsx`；`apps/ui/test-support/ui-quality.browser.tsx` | 编辑器和业务弹层不因主题更换宿主 |
 | `apps/ui/ui/web/appearance/AppearanceRuntime.tsx` | 外观解析与资源提交 | 只读目录、环境回退、按需加载、竞态和重试 | theme / layout / state | `apps/ui/ui/web/appearance/AppearanceRuntime.test.tsx` | 不迁移偏好 v2，不注册第三方运行时代码 |
 | `apps/ui/ui/web/layouts/sidebar.tsx` | 侧栏及抽屉布局出口 | 复用 AppSidebar 和现有页头入口 | layout / focus / state | `apps/ui/ui/web/WebApp.test.tsx` | 原生仍走已有外框 |
-| `apps/ui/ui/web/layouts/rail.tsx` | 桌面图标侧栏布局出口 | 复用工作区内容与详情页菜单 | layout / focus / state | `apps/ui/ui/web/WebApp.test.tsx` | 桌面经典主题使用 |
+| `apps/ui/ui/web/layouts/rail.tsx` | 桌面图标侧栏布局出口 | 复用工作区内容与详情页菜单 | layout / focus / state | `apps/ui/ui/web/WebApp.test.tsx` | 桌面轻简主题使用 |
 | `apps/ui/ui/web/layouts/topbar.tsx` | 桌面顶部布局出口 | 顶部导航与全局操作；与视觉主题分开 | layout / focus / state | `apps/ui/ui/web/WebApp.test.tsx`；`apps/ui/test-support/ui-quality.browser.tsx` | 同一布局供多个视觉主题使用 |
 | `apps/ui/ui/components/theme-scope.tsx` | 页面及 Portal 样式作用域 | 保留 UI SDK Portal 根与焦点管理，复制已解析属性/变量 | theme / focus / overlay | `apps/ui/ui/components/theme-scope.test.tsx`；`apps/ui/test-support/interface-themes.browser.tsx` | 不移动 Portal 容器，局部模式继续优先 |
 | `apps/ui/ui/web/WebMoreDrawer.tsx` | 按需加载的笔记库抽屉 | 切换笔记库、草稿与回收站动作；关闭和回焦 | overlay / focus / state | `apps/ui/ui/web/WebApp.test.tsx`；`apps/ui/test-support/ui-quality.browser.tsx` | 不计入页面首屏依赖；窄屏和原生沿用自身导航 |
 | `apps/ui/ui/web/loadWebMoreDrawer.tsx` | 笔记库抽屉加载 | 本机 Web 旧版资源失效时提示刷新 | state | `scripts/test-default-ui.mjs` | 刷新由用户触发 |
-| `apps/ui/ui/web/WebRailNavigation.tsx` | Web 经典图标导航 | 左栏主页/新建/搜索/笔记/标签，底部笔记库与设置 | layout / focus / state | `apps/ui/ui/web/WebApp.test.tsx`；`apps/ui/test-support/ui-quality.browser.tsx` | 窄屏沿用抽屉 |
-| `apps/ui/ui/web/WebTopNavigation.tsx` | Web 轻简顶部导航 | 主页/笔记/标签，新建/搜索/更多与详情返回 | theme / layout / focus / state | `apps/ui/ui/web/WebApp.test.tsx`；`apps/ui/test-support/ui-quality.browser.tsx` | 窄屏沿用抽屉，原生端不消费顶部导航 |
+| `apps/ui/ui/web/WebRailNavigation.tsx` | Web 轻简图标导航 | 左栏主页/新建/搜索/笔记/标签，底部笔记库与设置 | layout / focus / state | `apps/ui/ui/web/WebApp.test.tsx`；`apps/ui/test-support/ui-quality.browser.tsx` | 窄屏沿用抽屉 |
+| `apps/ui/ui/web/WebTopNavigation.tsx` | Web 经典顶部导航 | 主页/笔记/标签，新建/搜索/更多与详情返回 | theme / layout / focus / state | `apps/ui/ui/web/WebApp.test.tsx`；`apps/ui/test-support/ui-quality.browser.tsx` | 窄屏沿用抽屉，原生端不消费顶部导航 |
 | `apps/ui/ui/web/WebAppearance.tsx` | 当前外观偏好 | 界面主题、明暗/系统、强调色、中性色、字体与圆角；兼容旧设备值 | theme / font / radius | `apps/ui/ui/web/WebAppearance.test.tsx`；`apps/ui/ui/web/WebFontRecovery.test.tsx` | 全字体与所有组合不等于已逐项真机验收 |
 | `apps/ui/ui/web/WebSettingSelect.tsx` | 当前设置选择控件 | label关联、受控值、键盘和回焦 | input / focus / type | `apps/ui/ui/web/WebAppearance.test.tsx` | 内部组合无需独立Story；辅助技术另验 |
 | `apps/ui/ui/web/WebSettingsDisclosure.tsx` | 当前设置折叠控件 | 原生展开、可反向过渡和收起时的焦点管理 | settings / motion / focus | `apps/ui/test-support/ui-quality.browser.tsx` | 随设置页维护 |

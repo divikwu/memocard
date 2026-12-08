@@ -12,6 +12,7 @@
 .web-settings-title { display: flex; align-items: center; min-height: calc(var(--size-element-md) + var(--spacing-1)); margin: 0; font-family: var(--font-family-heading); font-size: var(--workspace-title-font-size, var(--font-size-2xl)); font-weight: var(--font-weight-bold); line-height: var(--workspace-title-line-height, var(--text-heading-2-leading)); }
 .web-settings-panel > section { display: grid; width: 100%; max-width: var(--web-settings-content-width); margin-inline: auto; min-width: 0; gap: calc(var(--spacing-1) * 2); }
 .web-settings-panel > section > [data-slot="card"] { min-width: 0; border: 0; border-radius: var(--radius-card); }
+.ui-appearance-scope:is([data-interface-theme=classic], [data-interface-theme=minimal][data-ui-theme=dark]) .web-settings-panel > section > [data-slot="card"] { background-color: var(--color-background-grouped); }
 .web-settings-panel > section > :is(h2, .web-setting-section-heading) { padding-inline: var(--spacing-1); }
 .web-settings-panel > section > h2, .web-setting-section-heading h2 { display: flex; align-items: center; min-height: var(--size-element-sm); margin: 0; color: var(--color-text-secondary); font-family: var(--font-family-body); font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); }
 .web-setting-section-heading { align-self: start; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: calc(var(--spacing-1) * 2); min-width: 0; }

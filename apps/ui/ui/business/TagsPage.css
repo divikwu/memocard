@@ -8,13 +8,7 @@
 .ui-tag-directory-tools { display: flex; gap: var(--spacing-1); }
 .ui-tag-draft-name { padding-inline-start: calc(var(--tree-toggle-size) + var(--tag-control-gap)); }
 .ui-tag-directory-draft-table .ui-tag-draft-name { padding-inline-start: 0; }
-.ui-tag-draft-row .ui-tag-directory-description { overflow: visible; }
-.ui-tag-draft-row .ui-tag-draft-field {
-  position: relative;
-  inset: auto;
-  min-inline-size: 0;
-  color: var(--color-text-primary);
-}
+.ui-tag-draft-row .ui-tag-directory-text-field { height: var(--tag-control-size); }
 @media (max-width: 767px) {
   .ui-tag-draft-name { padding-inline-start: 0; }
 }
@@ -41,6 +35,7 @@
 }
 .ui-tag-directory-table { min-width: calc(var(--spacing-1) * 120); table-layout: fixed; border-collapse: separate; border-spacing: 0 calc(var(--spacing-1) / 2); }
 .ui-tag-directory-table.ui-tag-directory-table-grouped {
+  --tag-directory-editor-width: 12.5rem;
   --tag-directory-row-height: var(--size-element-lg);
   --tag-directory-row-gap: calc(var(--spacing-1) / 2);
   --tree-toggle-size: var(--tag-control-size);
@@ -106,8 +101,7 @@
 .ui-tag-directory-row > td { padding: 0 var(--spacing-1); border: 0; transition: background-color var(--duration-fast) var(--ease-standard); }
 .ui-tag-directory-row > td:last-child { padding-inline-end: calc(var(--spacing-1) / 2); }
 .ui-tag-directory-table-grouped .ui-tag-directory-row > td { padding: var(--spacing-1); }
-.ui-tag-directory-table-grouped .ui-tag-draft-row > td { padding-block: calc(var(--spacing-1) / 2); }
-.ui-tag-directory-table-grouped :is(.ui-tag-directory-group-row, .ui-tag-directory-member) {
+.ui-tag-directory-table-grouped :is(.ui-tag-directory-group-row, .ui-tag-directory-member, .ui-tag-draft-row) {
   --tag-directory-row-height: var(--size-element-md);
 }
 .ui-tag-directory-table th:first-child, .ui-tag-directory-row > td:first-child { border-start-start-radius: inherit; border-end-start-radius: inherit; }
@@ -136,28 +130,28 @@
 .ui-tag-directory-table .ui-tag-directory-count { width: 100%; height: var(--size-element-sm); justify-content: flex-end; padding-inline: calc(var(--spacing-1) * 2); color: var(--color-text-secondary); font-size: var(--font-size-sm); font-weight: var(--font-weight-normal); font-variant-numeric: tabular-nums; }
 .ui-tag-directory-actions { display: flex; height: var(--tag-directory-row-height); align-items: center; justify-content: flex-end; gap: var(--spacing-1); }
 .ui-tag-directory-group-row .ui-tag-directory-actions { height: auto; }
-.ui-tag-directory-group-row .ui-tag-directory-description-button,
+.ui-tag-directory-row .ui-tag-directory-description-button,
 .ui-tag-directory-member :is(.ui-tag-directory-label, .ui-tag-directory-name-button, .ui-tag-directory-count, .ui-tag-directory-actions) { height: var(--tag-control-size); }
 .ui-tag-directory-text-field { position: relative; }
 .ui-tag-directory-text-field > .note-property-inline {
   inset: calc((var(--tag-control-size) - var(--size-element-md)) / 2) 0 auto;
   z-index: 2;
   white-space: normal;
-}
-.ui-tag-directory-text-field > .note-property-inline,
-.ui-tag-draft-row .ui-tag-draft-field {
   max-inline-size: min(14rem, var(--tag-field-available-width, 100%));
 }
-.ui-tag-directory-text-field > .note-property-inline textarea,
-.ui-tag-draft-field > textarea {
+.ui-tag-directory-text-field > .note-property-inline textarea {
   display: block;
   height: var(--size-element-md);
 }
 .ui-tag-directory-table .ui-tag-directory-description:has(.note-property-inline) { overflow: visible; }
 @media (min-width: 768px) {
   .ui-tag-directory-name-column { width: 13.625rem; }
+  .ui-tag-directory-table:has(.ui-tag-draft-row) .ui-tag-directory-name-column {
+    width: calc(var(--tag-directory-editor-width) + var(--tree-toggle-size) + var(--tag-control-size) + 2 * var(--tag-control-gap) + 2 * var(--spacing-1));
+  }
   .ui-tag-directory-table-grouped:not(.ui-tag-directory-draft-table) .ui-tag-directory-description-column { width: auto; }
-  .ui-tag-directory-member .ui-tag-directory-description .note-property-inline { max-inline-size: min(12.5rem, 100%); }
+  .ui-tag-directory-member .ui-tag-directory-description .note-property-inline,
+  .ui-tag-draft-row .note-property-inline { max-inline-size: min(var(--tag-directory-editor-width), 100%); }
 }
 @media (min-width: 768px) and (hover: hover) and (pointer: fine) {
   .ui-tag-directory-description-button[title=""] { opacity: 0; }

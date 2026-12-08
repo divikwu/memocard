@@ -111,8 +111,9 @@ function SelectLabel({
 function SelectItem({
   className,
   children,
+  leadingIcon,
   ...props
-}: Omit<React.ComponentProps<typeof SelectItemPrimitive>, "children"> & { children?: React.ReactNode }) {
+}: Omit<React.ComponentProps<typeof SelectItemPrimitive>, "children"> & { children?: React.ReactNode; leadingIcon?: React.ReactNode }) {
   return (
     <SelectItemPrimitive
       data-slot="select-item"
@@ -122,6 +123,7 @@ function SelectItem({
       )}
       {...props}
     >
+      {leadingIcon}
       <SelectItemText className="flex flex-1 shrink-0 gap-2 whitespace-nowrap">
         {children}
       </SelectItemText>

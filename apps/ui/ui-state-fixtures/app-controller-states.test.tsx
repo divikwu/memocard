@@ -231,7 +231,7 @@ it('treats a successfully loaded empty vault as a refresh snapshot',async()=>{
   await screen.findByText('刷新超时');
   expect(screen.getByText('记下第一条笔记')).toBeTruthy();
   expect(screen.queryByRole('heading',{name:'笔记加载超时'})).toBeNull();
-  const types=screen.getByRole('tablist',{name:'类型'});
+  const types=screen.getByRole('tablist',{name:'内容类型'});
   expect(within(types).getByRole('tab',{name:'全部类型',selected:true})).toBeTruthy();
 });
 

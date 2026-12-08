@@ -1,5 +1,5 @@
 export const IOS_PALETTE_KEYS = [
-  "background", "card", "collection", "control", "action", "control-selected", "pressed", "foreground", "control-text", "icon-primary", "icon-secondary", "icon-disabled", "text-accent", "icon-accent", "error", "muted", "muted-foreground", "fill-subtle", "accent", "border", "border-subtle", "divider", "shadow",
+  "background", "card", "grouped", "collection", "control", "action", "control-selected", "pressed", "foreground", "control-text", "icon-primary", "icon-secondary", "icon-disabled", "text-accent", "icon-accent", "error", "muted", "muted-foreground", "fill-subtle", "accent", "border", "border-subtle", "divider", "shadow",
   "primary", "primary-foreground", "sidebar", "sidebar-foreground", "sidebar-accent", "sidebar-border", "sidebar-active-dark", "sidebar-disabled", "sidebar-icon",
   ...["default", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"].flatMap(color => [`tag-${color}-bg`, `tag-${color}-fg`]),
 ] as const;
@@ -9,7 +9,7 @@ const IOS_PALETTE_TOKENS: Record<string, string> = {
   "control-text": "--color-text-control-secondary", "icon-primary": "--color-icon-primary",
   "icon-secondary": "--color-icon-secondary", "icon-disabled": "--color-icon-disabled",
   "text-accent": "--color-text-accent", "icon-accent": "--color-icon-accent", error: "--color-error",
-  card: "--color-background-card", collection: "--color-background-collection",
+  card: "--color-background-card", grouped: "--color-background-grouped", collection: "--color-background-collection",
   control: "--color-background-control", action: "--color-background-action",
   "control-selected": "--color-control-selected", pressed: "--color-overlay-pressed",
   muted: "--color-background-muted", "muted-foreground": "--color-text-secondary",
@@ -35,7 +35,16 @@ export function readIOSPalette(extraColors: Record<string, string> = {}): Record
   for (const [key, value] of [...tokens, ...Object.entries(extraColors)]) {
     if (!value) continue;
     context.clearRect(0, 0, 1, 1);
-    context.fillStyle = value;
+    if (value.startsWith("contrast-color(")) {
+      // Canvas may silently keep the previous fill when given a CSS contrast-color() expression.
+      canvas.hidden = true;
+      canvas.style.color = value;
+      theme.append(canvas);
+      context.fillStyle = getComputedStyle(canvas).color;
+      canvas.remove();
+    } else {
+      context.fillStyle = value;
+    }
     context.fillRect(0, 0, 1, 1);
     colors[key] = Array.from(context.getImageData(0, 0, 1, 1).data);
   }

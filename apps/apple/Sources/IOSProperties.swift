@@ -5,7 +5,7 @@ import SwiftUI
 extension ContentType {
     var label: String {
         switch self {
-        case .text: "文字"
+        case .text: "手记"
         case .image: "图片"
         }
     }
@@ -21,7 +21,7 @@ struct PropertyEntry: Identifiable {
 
     static let contentTypes = ContentType.allCases.map { (value: $0.rawValue, label: $0.label) }
     static func contentType(override: String? = nil, inferred: String = "text") -> Self {
-        let label = contentTypes.first { $0.value == (override ?? inferred) }?.label ?? "文字"
+        let label = contentTypes.first { $0.value == (override ?? inferred) }?.label ?? ContentType.text.label
         return Self(id: "system:contentType", type: "select", raw: [
             "value": label, "options": contentTypes.map { ["name": $0.label, "color": "default"] },
             "editable": true,
@@ -502,48 +502,60 @@ private struct PropertyForm: View {
     var body: some View {
         NavigationStack {
             IOSForm {
-                if field.id.isEmpty { TextField("属性名称", text: $name) }
                 if field.id.isEmpty {
-                    Picker("类型", selection: $type) {
-                        ForEach(types, id: \.0) { option in Text(option.1).tag(option.0) }
-                    }.accessibilityIdentifier("property-type")
-                }
-                switch type {
-                case "checkbox":
-                    LabeledContent("已勾选") {
-                        PropertyCheckbox(title: "已勾选", isOn: Binding(get: { value == "true" }, set: { value = String($0) }))
+                    IOSFormSection {
+                        TextField("属性名称", text: $name).iosFormRow()
+                        IOSGroupedDivider()
+                        IOSChoiceMenuRow(title: "类型", options: types.map { NativeAction(id: $0.0, title: $0.1) },
+                                         selection: $type, minimumHeight: IOSGroupedList.formRowHeight) { Text("类型") }
+                            .accessibilityIdentifier("property-type")
                     }
-                case "select", "multiSelect":
-                    Section {
+                }
+                IOSFormSection(heading: isChoice ? (type == "select" ? "单选" : "多选") : nil) {
+                    switch type {
+                    case "checkbox":
+                        LabeledContent("已勾选") {
+                            PropertyCheckbox(title: "已勾选", isOn: Binding(get: { value == "true" }, set: { value = String($0) }))
+                        }.iosFormRow(verticalPadding: 0)
+                    case "select", "multiSelect":
                         ForEach(options + selected.filter { !options.contains($0) }, id: \.self) { option in
                             PropertyChoiceRow(name: option, color: originalOptions.first { $0["name"] == option }?["color"],
                                               selected: selected.contains(option)) {
                                 if selected.contains(option) { selected.removeAll { $0 == option } }
                                 else if type == "select" { selected = [option] }
                                 else { selected.append(option) }
-                            }
+                            }.iosFormRow(verticalPadding: 0)
+                            IOSGroupedDivider()
                         }
                         HStack {
                             TextField("新选项", text: $newOption).onSubmit(addOption)
                             Button("添加", action: addOption).disabled(!canAddOption)
+                        }.iosFormRow()
+                    case "date":
+                        if value.isEmpty {
+                            Button("选择日期") { value = Self.day.string(from: Date()) }
+                                .buttonStyle(IOSFormActionStyle())
+                        } else {
+                            DatePicker("日期", selection: Binding(
+                                get: { Self.day.date(from: String(value.prefix(10))) ?? Date() },
+                                set: { value = Self.day.string(from: $0) }
+                            ), displayedComponents: .date)
+                            .iosFormRow(verticalPadding: 4)
+                            IOSGroupedDivider()
+                            Button("清除日期") { value = "" }.buttonStyle(IOSFormActionStyle())
                         }
-                    } header: { Text(type == "select" ? "单选" : "多选") }
-                case "date":
-                    if value.isEmpty {
-                        Button("选择日期") { value = Self.day.string(from: Date()) }
-                    } else {
-                        DatePicker("日期", selection: Binding(
-                            get: { Self.day.date(from: String(value.prefix(10))) ?? Date() },
-                            set: { value = Self.day.string(from: $0) }
-                        ), displayedComponents: .date)
-                        Button("清除日期") { value = "" }
+                    default:
+                        TextField("值", text: $value, axis: .vertical)
+                            .keyboardType(type == "number" ? .numbersAndPunctuation : .default)
+                            .accessibilityIdentifier("property-value")
+                            .iosFormRow()
                     }
-                default:
-                    TextField("值", text: $value, axis: .vertical)
-                        .keyboardType(type == "number" ? .numbersAndPunctuation : .default)
-                        .accessibilityIdentifier("property-value")
                 }
-                if !field.id.isEmpty && field.id != "tags" { Button("删除属性", role: .destructive) { removing = true } }
+                if !field.id.isEmpty && field.id != "tags" {
+                    IOSFormSection {
+                        Button("删除属性", role: .destructive) { removing = true }.buttonStyle(IOSFormActionStyle())
+                    }
+                }
                 if let error { Text(error).foregroundStyle(theme.errorText) }
             }.disabled(saving).navigationTitle(field.id.isEmpty ? "添加属性" : title)
                 .toolbar {
@@ -679,9 +691,14 @@ struct IOSRecoveryList: View {
         .task(id: "\(trash)-\(host.revision)") { await load() }
         .sheet(item: $preview) { note in
             NavigationStack {
-                ScrollView { IOSMarkdown(host: host, source: note.body, path: note.relativePath).padding() }.navigationTitle(
-                    note.displayTitle
-                ).toolbar { Button("完成") { preview = nil } }
+                ScrollView {
+                    IOSMarkdown(host: host, source: note.body, path: note.relativePath)
+                        .padding(.vertical).padding(.horizontal, host.appearance.bodyMargin)
+                        .frame(maxWidth: IOSTypography.bodyColumnWidth)
+                        .frame(maxWidth: .infinity)
+                }
+                .navigationTitle(note.displayTitle)
+                .toolbar { Button("完成") { preview = nil } }
             }
             .presentationCornerRadius(host.appearance.corners.page)
         }

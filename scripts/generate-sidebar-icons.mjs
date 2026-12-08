@@ -1,6 +1,7 @@
 // Export Hugeicons vector templates used by native iOS controls.
 import { propertyIconGroups } from "../apps/ui/ui/business/property-icon-groups.ts";
 import { mobileSidebarIcons } from "../apps/ui/ui/business/mobile-sidebar-icons.ts";
+import { Tag01Icon } from "./hugeicons-tag-01.mjs";
 import { createRequire } from "node:module";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -12,8 +13,8 @@ const { createElement } = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const { HugeiconsIcon } = require("@hugeicons/react");
 const license = await readFile(join(dirname(require.resolve("@hugeicons/core-free-icons/package.json")), "LICENSE.md"), "utf8");
-function renderGlyph(icon) {
-  return renderToStaticMarkup(createElement(HugeiconsIcon, { icon, size: 24, color: "#000000", strokeWidth: 2 })).replaceAll("currentColor", "#000000");
+function renderGlyph(icon, size = 24) {
+  return renderToStaticMarkup(createElement(HugeiconsIcon, { icon, size, color: "#000000", strokeWidth: 2, absoluteStrokeWidth: true })).replaceAll("currentColor", "#000000");
 }
 
 export const sidebarSvgs = Object.fromEntries(Object.entries(mobileSidebarIcons).map(([name, icon]) => [name, renderGlyph(icon)]));
@@ -21,7 +22,7 @@ const tagSvgs = Object.fromEntries(Object.values(propertyIconGroups).flat().map(
 
 const settingsIcons = [
   "AlertCircle", "Colors", "DarkMode", "Heading", "HorizontalResize", "Layout01", "PaintBoard",
-  "ParagraphSpacing", "Refresh01", "SquareRoundCorner", "TextFont", "TextSmallcaps", "VerticalResize",
+  "ParagraphSpacing", "Refresh01", "TextFont", "TextSmallcaps", "VerticalResize",
 ];
 export const settingsSvgs = Object.fromEntries(settingsIcons.map(name =>
   [`Settings-${name}`, renderGlyph(require(`@hugeicons/core-free-icons/${name}Icon`))]));
@@ -35,6 +36,9 @@ export const editorSvgs = Object.fromEntries(editorIcons.map(name =>
   [`Editor-${name}`, renderGlyph(require(`@hugeicons/core-free-icons/${name}Icon`))]));
 
 const layoutSvgs = {
+  "Sidebar-tag-01": renderGlyph(Tag01Icon),
+  "Capture-tag": renderGlyph(Tag01Icon, 20),
+  "Tags-add": renderGlyph(require("@hugeicons/core-free-icons/TagsIcon"), 20),
   "Vault-add": renderGlyph(require("@hugeicons/core-free-icons/Add01Icon")),
   "Property-sort": renderGlyph(require("@hugeicons/core-free-icons/Sorting05Icon")),
   "Collection-filter": renderGlyph(require("@hugeicons/core-free-icons/FilterHorizontalIcon")),

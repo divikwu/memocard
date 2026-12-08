@@ -23,33 +23,11 @@ it("keeps palettes available per vault without coloring sidebar tags", async () 
   await waitFor(() => expect(document.querySelector("style[data-tag-colors]")?.textContent).toContain("--tag-red-bg"));
   expect(document.querySelector("style[data-tag-colors]")?.textContent).not.toContain("--tag-green-bg");
 });
-it('reuses uppercase legacy pins and icons for lowercase tag paths', () => {
-  localStorage.setItem('memocard:tags:vault-a',JSON.stringify({pinned:['Work','WORK'],icons:{Work:'🎨'}}));
-  render(<TagNavigation {...props} tags={[{name:'work',count:2}]} />);
-  const pinned = within(screen.getByRole('navigation',{name:'置顶标签'}));
-  expect(pinned.getAllByRole('button',{name:'work'})).toHaveLength(1);
-  expect(pinned.getByRole('button',{name:'work'}).textContent).toContain('🎨');
-});
-it("persists pins per vault and lists legacy names independently", async () => {
-  const user = userEvent.setup();
-  const extended = { ...props, tags: [...props.tags, { name: "工作/设计/界面", count: 1 }], selected: "工作/设计/界面" };
-  const view = render(<TagNavigation {...extended} />);
-  await user.click(screen.getByRole("button", { name: "标签操作 工作/设计" }));
-  await user.click(await screen.findByRole("menuitem", { name: "置顶标签" }));
-  const pinned = within(screen.getByRole("navigation", { name: "置顶标签" }));
-  expect(pinned.getByRole("button", { name: "工作/设计" }).textContent).toContain("工作/设计");
-  expect(pinned.queryByRole("button", { name: "工作/设计/界面" })).toBeNull();
-  const all = within(screen.getByRole("navigation", { name: "标签" }));
-  const selected = all.getByRole("button", { name: "工作/设计/界面" });
-  expect(selected.getAttribute("aria-current")).toBe("page");
-  await user.click(selected);
-  expect(props.onSelect).toHaveBeenLastCalledWith("工作/设计/界面");
-  view.unmount();
-  const remount = render(<TagNavigation {...extended} />);
-  expect(screen.getAllByRole("button", { name: "工作/设计" })).toHaveLength(2);
-  remount.unmount();
-  render(<TagNavigation {...props} vaultId="vault-b" />);
-  expect(screen.queryByRole("navigation", { name: "置顶标签" })).toBeNull();
+it("keeps legacy tag icons without showing pinned shortcuts", () => {
+  localStorage.setItem("memocard:tags:vault-a", JSON.stringify({pinned:["Work"], icons:{Work:"🎨"}}));
+  render(<TagNavigation {...props} tags={[{name:"work",count:2}]} />);
+  expect(screen.queryByRole("navigation", {name:"置顶标签"})).toBeNull();
+  expect(screen.getByRole("button", {name:"work"}).textContent).toContain("🎨");
 });
 it("selects nested tags and saves icons without a tag search control", async () => {
   const user = userEvent.setup();
@@ -92,7 +70,7 @@ it("renames with Enter before saving display preferences", async () => {
   expect(onRename).toHaveBeenCalledWith("工作", "职业");
 });
 
-it("keeps source order and includes all legacy names in both lists", async () => {
+it("keeps source order and includes all legacy names in the tag list", async () => {
   const tags = [
     { name: "zebra", count: 4 },
     { name: "zebra/second", count: 2 },
@@ -107,10 +85,6 @@ it("keeps source order and includes all legacy names in both lists", async () =>
   const paths = new Set(tags.map(tag => tag.name));
   expect(navigation.getAllByRole("button").map(button => button.getAttribute("aria-label")).filter(label => paths.has(label || ""))).toEqual(tags.map(tag => tag.name));
   expect(navigation.getByRole("button", { name: "missing/child" })).toBeTruthy();
-  const pinned = within(screen.getByRole("navigation", { name: "置顶标签" }));
-  expect(pinned.getAllByRole("button").map(button => button.getAttribute("aria-label")).filter(label => paths.has(label || ""))).toEqual(["missing/child", "zebra/first"]);
-  expect(pinned.getByRole("button", { name: "missing/child" }).textContent).toContain("missing/child");
-  expect(pinned.getByRole("button", { name: "zebra/first" }).getAttribute("aria-current")).toBe("page");
   const user = userEvent.setup();
   await user.click(navigation.getByRole("button", { name: "missing/child/deeper" }));
   expect(props.onSelect).toHaveBeenLastCalledWith("missing/child/deeper");
@@ -130,20 +104,6 @@ it("reads the tag collection linearly and reuses the index when only selection c
   view.rerender(<SidebarProvider><TagNavigation {...props} tags={tags} selected="tag-1" /></SidebarProvider>);
   expect(screen.getByRole("button", { name: "tag-1" }).getAttribute("aria-current")).toBe("page");
   expect(reads).toBe(afterMount);
-});
-
-it("keeps pin menu actions correct with a large saved pin list", async () => {
-  const pinned = Array.from({ length: 1024 }, (_, index) => `pin-${index}`);
-  localStorage.setItem("memocard:tags:vault-a", JSON.stringify({ pinned }));
-  render(<TagNavigation {...props} tags={[{ name: "pin-1023", count: 1 }, { name: "unpinned", count: 2 }]} />);
-  const user = userEvent.setup();
-  await user.click(within(screen.getByRole("navigation", { name: "标签" })).getByRole("button", { name: "标签操作 pin-1023" }));
-  expect(await screen.findByRole("menuitem", { name: "取消置顶" })).toBeTruthy();
-  await user.click(screen.getByRole("menuitem", { name: "取消置顶" }));
-  expect(screen.queryByRole("navigation", { name: "置顶标签" })).toBeNull();
-  expect(JSON.parse(localStorage.getItem("memocard:tags:vault-a") || "{}").pinned).not.toContain("pin-1023");
-  await user.click(screen.getByRole("button", { name: "标签操作 unpinned" }));
-  expect(await screen.findByRole("menuitem", { name: "置顶标签" })).toBeTruthy();
 });
 
 it("uses the latest selection callback when unchanged branches are reused", async () => {

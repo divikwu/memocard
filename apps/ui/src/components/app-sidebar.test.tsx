@@ -58,20 +58,19 @@ describe("AppSidebar", () => {
     await userEvent.click(screen.getByRole("button", { name: "所有笔记" }));
     expect(props.onNavigate).toHaveBeenLastCalledWith("notes", null, undefined);
   });
-  it("connects note, search, draft and exact tag navigation to the existing handlers", async () => {
+  it("connects note, search, draft and tag directory navigation to the existing handlers", async () => {
     localStorage.setItem("memocard:tags:sidebar-test", JSON.stringify({ pinned: ["工作", "生活"] }));
     const props = createProps({ view: "notes", vaultId: "sidebar-test", tag: "工作" });
     renderSidebar(props);
-    await screen.findByRole("button", { name: "工作" });
-    expect(screen.getByRole("button", { name: "工作" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.queryByRole("button", { name: "工作" })).toBeNull();
     expect(screen.getByRole("button", { name: "所有笔记" }).getAttribute("aria-current")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "新建笔记" }));
     expect(props.onNewNote).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("button", { name: "搜索" }));
     expect(props.onSearch).toHaveBeenCalledOnce();
     expect(screen.queryByRole("button", { name: /草稿/ })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "生活" }));
-    expect(props.onNavigate).toHaveBeenLastCalledWith("notes", "生活", undefined);
+    fireEvent.click(screen.getByRole("button", { name: "标签" }));
+    expect(props.onNavigate).toHaveBeenLastCalledWith("tags", undefined, undefined);
     fireEvent.click(screen.getByRole("button", { name: "所有笔记" }));
     expect(props.onNavigate).toHaveBeenLastCalledWith("notes", null, undefined);
   });
@@ -146,30 +145,4 @@ describe("AppSidebar", () => {
     expect(document.activeElement).toBe(trigger);
     expect(props.onSelectVault).not.toHaveBeenCalled();
   });
-
-  it("collapses and restores pinned tags without changing the selected filter", async () => {
-    localStorage.setItem("memocard:tags:sidebar-test", JSON.stringify({ pinned: ["生活"] }));
-    const props = createProps({ vaultId: "sidebar-test", tag: "生活" });
-    renderSidebar(props);
-    const trigger = screen.getByRole("button", { name: "置顶标签", expanded: true });
-    expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    await userEvent.click(trigger);
-    expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    await waitFor(() => expect(screen.queryByRole("button", { name: "生活" })).toBeNull());
-    await userEvent.click(trigger);
-    expect(screen.getByRole("button", { name: "生活" }).getAttribute("aria-current")).toBe("page");
-    expect(props.onNavigate).not.toHaveBeenCalled();
-  });
-});
-
-it("navigates pinned legacy tag names in a flat list", async () => {
-  localStorage.setItem("memocard:tags:sidebar-test", JSON.stringify({ pinned: ["工作", "工作/项目/设计"] }));
-  const props = createProps({ vaultId: "sidebar-test", tags: [{ name: "工作", count: 2 }, { name: "工作/项目", count: 2 }, { name: "工作/项目/设计", count: 1 }], tag: "工作/项目/设计" });
-  renderSidebar(props);
-  expect(screen.queryByRole("navigation", { name: "目录" })).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "工作/项目/设计" }));
-  expect(props.onNavigate).toHaveBeenCalledWith("notes", "工作/项目/设计", undefined);
-  expect(screen.queryByRole("button", { name: /^展开或收起标签 工作/ })).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "工作" }));
-  expect(props.onNavigate).toHaveBeenLastCalledWith("notes", "工作", undefined);
 });

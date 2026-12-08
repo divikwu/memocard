@@ -10,21 +10,60 @@ private struct SelectedContentTypeBounds: PreferenceKey {
     }
 }
 
+private struct IOSTagNotesHeading: View {
+    @ObservedObject var host: NativeHost
+    let tag: String
+    let iconBackgroundSize: CGFloat
+    let chooseIcon: () -> Void
+    @ScaledMetric(relativeTo: .title2) private var titleSize: CGFloat = 24
+
+    var body: some View {
+        let color = host.tagColors[tag]
+        HStack(spacing: 0) {
+            Button(action: chooseIcon) {
+                IOSTagIcon(action: host.tagAction(tag),
+                           color: color.map { IOSAppearance.tagColor($0) } ?? host.appearance.secondaryIcon,
+                           size: titleSize)
+                    .font(.system(size: titleSize, weight: .semibold))
+                    .frame(width: iconBackgroundSize, height: iconBackgroundSize)
+                    .background(IOSAppearance.tagFill(color), in: RoundedRectangle(cornerRadius: host.appearance.corners.element))
+                    .padding(.trailing, 8)
+                    .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("更换标签图标")
+            .accessibilityValue(TagGlyphPicker.name(for: host.preferences.icons[tag] ?? ""))
+            Text(tag).lineLimit(1)
+                .font(Font(IOSTypography.noteFont(host.appearance["headingFont"], size: titleSize, bold: true)))
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("tag-notes-heading")
+        }
+        .foregroundStyle(host.appearance.primaryText)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct IOSLibraryView: View {
     static let pageMargin: CGFloat = 12
+    static let tabContentSpacing: CGFloat = 12
+    static let listRowInset: CGFloat = 8
     private static let homeHeaderTop: CGFloat = 10
     static let twoColumnSpacing: CGFloat = 6
     @ObservedObject var host: NativeHost
     let noteTransition: Namespace.ID
+    var showsTagNotes = false
+    @State private var choosingTagIcon = false
     @ScaledMetric(relativeTo: .subheadline) private var contentTypeTabHeight: CGFloat = 40
+    @ScaledMetric(relativeTo: .title2) private var tagIconBackgroundSize: CGFloat = 40
 
     var body: some View {
         Group {
-            if host.libraryEditor == nil, let editor = host.editor {
+            if host.directoryTag == nil, host.libraryEditor == nil, let editor = host.editor {
                 IOSEditor(host: host, session: editor) { EmptyView() }.id(editor.draftKey)
             } else if host.page == .drafts || host.page == .trash {
                 IOSRecoveryList(host: host, trash: host.page == .trash).id(host.page)
-            } else if host.page == .tags {
+            } else if host.page == .tags && !showsTagNotes {
                 IOSTagDirectory(host: host)
             } else if host.page == .calendar {
                 IOSLibraryEmptyState(appearance: host.appearance, art: "EmptyDrawer", title: "日历", detail: "日历视图即将推出。")
@@ -45,7 +84,30 @@ struct IOSLibraryView: View {
             }
         }
         .tint(host.appearance.tint)
-        .alert("操作未完成", isPresented: Binding(get: { host.libraryEditor == nil && host.problem != nil }, set: { if !$0 { host.problem = nil } })) {
+        .sheet(isPresented: $choosingTagIcon) {
+            if let tag = host.directoryTag {
+                IOSGroupedSheet(appearance: host.appearance, title: nil) {
+                    NavigationStack {
+                        TagGlyphPicker(appearance: host.appearance, value: Binding(
+                            get: { host.preferences.icons[tag] ?? "" },
+                            set: { glyph in
+                                host.run {
+                                    try await host.changePreferences { $0.icons[tag] = glyph.isEmpty ? nil : glyph }
+                                }
+                            }), group: false, color: host.tagColors[tag] ?? "default")
+                            .toolbar {
+                                ToolbarItem(placement: .cancellationAction) {
+                                    Button("取消") { choosingTagIcon = false }
+                                }
+                            }
+                    }
+                }
+                .presentationCornerRadius(host.appearance.corners.page)
+            }
+        }
+        .alert("操作未完成", isPresented: Binding(get: {
+            host.libraryEditor == nil && (host.directoryTag != nil) == showsTagNotes && host.problem != nil
+        }, set: { if !$0 { host.problem = nil } })) {
             Button("好") { host.problem = nil }
         } message: {
             Text(host.problem ?? "")
@@ -70,13 +132,18 @@ struct IOSLibraryView: View {
         let spacing: CGFloat = width < 768 ? 12 : 16
         let hasLibraryControls = host.isOpeningVault || host.vault != nil
         let segmentsHeight = hasLibraryControls ? spacing + IOSSegments.height : 0
-        let headerHeight = home ? Self.homeHeaderTop + IOSHomeMascot.height + segmentsHeight : (hasLibraryControls ? max(40, contentTypeTabHeight) : 0)
+        let tag = showsTagNotes ? host.directoryTag : nil
+        let tabsHeight = hasLibraryControls ? max(40, contentTypeTabHeight) : 0
+        let headerHeight = home ? Self.homeHeaderTop + IOSHomeMascot.height + segmentsHeight
+            : (tag == nil ? tabsHeight : max(44, tagIconBackgroundSize))
         return IOSLibraryCollection(host: host, noteTransition: noteTransition, width: width, mode: mode, barInsets: barInsets,
                                       headerHeight: headerHeight, hasCards: hasCards,
                                       hasFooter: !host.isAwaitingCollectionData && (!hasCards || host.result.nextCursor != nil || host.collectionFailure != nil)) {
             if home {
                 homeHeader(showsSegments: hasLibraryControls, spacing: spacing)
                     .padding(.top, Self.homeHeaderTop)
+            } else if let tag {
+                IOSTagNotesHeading(host: host, tag: tag, iconBackgroundSize: tagIconBackgroundSize) { choosingTagIcon = true }
             } else if hasLibraryControls {
                 contentTypeTabs
             }
@@ -107,6 +174,17 @@ struct IOSLibraryView: View {
             IOSOpenFolderGuide(appearance: host.appearance, pickVault: host.pickVault)
         } else if !host.collectionMatchesSelection {
             if !host.loading { Button("重新加载笔记") { host.reloadCollectionSelection() } }
+        } else if showsTagNotes && host.collectionFilters != IOSNoteFilters() {
+            IOSLibraryEmptyState(appearance: host.appearance, art: "EmptyDrawer", title: "没有找到相关笔记",
+                                 detail: "试试其他筛选条件。") {
+                Button("清除筛选") {
+                    host.collectionFilters = IOSNoteFilters()
+                    host.reloadCollectionSelection()
+                }
+            }
+        } else if showsTagNotes {
+            IOSLibraryEmptyState(appearance: host.appearance, art: "EmptyDrawer", title: "这个标签下还没有笔记",
+                                 detail: "给笔记添加这个标签后，就会显示在这里。")
         } else {
             emptyCollection
         }
@@ -138,7 +216,7 @@ struct IOSLibraryView: View {
             .accessibilityIdentifier("content-type-tabs")
             .scrollClipDisabled()
             .scrollIndicators(.hidden)
-            .onChange(of: host.notesContentTypeTab, initial: true) { _, type in
+            .onChange(of: host.collectionFilters.contentType, initial: true) { _, type in
                 proxy.scrollTo(type?.rawValue ?? "all")
             }
         }
@@ -147,7 +225,7 @@ struct IOSLibraryView: View {
     private var contentTypeButtons: some View {
         HStack(spacing: 8) {
             ForEach([nil] + ContentType.allCases.map(Optional.some), id: \.self) { type in
-                let selected = type == host.notesContentTypeTab
+                let selected = type == host.collectionFilters.contentType
                 Button {
                     host.selectNotesContentType(type)
                 } label: {
@@ -191,9 +269,9 @@ struct IOSLibraryView: View {
         let filters: Set<String>
         let contentType: ContentType?
         let hasProperties: Bool
-        if case let .notes(selectedTags, quickFilter, type, properties) = host.resultQuery {
-            (tags, filters, contentType) = (selectedTags, quickFilter, type)
-            hasProperties = !properties.isEmpty
+        if case let .notes(selection, _) = host.resultQuery {
+            (tags, filters, contentType) = (selection.tags, selection.features, selection.contentType)
+            hasProperties = !selection.properties.isEmpty
         } else {
             (tags, filters, contentType) = ([], [], nil)
             hasProperties = false
@@ -210,7 +288,7 @@ struct IOSLibraryView: View {
             default: ("所有笔记都已添加标签", "未加标签的笔记会显示在这里。")
             }
         } else if let contentType {
-            ("暂无\(contentType.label)笔记", "切换到全部类型，浏览其他笔记。")
+            (contentType == .text ? "暂无\(contentType.label)" : "暂无\(contentType.label)笔记", "切换到全部类型，浏览其他笔记。")
         } else {
             ("记下第一条笔记", "写下一句话就能开始。")
         }
@@ -249,8 +327,9 @@ struct IOSLibrarySkeleton: View {
             }
             for frame in frames {
                 if mode == .list {
-                    line(x: frame.minX + 8, y: frame.midY - 6, width: min(136, frame.width - 16), height: 12)
-                    if wide { line(x: frame.maxX - 88, y: frame.midY - 5, width: 80, height: 10) }
+                    let inset = IOSLibraryView.listRowInset
+                    line(x: frame.minX + inset, y: frame.midY - 6, width: min(136, frame.width - 2 * inset), height: 12)
+                    if wide { line(x: frame.maxX - inset - 80, y: frame.midY - 5, width: 80, height: 10) }
                 } else {
                     context.fill(Path(roundedRect: frame, cornerRadius: appearance.corners.card), with: .color(appearance.card))
                     var y = frame.minY + 12
@@ -468,7 +547,7 @@ struct IOSSegments: UIViewRepresentable {
         init(titles: [String]) {
             segments = UISegmentedControl(items: titles)
             super.init(frame: .zero)
-            backgroundColor = IOSSemanticColors.fillSubtle
+            backgroundColor = IOSAppearance.groupedFill
             indicator.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? .systemGray3 : .white }
             addSubview(indicator)
             // UIKit's default track adds a second tint over the project's background color.
@@ -544,7 +623,7 @@ struct IOSNoteRow: View {
 
     var body: some View {
         let showDetails = wide && !typeSize.isAccessibilitySize
-        let activeTag = host.page == .notes && host.selectedTags.count == 1 ? host.selectedTags.first : nil
+        let activeTag = host.collectionTags.count == 1 ? host.collectionTags.first : nil
         let title = note.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let displayTitle = title.isEmpty ? "新内容" : title
         HStack(spacing: 8) {
@@ -555,12 +634,12 @@ struct IOSNoteRow: View {
             if showDetails {
                 let tags = note.tags.filter { $0 != activeTag }
                 if !tags.isEmpty {
-                    HStack(spacing: 8) {
+                    HStack(spacing: IOSTypography.tagHorizontalSpacing) {
                         ForEach(tags.prefix(2), id: \.self) { name in
-                            Button { host.navigate(.notes, tag: name) } label: {
+                            Button { host.openTag(name) } label: {
                                 Text(name).lineLimit(1)
                                     .foregroundStyle(IOSAppearance.tagColor(host.tagColors[name]))
-                                    .padding(.horizontal, 6).frame(minHeight: 20)
+                                    .padding(.horizontal, IOSTypography.tagHorizontalPadding).frame(minHeight: 20)
                                     .background(IOSAppearance.tagFill(host.tagColors[name]), in: Capsule())
                             }
                             .buttonStyle(.plain).accessibilityLabel("筛选标签 " + name)
@@ -579,7 +658,7 @@ struct IOSNoteRow: View {
                     .allowsHitTesting(false)
             }
         }
-        .padding(.horizontal, 8).padding(.vertical, showDetails ? 6 : 8)
+        .padding(.horizontal, IOSLibraryView.listRowInset).padding(.vertical, showDetails ? 6 : 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(minHeight: showDetails ? 36 : 44)
         .background {

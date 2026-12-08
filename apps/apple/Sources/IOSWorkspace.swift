@@ -26,21 +26,33 @@ enum IOSSearchScope: String, CaseIterable {
     }
 }
 
+struct IOSNoteFilters: Hashable {
+    var tags: [String] = []
+    var features: Set<String> = []
+    var contentType: ContentType?
+    var properties: [String: Set<String>] = [:]
+
+    var sheetSelectionCount: Int {
+        tags.count + features.count + properties.values.reduce(0) { $0 + $1.count }
+    }
+}
+
 enum IOSCollectionQuery: Hashable {
     case home(pinned: Bool)
-    case notes(tags: [String], filters: Set<String>, contentType: ContentType? = nil, properties: [String: Set<String>] = [:])
+    case notes(IOSNoteFilters, scopeTag: String? = nil)
 
-    static let allNotes = Self.notes(tags: [], filters: [])
+    static let allNotes = Self.notes(IOSNoteFilters())
 
     var parameters: [String: Any] {
         switch self {
         case .home(let pinned):
             return ["sort": pinned ? "pinnedAt" : "updatedAt"]
-        case .notes(let tags, let filters, let contentType, let properties):
-            var params: [String: Any] = ["tags": tags, "tagMatch": "any", "exactTags": true]
-            if !filters.isEmpty { params["quickFilters"] = filters.sorted() }
-            params["contentType"] = contentType?.rawValue
-            if !properties.isEmpty { params["propertyFilters"] = properties.mapValues { $0.sorted() } }
+        case .notes(let filters, let scopeTag):
+            var params: [String: Any] = ["tags": filters.tags.sorted(), "tagMatch": "any", "exactTags": true]
+            params["scopeTag"] = scopeTag
+            if !filters.features.isEmpty { params["quickFilters"] = filters.features.sorted() }
+            params["contentType"] = filters.contentType?.rawValue
+            if !filters.properties.isEmpty { params["propertyFilters"] = filters.properties.mapValues { $0.sorted() } }
             return params
         }
     }
@@ -120,12 +132,29 @@ final class NativeHost: ObservableObject {
 
     private var homeScroll = IOSCollectionScrollPosition()
     private var notesScroll = IOSCollectionScrollPosition()
-    var collectionScroll: IOSCollectionScrollPosition { page == .home ? homeScroll : notesScroll }
+    private var tagScroll = IOSCollectionScrollPosition()
+    @Published private(set) var directoryTag: String?
+    var collectionScroll: IOSCollectionScrollPosition {
+        switch page {
+        case .home: homeScroll
+        case .tags: tagScroll
+        default: notesScroll
+        }
+    }
     var collectionQuery: IOSCollectionQuery? {
         switch page {
         case .home: .home(pinned: homePinned)
-        case .notes: .notes(tags: selectedTags.sorted(), filters: quickFilters, contentType: notesContentTypeTab, properties: selectedProperties)
+        case .notes: .notes(notesFilters)
+        case .tags: directoryTag.map { .notes(tagFilters, scopeTag: $0) }
         default: nil
+        }
+    }
+
+    var collectionTags: [String] {
+        switch page {
+        case .notes: notesFilters.tags
+        case .tags: directoryTag.map { [$0] + tagFilters.tags } ?? []
+        default: []
         }
     }
 
@@ -135,10 +164,15 @@ final class NativeHost: ObservableObject {
     @Published var pins = IOSPins()
     @Published var homePinned = false
     @Published var groupTab = false
-    @Published var selectedTags: [String] = []
-    @Published var quickFilters: Set<String> = []
-    @Published private(set) var notesContentTypeTab: ContentType?
-    @Published var selectedProperties: [String: Set<String>] = [:]
+    @Published private var notesFilters = IOSNoteFilters()
+    @Published private var tagFilters = IOSNoteFilters()
+    var collectionFilters: IOSNoteFilters {
+        get { page == .tags ? tagFilters : notesFilters }
+        set {
+            if page == .tags { tagFilters = newValue }
+            else { notesFilters = newValue }
+        }
+    }
     var filterProperties: [IOSFilterProperty] = []
     var filterPropertiesError: String?
     private var filterPropertiesRequest = UUID()
@@ -199,7 +233,7 @@ final class NativeHost: ObservableObject {
         started = true
         guard let data = UserDefaults.standard.data(forKey: "vaultBookmark") else { return }
         let expected = UserDefaults.standard.string(forKey: "ios.vault.id")
-        let previous = (page, homePinned, selectedTags, quickFilters)
+        let previous = (page, homePinned, notesFilters)
         beginOpeningVault()
         let resolution = Task.detached(priority: .userInitiated) { try Self.resolveBookmark(data) }
         Task {
@@ -207,7 +241,7 @@ final class NativeHost: ObservableObject {
             guard !busy, vault == nil else { return }
             await finishBookmarkRestore(result, expected: expected, atLaunch: true)
             if vault == nil && !busy {
-                (page, homePinned, selectedTags, quickFilters) = previous
+                (page, homePinned, notesFilters) = previous
                 isOpeningVault = false
                 reloadCollectionSelection()
                 if overlay == "search" && searchLoading { restartSearch(debounce: false) }
@@ -252,19 +286,18 @@ final class NativeHost: ObservableObject {
 
     private func connect(_ url: URL, expected: String?, create: Bool = false, atLaunch: Bool = false, staleBookmark: Bool = false) async throws {
         guard !busy else { return }
-        let previous = (page, homePinned, selectedTags, quickFilters)
+        let previous = (page, homePinned, notesFilters)
         busy = true
         beginOpeningVault()
         if !atLaunch {
             page = .home
             homePinned = false
-            selectedTags = []
-            quickFilters = []
+            notesFilters = IOSNoteFilters()
         }
         render()
         var connected = false
         defer {
-            if !connected && !atLaunch { (page, homePinned, selectedTags, quickFilters) = previous }
+            if !connected && !atLaunch { (page, homePinned, notesFilters) = previous }
             isOpeningVault = false
             busy = false
             reloadCollectionSelection()
@@ -314,7 +347,7 @@ final class NativeHost: ObservableObject {
         UserDefaults.standard.set(try JSONEncoder().encode(entries), forKey: "ios.vault.bookmarks")
         UserDefaults.standard.set(data, forKey: "vaultBookmark")
         UserDefaults.standard.set(info.vaultId, forKey: "ios.vault.id")
-        if !atLaunch { resetLibraryViews(page: page, pinned: homePinned, filters: quickFilters) }
+        if !atLaunch { resetLibraryViews(page: page, pinned: homePinned, filters: notesFilters) }
         vault = candidate
         status = info
         tags = details.tags
@@ -372,7 +405,7 @@ final class NativeHost: ObservableObject {
         isOpeningVault = true
     }
 
-    private func resetLibraryViews(page destination: LibraryPage = .home, pinned: Bool = false, filters: Set<String> = []) {
+    private func resetLibraryViews(page destination: LibraryPage = .home, pinned: Bool = false, filters: IOSNoteFilters = IOSNoteFilters()) {
         refreshTask?.cancel()
         homeIndexWrite?.cancel()
         allNotesWarmup?.cancel()
@@ -383,6 +416,8 @@ final class NativeHost: ObservableObject {
         resultQuery = nil
         homeScroll = IOSCollectionScrollPosition()
         notesScroll = IOSCollectionScrollPosition()
+        directoryTag = nil
+        tagScroll = IOSCollectionScrollPosition()
         recentPages.removeAll()
         recentDetails.removeAll()
         editRequest = UUID()
@@ -395,10 +430,8 @@ final class NativeHost: ObservableObject {
         returnToSearch = false
         nativeSearchPosition.removeAll()
         searchInstance = nil
-        selectedTags = []
-        quickFilters = filters
-        notesContentTypeTab = nil
-        selectedProperties = [:]
+        notesFilters = filters
+        tagFilters = IOSNoteFilters()
         filterProperties = []
         filterPropertiesError = nil
         result = IOSPage()
@@ -469,7 +502,7 @@ final class NativeHost: ObservableObject {
             preferences = details.preferences
             pins = details.pins
             revision += 1
-            if overlay == "collection-filters" || !selectedProperties.isEmpty {
+            if overlay == "collection-filters" || !collectionFilters.properties.isEmpty {
                 await loadFilterProperties()
                 guard self.vault === vault, refreshID == request, !Task.isCancelled else { return }
             }
@@ -591,8 +624,8 @@ final class NativeHost: ObservableObject {
     }
 
     func selectNotesContentType(_ type: ContentType?) {
-        guard notesContentTypeTab != type else { return }
-        notesContentTypeTab = type
+        guard collectionFilters.contentType != type else { return }
+        collectionFilters.contentType = type
         reloadCollectionSelection()
     }
 
@@ -608,12 +641,12 @@ final class NativeHost: ObservableObject {
             if status?.coverage.complete == true {
                 var valid: [String: Set<String>] = [:]
                 for field in fields {
-                    guard let values = selectedProperties[field.name] else { continue }
+                    guard let values = collectionFilters.properties[field.name] else { continue }
                     let options = (field.options ?? []).map(\.name).filter(values.contains)
                     if !options.isEmpty { valid[field.name] = Set(options) }
                 }
-                if valid != selectedProperties {
-                    selectedProperties = valid
+                if valid != collectionFilters.properties {
+                    collectionFilters.properties = valid
                     reloadCollectionSelection()
                     return
                 }
@@ -793,6 +826,28 @@ final class NativeHost: ObservableObject {
     func run(_ work: @escaping @MainActor () async throws -> Void) {
         Task { do { try await work() } catch { problem = error.localizedDescription } }
     }
+
+    func openTag(_ tag: String) {
+        guard page == .tags else {
+            navigate(.notes, tag: tag)
+            return
+        }
+        present(nil)
+        guard directoryTag != tag else { return }
+        directoryTag = tag
+        tagFilters = IOSNoteFilters()
+        tagScroll = IOSCollectionScrollPosition()
+        reloadCollectionSelection()
+    }
+
+    func updateTagSelection(_ source: String, to destination: String?) {
+        let previous = collectionQuery
+        if directoryTag == source { directoryTag = destination }
+        if notesFilters.tags.contains(source) { notesFilters.tags = replacingTag(source, with: destination, in: notesFilters.tags) }
+        if tagFilters.tags.contains(source) { tagFilters.tags = replacingTag(source, with: destination, in: tagFilters.tags) }
+        if previous != collectionQuery { reloadCollectionSelection() }
+    }
+
     func navigate(_ next: LibraryPage, tag: String? = nil, keepNotesFilters: Bool = false) {
         let changingPage = page != next
         let previousQuery = collectionQuery
@@ -800,12 +855,10 @@ final class NativeHost: ObservableObject {
         if overlay == nil { editRequest = UUID() }
         else { present(nil) }
         if [.tags, .calendar, .settings].contains(next) { overflowPage = next }
+        directoryTag = nil
         page = next
         if next == .notes && !keepNotesFilters {
-            selectedTags = tag.map { [$0] } ?? []
-            quickFilters = []
-            notesContentTypeTab = nil
-            selectedProperties = [:]
+            notesFilters = IOSNoteFilters(tags: tag.map { [$0] } ?? [])
         }
         if changingPage || previousQuery != collectionQuery { reloadCollectionSelection() }
         else { render() }
@@ -944,7 +997,7 @@ final class NativeHost: ObservableObject {
         let session = IOSEditSession(vault: vault, note: note)
         await session.prepareLeadingImage()
         guard self.vault === vault, editRequest == request else { return }
-        if note == nil && page == .notes { session.inheritedTags = selectedTags }
+        if note == nil { session.inheritedTags = collectionTags }
         if let editor { editorTrail.append(editor) } else { returnToSearch = overlay == "search" }
         present(nil)
         editor = session

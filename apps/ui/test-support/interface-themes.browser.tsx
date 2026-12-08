@@ -64,12 +64,12 @@ test("interface theme scopes isolate light/dark palettes across independent stab
   expect(popup("浅色局部")).toBe(source("浅色局部"));
 });
 
-test.each(["classic", "minimal"])("%s mobile settings keep theme surfaces and open navigation from the left", async theme => {
+test.each([["classic", "light"], ["minimal", "light"], ["classic", "dark"], ["minimal", "dark"]])("%s %s mobile settings keep theme surfaces and open navigation from the left", async (theme, colorMode) => {
   await page.viewport(320, 800);
   const key = "memocard-web-appearance-v1";
   const previous = localStorage.getItem(key);
   const previousHash = location.hash;
-  localStorage.setItem(key, JSON.stringify({ interfaceTheme: theme, theme: "light" }));
+  localStorage.setItem(key, JSON.stringify({ interfaceTheme: theme, theme: colorMode }));
   history.replaceState(null, "", "#/settings");
   const fixture = await createWorkspaceFixture();
   const release = setStorybookRequestHandler(fixture.request);
@@ -90,7 +90,9 @@ test.each(["classic", "minimal"])("%s mobile settings keep theme surfaces and op
       const surface = getComputedStyle(main.closest("main")!).backgroundColor;
       expect(getComputedStyle(card).backgroundColor).not.toBe(surface);
       const swatch = document.createElement("span");
-      swatch.style.backgroundColor = "var(--color-background-card)";
+      swatch.style.backgroundColor = theme === "minimal" && colorMode === "light"
+        ? "var(--color-background-card)"
+        : "var(--color-background-grouped)";
       card.append(swatch);
       expect(getComputedStyle(card).backgroundColor).toBe(getComputedStyle(swatch).backgroundColor);
       swatch.remove();
@@ -226,7 +228,7 @@ test("minimal theme aligns visible page titles with the all-notes heading", asyn
       });
       return { gap: getComputedStyle(list).columnGap, selected: styles(selected), indicator: getComputedStyle(indicator).backgroundColor, atRest, onHover };
     };
-    const noteTabs = await measureTabs("类型");
+    const noteTabs = await measureTabs("内容类型");
     for (const [route, name, bodySelector] of [
       ["notes", "所有笔记", ".ui-note-collection"], ["tags", "标签", ".ui-tag-directory-tabs"],
       ["settings", "设置", ".web-settings-panel"], ["trash", "回收站", ".ui-trash > header + *"],

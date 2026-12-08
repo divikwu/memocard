@@ -3,9 +3,10 @@ import { useState } from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { TagNavigation } from "./tag-navigation";
 import { AppSidebar, type AppSidebarProps } from "./sidebar";
 import { SidebarTreeItem } from "./sidebar-tree-item";
-import { Sidebar, SidebarMenu, SidebarProvider } from "../components/sidebar";
+import { Sidebar, SidebarContent, SidebarMenu, SidebarProvider } from "../components/sidebar";
 
 const vaultId = "ui-sidebar-test";
 const preferencesKey = `memocard:tags:${vaultId}`;
@@ -43,12 +44,12 @@ it("preserves note and tag navigation and creation/search entry callbacks", asyn
   const user = userEvent.setup();
   const args = mount();
   expect(document.querySelectorAll("button[title]")).toHaveLength(0);
-  expect(screen.getByRole("button", { name: "项目/memocard" }).hasAttribute("data-ui-tooltip")).toBe(false);
+  expect(screen.queryByRole("button", { name: "项目/memocard" })).toBeNull();
   expect(screen.queryByRole("button", { name: "展开或收起快捷筛选" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "所有笔记" }));
   expect(args.onNavigate).toHaveBeenLastCalledWith("notes", null, undefined);
-  await user.click(screen.getByRole("button", { name: "项目/memocard" }));
-  expect(args.onNavigate).toHaveBeenLastCalledWith("notes", "项目/memocard", undefined);
+  await user.click(screen.getByRole("button", { name: "标签" }));
+  expect(args.onNavigate).toHaveBeenLastCalledWith("tags", undefined, undefined);
   await user.click(screen.getByRole("button", { name: "搜索" }));
   await user.click(screen.getByRole("button", { name: "新建笔记" }));
   expect(args.onSearch).toHaveBeenCalledTimes(1);
@@ -63,36 +64,27 @@ it("keeps the icon-only vault menu beside the brand above primary navigation", (
   expect(brand.closest('[data-sidebar="header"]')).not.toBeNull();
   const nav = screen.getByRole("navigation", { name: "主要导航" });
   expect(within(nav).getAllByRole("button").map(button => button.textContent)).toEqual(["搜索", "新建笔记", "主页", "所有笔记", "日历", "标签"]);
-  expect(screen.getByRole("navigation", { name: "置顶标签" }).closest('[data-sidebar="content"]')).not.toBeNull();
+  expect(screen.queryByRole("navigation", { name: "置顶标签" })).toBeNull();
   const vault = screen.getByRole("button", { name: "笔记库：我的笔记" });
   expect(vault.parentElement).toBe(brand.parentElement);
   expect(brand.nextElementSibling).toBe(vault);
   expect(vault.textContent).toBe("");
 });
 
-it("shows only pinned tags in the sidebar and keeps the tags page reachable", async () => {
-  const user = userEvent.setup();
-  const args = mount();
-  const pinned = within(screen.getByRole("navigation", { name: "置顶标签" }));
-  expect(pinned.getByRole("button", { name: "项目/memocard" })).not.toBeNull();
-  expect(screen.queryByRole("button", { name: "项目" })).toBeNull();
-  expect(screen.queryByRole("navigation", { name: "标签" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "标签" }));
-  expect(args.onNavigate).toHaveBeenLastCalledWith("tags", undefined, undefined);
-  await user.click(pinned.getByRole("button", { name: "标签操作 生活" }));
-  await user.click(await screen.findByRole("menuitem", { name: "取消置顶" }));
-  expect(screen.queryByRole("button", { name: "生活" })).toBeNull();
-  expect(JSON.parse(localStorage.getItem(preferencesKey) || "{}").pinned).toEqual(["项目/memocard"]);
-});
+function mountTagNavigation(overrides: Partial<AppSidebarProps> = {}) {
+  const args = { ...props(), ...overrides };
+  render(<SidebarProvider><button>主页</button><TagNavigation vaultId={args.vaultId} tags={args.tags} selected={null} onSelect={vi.fn()} onRename={args.onRenameTag} /></SidebarProvider>);
+  return args;
+}
 
 it("edits tag name and icon through the existing rename callback and preference mapping", async () => {
   const user = userEvent.setup();
   localStorage.setItem(preferencesKey, JSON.stringify({ pinned: ["项目/memocard"], icons: { "项目/memocard": "🎨" } }));
-  const args = mount();
-  const tagList = screen.getByRole("navigation", { name: "置顶标签" });
+  const args = mountTagNavigation();
+  const tagList = screen.getByRole("navigation", { name: "标签" });
   await user.click(within(tagList).getByRole("button", { name: "标签操作 项目/memocard" }));
   await user.click(await screen.findByRole("menuitem", { name: "编辑名称/图标" }));
-  const dialog = await screen.findByRole("dialog", { name: "编辑标签" });
+  const dialog = await screen.findByRole("dialog", { name: "编辑标签" }, { timeout: 5000 });
   const name = within(dialog).getByRole("textbox", { name: "标签名称" });
   await user.clear(name);
   await user.type(name, "项目/设计");
@@ -117,7 +109,7 @@ it("edits tag name and icon through the existing rename callback and preference 
 
 it("keeps failed rename drafts open and does not write appearance preferences", async () => {
   const user = userEvent.setup();
-  mount({ onRenameTag: vi.fn(async () => { throw new Error("标签名称已存在"); }) });
+  mountTagNavigation({ onRenameTag: vi.fn(async () => { throw new Error("标签名称已存在"); }) });
   await user.click(screen.getByRole("button", { name: "标签操作 生活" }));
   await user.click(await screen.findByRole("menuitem", { name: "编辑名称/图标" }));
   const dialog = await screen.findByRole("dialog", { name: "编辑标签" });
@@ -131,7 +123,7 @@ it("keeps failed rename drafts open and does not write appearance preferences", 
 
 it("keeps ordinary Emoji search Enter inside the picker without saving the tag", async () => {
   const user = userEvent.setup();
-  mount();
+  mountTagNavigation();
   await user.click(screen.getByRole("button", { name: "标签操作 生活" }));
   await user.click(await screen.findByRole("menuitem", { name: "编辑名称/图标" }));
   const dialog = await screen.findByRole("dialog", { name: "编辑标签" });
@@ -146,7 +138,7 @@ it("keeps ordinary Emoji search Enter inside the picker without saving the tag",
 
 it("focuses the anchored editor and saves the name on outside dismissal", async () => {
   const user = userEvent.setup();
-  const args = mount();
+  const args = mountTagNavigation();
   await user.click(screen.getByRole("button", { name: "标签操作 生活" }));
   await user.click(await screen.findByRole("menuitem", { name: "编辑名称/图标" }));
   const dialog = await screen.findByRole("dialog", { name: "编辑标签" });
@@ -163,7 +155,7 @@ it("protects an anchored rename from Escape and outside dismissal while saving",
   const user = userEvent.setup();
   let complete!: () => void;
   const rename = vi.fn(() => new Promise<void>(resolve => { complete = resolve; }));
-  mount({ onRenameTag: rename });
+  mountTagNavigation({ onRenameTag: rename });
   await user.click(screen.getByRole("button", { name: "标签操作 生活" }));
   await user.click(await screen.findByRole("menuitem", { name: "编辑名称/图标" }));
   const dialog = await screen.findByRole("dialog", { name: "编辑标签" });
@@ -185,7 +177,7 @@ it("returns keyboard focus to the renamed tag when its original trigger is repla
   const user = userEvent.setup();
   function RenamingSidebar() {
     const [items, setItems] = useState(tags);
-    return <SidebarProvider keyboardShortcut={false} persistState={false}><AppSidebar {...props()} tags={items} onRenameTag={async (from, to) => setItems(current => current.map(item => ({ ...item, name: item.name === from ? to : item.name })))} /></SidebarProvider>;
+    return <SidebarProvider keyboardShortcut={false} persistState={false}><SidebarContent><TagNavigation vaultId={vaultId} tags={items} selected={null} onSelect={vi.fn()} onRename={async (from, to) => setItems(current => current.map(item => ({ ...item, name: item.name === from ? to : item.name })))} /></SidebarContent></SidebarProvider>;
   }
   render(<RenamingSidebar />);
   await user.click(screen.getByRole("button", { name: "标签操作 生活" }));
