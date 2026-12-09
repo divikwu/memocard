@@ -1492,10 +1492,10 @@ for (const mode of ["light", "dark"] as const) {
       const view = render(<PreviewModeProvider mode={mode}><RichMarkdownEditor value={value} notePath="notes/tab-focus.md" disabled={false} autoFocus={false} onChange={() => {}} onSave={() => {}} onError={() => {}} /><Button>正文之后</Button></PreviewModeProvider>);
       const canvas = within(view.container);
       const editor = await canvas.findByRole("textbox", { name: "笔记内容" });
+      const tiptap = (editor as HTMLElement & { editor: import("@tiptap/react").Editor }).editor;
       await waitFor(() => expect(editor.textContent).not.toBe(""));
       if (!value.startsWith("-") && !value.startsWith("1.") && !value.startsWith("|")) {
         await userEvent.click(editor);
-        const tiptap = (editor as HTMLElement & { editor: import("@tiptap/react").Editor }).editor;
         const original = tiptap.state.doc, selection = tiptap.state.selection.toJSON();
         for (const key of ["{Tab}", "{Shift>}{Tab}{/Shift}"]) {
           await userEvent.keyboard(key);
@@ -1539,16 +1539,20 @@ for (const mode of ["light", "dark"] as const) {
       } else {
         const table = value.startsWith("|");
         const target = editor.querySelector<HTMLElement>(table ? "td p" : "li:last-child p")!;
-        await userEvent.click(target);
-        if (table) editor.querySelector<HTMLElement>(".tableWrapper")!.focus();
+        if (table) {
+          await userEvent.click(target);
+          editor.querySelector<HTMLElement>(".tableWrapper")!.focus();
+        } else {
+          await userEvent.click(target, { position: { x: 4, y: target.clientHeight / 2 } });
+          await waitFor(() => expect(tiptap.state.selection.$from.parent.textContent).toBe(target.textContent));
+        }
         for (const key of ["{Tab}", "{Shift>}{Tab}{/Shift}"]) {
           await userEvent.keyboard(key);
           expect(document.activeElement).toBe(editor);
           expect(getComputedStyle(editor).outlineStyle).toBe("none");
           if (table) expect(document.getSelection()?.anchorNode?.parentElement?.closest("td")?.textContent).toBe(key === "{Tab}" ? "Cell two" : "Cell one");
-          else expect(editor.querySelector("li li") !== null).toBe(key === "{Tab}");
+          else expect(editor.querySelector("li li") !== null, value + " " + key).toBe(key === "{Tab}");
         }
-        const tiptap = (editor as HTMLElement & { editor: import("@tiptap/react").Editor }).editor;
         if (!tiptap.state.selection.empty) {
           await userEvent.keyboard("{Escape}");
           expect(tiptap.state.selection.empty).toBe(true);

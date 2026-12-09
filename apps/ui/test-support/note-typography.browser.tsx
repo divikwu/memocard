@@ -226,6 +226,8 @@ test("floating note outline reveals the current item when a long menu opens or t
   const body = Array.from({ length: 60 }, (_, index) => `## Chapter ${index + 1}\n\nThis chapter has a body paragraph.`).join("\n\n");
   const { container, scroller, findByRole, queryByRole } = await outlineFixture(body);
   const trigger = await findByRole("button", { name: "打开笔记目录" });
+  // Font swaps can move the last chapter after the initial scrollHeight is measured.
+  await document.fonts.ready;
   scroller.scrollTo({ top: scroller.scrollHeight, behavior: "instant" });
   await waitFor(() => expect(container.querySelector(".ui-note-outline-marks > span:last-child")?.hasAttribute("data-active")).toBe(true));
   const beforeOpen = scroller.scrollTop;
@@ -671,7 +673,8 @@ test("resizing image columns keeps the note scrolled away from the existing care
     await userEvent.dragAndDrop(handle, figure, { targetPosition: { x: figure.clientWidth * .6, y: figure.clientHeight / 2 } });
     expect(figure.getAttribute("data-image-columns")).not.toBe("50,50");
     expect(editor.state.selection.eq(selection)).toBe(true);
-    expect(scroller.scrollTop).toBeCloseTo(scrollTop, 0);
+    // Restoring a fractional scroll offset can round it by half a CSS pixel.
+    expect(Math.abs(scroller.scrollTop - scrollTop)).toBeLessThanOrEqual(0.5);
   } finally { restoreAssets(); }
 });
 
