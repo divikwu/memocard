@@ -1121,6 +1121,10 @@ test("image cards skip broken slides and separate pagination from opening a note
     const ui = within(view.container);
     await ui.findByText("1 / 3", {}, { timeout: 5000 });
     const gallery = ui.getByRole("group", { name:"笔记图片" });
+    expect(getComputedStyle(gallery).borderRadius).toBe(getComputedStyle(gallery.closest(".ui-note-card")!).borderRadius);
+    for (const cover of gallery.querySelectorAll(".ui-note-card-cover")) {
+      expect(getComputedStyle(cover).borderRadius).toBe("0px");
+    }
     const height = gallery.getBoundingClientRect().height;
     expect(height).toBeGreaterThan(0);
     const firstImage = ui.getByAltText("第一张");

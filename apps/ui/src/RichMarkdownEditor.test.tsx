@@ -459,6 +459,15 @@ it('keeps grouped images, ratios and captions when a gallery is edited and reope
  expect(reopened.field.querySelector('figcaption')?.textContent).toBe('新原说明');
 });
 const layoutImages = '<figure data-image-columns="40,60"><img src="../assets/a.png" alt="甲"><img src="../assets/b.png" alt="乙"><figcaption>共同说明</figcaption></figure>';
+it('inserts opening text before a gallery without changing the image row',async()=>{
+ const {editor,field}=await setup('',{value:layoutImages,autoFocus:false});
+ await waitFor(()=>expect(field.querySelectorAll('figure img')).toHaveLength(2));
+ const row=editor.state.doc.firstChild!;
+ act(()=>{editor.commands.insertContent('开头');});
+ expect(editor.state.doc.firstChild?.type.name).toBe('paragraph');
+ expect(editor.state.doc.firstChild?.textContent).toBe('开头');
+ expect(editor.state.doc.child(1).eq(row)).toBe(true);
+});
 function imagePos(editor: Editor, alt: string) {
  let found=-1;editor.state.doc.descendants((node,pos)=>{if(['image','wikiImage'].includes(node.type.name)&&node.attrs.alt===alt)found=pos;});
  if(found<0)throw new Error(`Missing image: ${alt}`);return found;
@@ -1446,7 +1455,7 @@ it('follows the hovered task from the page margin outside the editor box',async(
  const tasks:Array<{pos:number,node:HTMLElement}>=[];
  editor.state.doc.descendants((node,pos)=>{if(node.type.name==='taskItem')tasks.push({pos,node:editor.view.nodeDOM(pos) as HTMLElement});});
  tasks.forEach((task,index)=>vi.spyOn(task.node,'getBoundingClientRect').mockReturnValue(new DOMRect(64,index*50,500,40)));
- vi.spyOn(editor.view,'posAtCoords').mockImplementation(({left,top})=>left===65&&[10,110].includes(top) ? {pos:tasks[top===110?2:0].pos+2,inside:tasks[top===110?2:0].pos} : null);
+ vi.spyOn(editor.view,'posAtCoords').mockImplementation(({left,top})=>left>64&&left<564&&[10,110].includes(top) ? {pos:tasks[top===110?2:0].pos+2,inside:tasks[top===110?2:0].pos} : null);
  fireEvent.mouseMove(surface,{clientX:-80,clientY:110});
  const grip=screen.getByRole('button',{name:'内容块操作'});
  expect(grip.parentElement!.style.top).toBe('113px');

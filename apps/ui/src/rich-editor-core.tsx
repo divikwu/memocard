@@ -7,11 +7,11 @@ import { TableCell } from '@tiptap/extension-table';
 import { TaskList, TaskItem } from '@tiptap/extension-list';
 import Image, { type ImageOptions } from '@tiptap/extension-image';
 import { InlineMath, BlockMath } from '@tiptap/extension-mathematics';
-import { AllSelection, EditorState, NodeSelection, TextSelection } from '@tiptap/pm/state';
+import { AllSelection, type EditorState, NodeSelection, Selection, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { DOMSerializer, Slice } from '@tiptap/pm/model';
-import { richBlock, richBlockAt, richSectionEnd, selectedRichBlocks, richBlockMoveSources, richBlockMoveTarget, selectRichBlocks, selectRichBlockRange, extendRichBlocksTo, blockMoveTransaction, moveRichBlocks, duplicateRichBlocks, editRichStructure, type RichBlock } from './rich-blocks';
-import { BlockRangeSelection } from './rich-block-selection';
+import { richBlock, richBlockAt, selectedRichBlocks, richBlockMoveSources, richBlockMoveTarget, selectRichBlocks, selectRichBlockRange, extendRichBlocksTo, blockMoveTransaction, moveRichBlocks, duplicateRichBlocks, editRichStructure, type RichBlock } from './rich-blocks';
+import { BlockRangeSelection, initialNoteSelection } from './rich-block-selection';
 import { RichBlockHighlight, selectedRichBlockSelector } from './rich-block-highlight';
 import { framedRichBlockView, richBlockBody, richBlockBounds, wrapRichBlock } from './rich-block-frame';
 import { pastedInlineTags, RichInlineTags } from './rich-inline-tags';
@@ -32,7 +32,7 @@ import { canWrapCallout, newCallout, unwrapCallout, wrapCallout } from './rich-c
 import type { CalloutIconTarget } from './rich-callout-view';
 import { RichImageDrag, beginImageDrag, isImageDragging } from './rich-image-drag';
 import { arrangeImageRows, imageRow, isLayoutImage } from './rich-image-layout';
-import { RichNoteHistory, noteEdit, type NoteEdit } from './rich-note-history';
+import { RichNoteHistory, readNoteEdit, resetNoteHistory, seedNoteHistory, type NoteEdit } from './rich-note-history';
 
 export type RichEditorProps = {
   value: string; notePath: string; disabled: boolean; autoFocus?: boolean | 'if-visible';
@@ -380,12 +380,12 @@ return forwardRef<HTMLDivElement, RichEditorProps>(function RichMarkdownEditor(p
       },
     },
     onTransaction({ editor: e, transaction }) {
-      if (initialized.current && !transaction.getMeta('noteHistorySeed') && transaction.before.attrs.noteEdit !== e.state.doc.attrs.noteEdit) latest.current.onNoteEdit?.(noteEdit(e.state.doc), noteEdit(transaction.before));
+      const edit = readNoteEdit(transaction, e.state);
+      if (initialized.current && edit) latest.current.onNoteEdit?.(edit.next, edit.previous);
       if (transaction.scrolledIntoView) revealCaret(e);
     },
-    onUpdate({ editor: e, transaction }) {
+    onUpdate({ editor: e }) {
       if (!initialized.current) return;
-      if (transaction.before.content.eq(e.state.doc.content)) return;
       const value = source.current.serialize(e); emitted.current = value; latest.current.onChange(value);
       const selection = e.state.selection;
       const text = selection.$from.parent.textContent;
@@ -492,19 +492,21 @@ return forwardRef<HTMLDivElement, RichEditorProps>(function RichMarkdownEditor(p
     // Image node views mount React portals; create them after the current React commit.
     queueMicrotask(() => {
       if (editor.isDestroyed || initialized.current) return;
-      editor.chain().setMeta('addToHistory', false).setContent(source.current.parse(editor, latest.current.value), { emitUpdate: false }).setMeta('noteHistorySeed', true).command(({ tr }) => { tr.setDocAttribute('noteEdit', { title: latest.current.title, properties: {} }); return true; }).run();
+      editor.chain().setMeta('addToHistory', false).setContent(source.current.parse(editor, latest.current.value), { emitUpdate: false }).command(({ tr }) => {
+        tr.setSelection(initialNoteSelection(tr.doc));
+        seedNoteHistory(tr, latest.current.title);
+        return true;
+      }).run();
       initialized.current = true;
       setRevision(n => n + 1);
       const autoFocus = latest.current.autoFocus;
-      if (autoFocus !== false) {
-        const selection = editor.state.tr.setSelection(TextSelection.atStart(editor.state.doc));
+      if (autoFocus !== false && editor.state.selection instanceof TextSelection) {
         if (autoFocus === 'if-visible') {
           const { ownerDocument } = editor.view.dom;
           const { top, bottom } = editor.view.dom.getBoundingClientRect();
           if (ownerDocument.activeElement !== ownerDocument.body || top >= window.innerHeight || bottom <= 0) return;
-        } else selection.scrollIntoView();
+        } else editor.view.dispatch(editor.state.tr.scrollIntoView());
         // This already runs after React commits; a second deferred focus can steal user focus.
-        editor.view.dispatch(selection);
         editor.view.focus();
       }
     });
@@ -530,26 +532,23 @@ return forwardRef<HTMLDivElement, RichEditorProps>(function RichMarkdownEditor(p
     if (editor && props.value !== emitted.current) {
       emitted.current = props.value;
       const parsed = editor.schema.nodeFromJSON(source.current.parse(editor, props.value));
-      const doc = parsed.type.create({ ...parsed.attrs, noteEdit: { title: latest.current.title, properties: {} } }, parsed.content, parsed.marks);
-      editor.view.updateState(EditorState.create({ doc, plugins: editor.state.plugins }));
+      resetNoteHistory(editor, latest.current.title, parsed);
       // Replacing the state resets history outside Tiptap's transaction pipeline.
       // Notify subscribed menus and selection tools without changing the note.
       editor.view.dispatch(editor.state.tr.setMeta('addToHistory', false));
     }
   }, [editor, props.value]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!editor) return;
     let active: Element | null = null;
     // Undo and external replacements can rebuild widgets without moving the toolbar.
     const sync = () => {
       const element = editor.view.nodeDOM(toolbar.pos);
       const fold = element instanceof HTMLElement ? richBlockBody(element).querySelector(':scope > .rich-heading-fold-widget') : null;
-      const headingChanged = controlsRef.current?.hasAttribute('data-heading') !== (fold !== null);
-      if (fold === active && !headingChanged) return;
+      if (fold === active) return;
       active?.removeAttribute('data-block-active');
       fold?.setAttribute('data-block-active', '');
       active = fold;
-      if (headingChanged) setRevision(n => n + 1);
     };
     sync();
     editor.on('transaction', sync);
@@ -653,10 +652,15 @@ return forwardRef<HTMLDivElement, RichEditorProps>(function RichMarkdownEditor(p
         const bounds = surface.getBoundingClientRect();
         if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom || event.clientY < rect.top || event.clientY > rect.bottom) { leaveBlockControls(); return; }
       }
-      const left = rect.width ? Math.max(rect.left + 1, Math.min(event.clientX, rect.right - 1)) : event.clientX;
-      const position = editor.view.posAtCoords({ left, top: event.clientY });
+      // Project the left gutter into the content column, past nested list markers.
+      const left = event.clientX < rect.left ? rect.left + rect.width / 2 : Math.min(event.clientX, rect.right - 1);
+      const position = editor.view.posAtCoords({ left: rect.width ? left : event.clientX, top: event.clientY });
       if (!position) { leaveBlockControls(); return; }
-      positionToolbar(editor, position.pos, blockControlsActive);
+      // At a structural gap, follow the adjacent content instead of jumping to its wrapper.
+      // A direct block hit still targets the whole block for dragging.
+      const hit = editor.state.doc.resolve(position.pos);
+      const pos = hit.parent.inlineContent || hit.pos === position.inside ? hit.pos : Selection.near(hit, hit.nodeAfter ? 1 : -1).from;
+      positionToolbar(editor, pos, blockControlsActive);
       showBlockControls();
     };
     const hover = (event: MouseEvent) => {
@@ -851,7 +855,7 @@ return forwardRef<HTMLDivElement, RichEditorProps>(function RichMarkdownEditor(p
     }}
     onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as globalThis.Node | null)) { cancelAnimationFrame(frame.current); frame.current = 0; setDropTop(null); } }}
   >
-    <div ref={controlsRef} className="block-controls" data-block-hovered={blockControlsActive || undefined} data-follow={blockControlsActive && toolbar.follow || undefined} data-heading={richBlockAt(editor, toolbar.pos)?.node.type.name === 'heading' && richSectionEnd(editor.state.doc, toolbar.pos) > toolbar.pos + editor.state.doc.nodeAt(toolbar.pos)!.nodeSize || undefined} style={{ top: toolbar.top, '--editor-block-left': toolbar.blockLeft == null ? undefined : `${toolbar.blockLeft}px` } as CSSProperties}>
+    <div ref={controlsRef} className="block-controls" data-block-hovered={blockControlsActive || undefined} data-follow={blockControlsActive && toolbar.follow || undefined} style={{ top: toolbar.top, '--editor-block-left': toolbar.blockLeft == null ? undefined : `${toolbar.blockLeft}px` } as CSSProperties}>
       <button ref={gripRef} type="button" aria-label="内容块操作" disabled={props.disabled} draggable={!props.disabled} aria-haspopup="menu" aria-expanded={menu === 'block'} onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); openBlockMenu(); } }} onDragStart={event => {
         if (editor.view.composing) { event.preventDefault(); return; }
         const selected = selectedRichBlocks(editor, toolbar.pos), row = isLayoutImage(editor.state.doc.nodeAt(toolbar.pos)) ? imageRow(editor, toolbar.pos) : null;

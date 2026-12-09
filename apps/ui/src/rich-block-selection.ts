@@ -1,6 +1,13 @@
 import { NodeSelection, Selection, type SelectionBookmark } from '@tiptap/pm/state';
+import { GapCursor } from '@tiptap/pm/gapcursor';
 import type { Node, ResolvedPos } from '@tiptap/pm/model';
 import type { Mappable } from '@tiptap/pm/transform';
+
+export function initialNoteSelection(doc: Node): Selection {
+  const start = Selection.atStart(doc);
+  // Keep the insertion point outside a leading image or gallery when opening a note.
+  return start instanceof NodeSelection ? new GapCursor(doc.resolve(0)) : start;
+}
 
 // A closed range of sibling blocks. Positions live in the editor transaction,
 // so undo, clipboard slices and document changes share one selection model.

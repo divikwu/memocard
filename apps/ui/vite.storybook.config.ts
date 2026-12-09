@@ -12,6 +12,7 @@ export default defineConfig({
   cacheDir: fileURLToPath(new URL("./node_modules/.vite-ui", import.meta.url)),
   resolve: { alias: { "@ui": path.join(uiRoot, "ui"), "@": path.join(uiRoot, "src") } },
   optimizeDeps: { include: [
+    "@tiptap/pm/gapcursor",
     "@tanstack/react-virtual", "react-markdown", "rehype-katex", "rehype-raw", "rehype-sanitize", "remark-gfm", "remark-math",
     ...[
       "Agreement01", "AlarmClock", "Album01", "Apple01", "Archive02", "ArrowDown02", "ArrowUp02",

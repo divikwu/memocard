@@ -1,30 +1,65 @@
 import { Extension, type Editor } from '@tiptap/react';
-import { EditorState } from '@tiptap/pm/state';
+import { EditorState, Plugin, PluginKey, type Transaction } from '@tiptap/pm/state';
 import { closeHistory } from '@tiptap/pm/history';
-import type { Node } from '@tiptap/pm/model';
+import type { Node, Schema } from '@tiptap/pm/model';
+import { Step, StepResult } from '@tiptap/pm/transform';
 import type { PropertyChange } from '@memocard/contracts';
 import { editRichStructure } from './rich-blocks';
+import { initialNoteSelection } from './rich-block-selection';
 
 export type NoteEdit = { title?: string; properties: Record<string, PropertyChange> };
-export const noteEdit = (doc: Node): NoteEdit => doc.attrs.noteEdit ?? { properties: {} };
+const noteHistory = new PluginKey<NoteEdit>('noteHistory');
+
+// A title or property edit belongs in the same undo stack as typing, but must
+// leave the body document intact so ProseMirror keeps its mounted node views.
+class NoteEditStep extends Step {
+  constructor(readonly before: NoteEdit, readonly after: NoteEdit) { super(); }
+  apply(doc: Node) { return StepResult.ok(doc); }
+  invert() { return new NoteEditStep(this.after, this.before); }
+  map() { return this; }
+  toJSON() { return { stepType: 'memocardNoteEdit', before: this.before, after: this.after }; }
+  static fromJSON(_schema: Schema, json: { before: NoteEdit; after: NoteEdit }) {
+    return new NoteEditStep(json.before, json.after);
+  }
+}
+Step.jsonID('memocardNoteEdit', NoteEditStep);
+
+export function seedNoteHistory(tr: Transaction, title?: string) {
+  return tr.setMeta(noteHistory, { title, properties: {} });
+}
+
 export const RichNoteHistory = Extension.create({
   name: 'noteHistory',
-  addGlobalAttributes: () => [{ types: ['doc'], attributes: { noteEdit: { default: null, rendered: false } } }],
+  addProseMirrorPlugins: () => [new Plugin<NoteEdit>({
+    key: noteHistory,
+    state: {
+      init: () => ({ properties: {} }),
+      apply(tr, current) {
+        for (const step of tr.steps) if (step instanceof NoteEditStep) current = step.after;
+        return tr.getMeta(noteHistory) ?? current;
+      },
+    },
+  })],
 });
 
-let composition = -1;
-const titleGroups = new WeakMap<Editor, { doc: Node; time: number; composition: number }>();
+export function readNoteEdit(tr: Transaction, state: EditorState) {
+  // A grouped undo can apply several title steps in one transaction.
+  const first = tr.steps.find(step => step instanceof NoteEditStep);
+  if (first) return { previous: first.before, next: noteHistory.getState(state)! };
+}
+
+const titleGroups = new WeakMap<Editor, { doc: Node; edit: NoteEdit; time: number }>();
 
 export function changeNoteTitle(editor: Editor, title: string) {
   if (!editor.isEditable || editor.view.composing) return;
-  const before = noteEdit(editor.state.doc);
+  const before = noteHistory.getState(editor.state)!;
   if (before.title === title) return;
-  const previous = titleGroups.get(editor), time = Date.now();
-  const grouped = previous && previous.doc === editor.state.doc && time - previous.time < 500;
-  if (!grouped) editor.view.dispatch(closeHistory(editor.state.tr));
-  const group = grouped ? previous.composition : composition--;
-  editor.view.dispatch(editor.state.tr.setDocAttribute('noteEdit', { ...before, title }).setMeta('composition', group));
-  titleGroups.set(editor, { doc: editor.state.doc, time, composition: group });
+  const previous = titleGroups.get(editor), tr = editor.state.tr;
+  if (previous?.doc !== tr.doc || previous.edit !== before || tr.time - previous.time >= 500) closeHistory(tr);
+  const after = { ...before, title };
+  // Title steps have no document ranges. A shared composition groups adjacent keystrokes.
+  editor.view.dispatch(tr.step(new NoteEditStep(before, after)).setMeta('composition', -1));
+  titleGroups.set(editor, { doc: tr.doc, edit: after, time: tr.time });
 }
 
 export function endNoteTyping(editor: Editor) {
@@ -34,24 +69,18 @@ export function endNoteTyping(editor: Editor) {
 
 export function changeNoteProperty(editor: Editor, change: PropertyChange, previous: PropertyChange) {
   if (!editor.isEditable || editor.view.composing) return false;
-  const before = noteEdit(editor.state.doc);
+  const current = noteHistory.getState(editor.state)!;
   if (JSON.stringify(previous.value) === JSON.stringify(change.value)) return false;
-  // Seed only the first value, outside history; later undo restores this exact baseline.
-  if (!Object.hasOwn(before.properties, change.name)) {
-    editor.view.dispatch(editor.state.tr.setDocAttribute('noteEdit', {
-      ...before, properties: { ...before.properties, [change.name]: previous },
-    }).setMeta('addToHistory', false).setMeta('noteHistorySeed', true));
-  }
-  editRichStructure(editor, () => editor.view.dispatch(editor.state.tr.setDocAttribute('noteEdit', {
-    ...noteEdit(editor.state.doc), properties: { ...noteEdit(editor.state.doc).properties, [change.name]: change },
-  })));
+  const before = { ...current, properties: { ...current.properties, [change.name]: previous } };
+  const after = { ...current, properties: { ...current.properties, [change.name]: change } };
+  editRichStructure(editor, () => editor.view.dispatch(editor.state.tr.step(new NoteEditStep(before, after))));
   return true;
 }
 
 // A reload, copy, or library schema operation establishes a new page history boundary.
-export function resetNoteHistory(editor: Editor, title?: string) {
+export function resetNoteHistory(editor: Editor, title?: string, replacement?: Node) {
   titleGroups.delete(editor);
   const { doc, selection, plugins } = editor.state;
-  const next = doc.type.create({ ...doc.attrs, noteEdit: { title, properties: {} } }, doc.content, doc.marks);
-  editor.view.updateState(EditorState.create({ doc: next, selection: selection.map(next, editor.state.tr.mapping), plugins }));
+  const state = EditorState.create({ doc: replacement ?? doc, selection: replacement ? initialNoteSelection(replacement) : selection, plugins });
+  editor.view.updateState(state.apply(seedNoteHistory(state.tr, title)));
 }
