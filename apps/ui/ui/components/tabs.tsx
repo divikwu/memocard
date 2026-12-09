@@ -66,6 +66,14 @@ const tabsTriggerStyles = cn(
 
 const tabsPillTriggerStyles = cn(tabsTriggerStyles, "min-w-12 flex-none [--focus-outline-offset:calc(var(--focus-outline-width)*-1)] aria-[current=page]:bg-tab-active aria-[current=page]:text-primary aria-[current=page]:border-tab-active-border");
 
+function SegmentedControl({ className, ...props }: React.ComponentProps<"div">) {
+  return <div role="group" data-variant="default" {...props} className={cn(tabsListVariants(), "[&>button]:transition-[color,translate]", className)} />
+}
+
+function SegmentedControlButton({ className, ...props }: React.ComponentProps<typeof Button>) {
+  return <Button type="button" variant="ghost" {...props} className={cnState(className, tabsTriggerStyles)} />
+}
+
 function TabsTrigger({ className, render, ...props }: React.ComponentProps<typeof TabsTab>) {
   return (
     <TabsTab
@@ -93,4 +101,4 @@ function TabsContent({ className, ...props }: React.ComponentProps<typeof TabsPa
   )
 }
 
-export { Tabs, TabsList, TabsTrigger, TabsPillTrigger, TabsContent, tabsListVariants, tabsPillTriggerStyles, tabsTriggerStyles }
+export { Tabs, TabsList, TabsTrigger, TabsPillTrigger, TabsContent, SegmentedControl, SegmentedControlButton, tabsListVariants, tabsPillTriggerStyles, tabsTriggerStyles }

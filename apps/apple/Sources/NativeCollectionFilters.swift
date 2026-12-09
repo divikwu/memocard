@@ -30,7 +30,7 @@ struct IOSGroupedSheet<Content: View>: View {
     var body: some View {
         Group {
             if let title {
-                NavigationStack {
+                IOSSheetNavigationStack {
                     content
                         .navigationTitle(title)
                         .navigationBarTitleDisplayMode(.inline)
@@ -311,7 +311,7 @@ private struct AppliedCollectionFilters: View {
                                 .frame(minHeight: tagHeight)
                             NativeTagFlow(spacing: IOSTypography.tagHorizontalSpacing, verticalSpacing: tagVerticalSpacing) {
                                 ForEach(values) { item in
-                                    PropertyPill(value: item.title, color: item.color)
+                                    PropertyPill(action: item, color: item.color)
                                 }
                             }
                         }
@@ -413,14 +413,8 @@ private struct CollectionFilterGlyph: View {
     let item: NativeAction
 
     var body: some View {
-        Group {
-            if let emoji = item.emoji { Text(emoji).font(.subheadline) }
-            else {
-                NativeSidebarIcon(symbol: item.icon == "hash" ? "hash" : "tag-" + (item.icon ?? "tag"), size: 16)
-            }
-        }
-        .foregroundStyle(item.color.map(IOSAppearance.tagColor) ?? theme.secondaryIcon)
-        .accessibilityHidden(true)
+        IOSTagIcon(action: item, color: item.color.map(IOSAppearance.tagColor) ?? theme.secondaryIcon, size: 16)
+            .font(.subheadline).accessibilityHidden(true)
     }
 }
 #endif

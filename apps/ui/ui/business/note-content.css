@@ -65,6 +65,9 @@
 .note-captioned-image, .note-image-caption { display: block; }
 .note-image-caption { width: 100%; overflow-wrap: anywhere; }
 .ui-note-image { display: block; width: fit-content; max-width: 100%; height: auto; padding: 0; border: 0; border-radius: var(--note-block-radius, var(--radius-element)); background: transparent; white-space: normal; }
+.ui-note-image:has(.note-live-badge) { position: relative; }
+.note-live-badge { position: absolute; top: 8px; left: 8px; padding: 3px 8px; border-radius: 999px; color: white; background: rgb(0 0 0 / 60%); font-size: var(--font-size-xs); }
+.note-live-status { position: absolute; bottom: 8%; display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: var(--radius-element); background: var(--color-background-card); }
 .ui-note-image:hover { background: transparent; }
 .ui-note-image img { display: block; max-width: 100%; height: auto; margin: 0; border-radius: inherit; }
 .note-image-message { display: block; padding: calc(var(--spacing-1) * 3); color: var(--color-text-secondary); font-size: var(--font-size-sm); }

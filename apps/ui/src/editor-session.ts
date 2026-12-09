@@ -100,6 +100,23 @@ export class EditorSession {
       await this.drain(true);
     });
   }
+  setCreatedAt(createdAt: string): Promise<void> {
+    return this.enqueue(async () => {
+      await this.drain();
+      const {id, baseHash, vaultBinding} = this.current;
+      if (!baseHash) throw new Error('请先保存笔记。');
+      let saved:PropertyUpdateResult;
+      try {
+        saved = await this.transport<PropertyUpdateResult>('setNoteCreatedAt', {id,baseHash,createdAt,vaultBinding,deferWhileIndexing:true});
+      } catch (error) {
+        if (conflictError(error)) this.failed(error);
+        throw error;
+      }
+      this.current = {...this.current,baseHash:saved.contentHash};
+      if (!this.disposed) this.committed(saved);
+      this.emit();
+    });
+  }
   private async saveBody(): Promise<void> {
     if (!this.bodyDirty) return;
     const snapshot = { ...this.current };

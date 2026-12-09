@@ -63,6 +63,7 @@
 | `apps/ui/ui/business/DatePropertyPicker.tsx` | 按需日期编辑器适配 | 日历与控件一次加载，保留日期校验及本地输入 | property / overlay / state | `apps/ui/ui/business/NoteProperties.test.tsx` | 随属性弹层维护；真机软键盘另验 |
 | `apps/ui/ui/business/TagPropertyEditor.tsx` | 按需标签编辑器适配 | 标签选择、虚拟列表与菜单；局部等待不重建编辑器 | property / overlay / state | `apps/ui/test-support/ui-quality.browser.tsx` | 随属性弹层维护；真实设备另验 |
 | `apps/ui/ui/business/NoteMedia.tsx` | 共享正文媒体呈现 | 本库图片、查看器与 Mermaid；不引入 Markdown 解析管线 | content / overlay / media | `apps/ui/ui/business/NoteImage.test.tsx` | `apps/ui/ui/business/MermaidRendering.test.tsx`；真实文件与设备另验 |
+| `apps/ui/ui/business/NoteMediaViewer.tsx` | 笔记媒体全屏预览 | 查看原图、播放实况照片及放大 Mermaid 图表 | overlay / media | `apps/ui/ui/business/MermaidContent.test.tsx` | `scripts/test-default-ui.mjs` 验证实况播放与重试 |
 | `apps/ui/ui/business/NoteMarkdown.tsx` | 按需正文渲染 | 共享清洗管线、本库链接、表格和数学；媒体由 NoteMedia 复用 | typeset / content / overlay | `apps/ui/ui/business/note-content.test.tsx`；`apps/ui/ui/business/NoteImage.test.tsx`；`apps/ui/ui/business/MermaidRendering.test.tsx` | 真实文件路径、超大图和全部图表语法另验 |
 | `apps/ui/ui/business/NotePreview.tsx` | 当前笔记摘要 | 安全正文预览、标签独立选择、溢出省略 | editor / preview / type | `apps/ui/ui/business/NoteCollection.recipe.test.tsx`；`apps/ui/ui/stories/business-note-preview.stories.tsx` | 长文、辅助技术与全部嵌套内容未全覆盖 |
 | `apps/ui/ui/business/NoteProperties.tsx` | 当前属性适配 | 字段、排序、可见性、类型转换、命名、只读、日期/图片/标签与错误 | property / state / destructive | `apps/ui/ui/business/NoteProperties.test.tsx`；`apps/ui/ui/stories/business-note-properties.stories.tsx` | 全部类型转换、时区和系统picker矩阵另验 |

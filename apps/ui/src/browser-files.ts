@@ -1,4 +1,4 @@
-import { contentTypePropertyKey } from '@memocard/contracts';
+import { contentTypePropertyKey, creationTimePropertyKey } from '@memocard/contracts';
 import { inlineTags, propertyTags } from './inline-tags';
 export { inlineTags } from './inline-tags';
 import type { Note } from "@memocard/contracts";
@@ -9,7 +9,7 @@ export { BrowserVaultError, canonicalId, fileAt, fileError, parseDate, readBytes
 export type { BrowserWritable, BrowserFileHandle, BrowserDirectoryHandle, BrowserPicker } from "./browser-file-io";
 
 
-export type ParsedBrowserNote = { note: Note; frontmatter: Document; source?: string; header?: string };
+export type ParsedBrowserNote = { note: Note; identityCreatedAt: string; frontmatter: Document; source?: string; header?: string };
 
 const headerOpening = /^(?:\uFEFF)?---\r?\n/;
 const legacyTitleLine = /^# memocard:title=([^\r\n]*)\r?\n/;
@@ -87,7 +87,7 @@ export async function parseBrowserNote(bytes: Uint8Array, relativePath: string, 
   const deletedNode = doc.get("deletedAt", true);
   const deletedAt = deletedNode === undefined || (isScalar(deletedNode) && deletedNode.value === null) ? undefined : scalar("deletedAt");
   if (deletedAt !== undefined) parseDate(deletedAt);
-  return { frontmatter: doc, header, note: {
+  return { frontmatter: doc, header, identityCreatedAt: createdAt, note: {
     ...contentTypeProperty(doc), id, title, createdAt, updatedAt, tags, ...(deletedAt !== undefined ? { deletedAt } : {}),
     body, contentHash: await sha256(bytes), relativePath,
     sourceUrl: `memocard://note/${id}?vault=${vaultId}`,
@@ -121,10 +121,16 @@ export async function parseObsidianNote(bytes: Uint8Array, path: string, vaultId
   const header = match?.[0] ?? (source.startsWith("\uFEFF") ? "\uFEFF" : "");
   const doc = match ? parseDocument(match[1], { uniqueKeys: true }) : new Document({});
   if (doc.errors.length || (doc.contents !== null && !isMap(doc.contents))) throw new BrowserVaultError("INVALID_FRONTMATTER", "无法安全读取 YAML 属性。");
+  let createdAt = identity.createdAt;
+  const override = doc.get(creationTimePropertyKey);
+  if (typeof override === "string") {
+    try { parseDate(override); createdAt = override; }
+    catch { /* An unrecognized value in an imported vault is not a creation timestamp. */ }
+  }
   const { title, body } = noteContent(path, header, source.slice(header.length));
-  return { source, header, frontmatter: doc, note: {
+  return { source, header, frontmatter: doc, identityCreatedAt: identity.createdAt, note: {
     ...contentTypeProperty(doc), id: identity.id, title, body, tags: [...new Set([...documentTags(doc), ...inlineTags(body)])],
-    createdAt: identity.createdAt, updatedAt: new Date(modified || 0).toISOString(),
+    createdAt, updatedAt: new Date(modified || 0).toISOString(),
     contentHash: await sha256(bytes), relativePath: path, sourceUrl: `memocard://note/${identity.id}?vault=${vaultId}`,
   } };
 }

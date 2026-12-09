@@ -1,6 +1,22 @@
 import CoreText
 import SwiftUI
 
+struct IOSSoftTopScrollEdge: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.scrollEdgeEffectStyle(.soft, for: .top)
+        } else { content }
+    }
+}
+
+struct IOSSheetNavigationStack<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        NavigationStack { content.modifier(IOSSoftTopScrollEdge()) }
+    }
+}
+
 extension UIScrollView {
     func hideScrollIndicators() {
         showsVerticalScrollIndicator = false
@@ -417,8 +433,8 @@ extension NativeHost {
     }
 }
 
-private func noteDate(_ value: String) -> Date? {
-    (try? Date(value, strategy: .iso8601.time(includingFractionalSeconds: true))) ?? (try? Date(value, strategy: .iso8601))
+func noteDate(_ value: String) -> Date? {
+    (try? Date(value, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) ?? (try? Date(value, strategy: .iso8601))
 }
 
 func libraryDate(_ value: String) -> String {

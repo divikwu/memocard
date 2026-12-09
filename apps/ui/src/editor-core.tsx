@@ -145,6 +145,12 @@ return function Editor({ initial, initialNote, recentNote, capabilities, pending
       }
     }
   }
+  async function setCreatedAt(value:string) {
+    if (busy.current) throw new Error('请等待当前修改保存。');
+    busy.current = true; setWorking(true);
+    try { await session.setCreatedAt(value); }
+    finally { busy.current = false; setWorking(false); }
+  }
   async function applyProperty(change: PropertyChange, previous?: PropertyChange) {
     if (busy.current || !capabilities.has('updateNoteProperty')) throw new Error('暂时无法编辑属性。');
     const contentType = change.name === contentTypePropertyKey;
@@ -299,7 +305,7 @@ return function Editor({ initial, initialNote, recentNote, capabilities, pending
       {pendingLink && <PageNotice tone="info" title="有待打开的笔记">完成当前记录后，将打开收到的笔记链接。</PageNotice>}
       {heading}
       {showSaveStatus && <div className="mobile-save-status" role="status" aria-live="polite" aria-atomic="true">{saveStatus}</div>}
-    </>} pendingChanges={session.current.pendingProperties} savedProperties={propertyData} vaultBinding={session.current.vaultBinding} iconAccess={capabilities.has('getPropertyIcons') && capabilities.has('setPropertyIcon')} layoutConnection={vaultId ? {vaultId,read:capabilities.has('getPropertyLayout'),write:capabilities.has('setPropertyLayout')} : undefined} onChangeTag={changeTag} note={metadata} tags={tags} inheritedTags={session.current.inheritedTags} relativePath={relativePath} canRead={capabilities.has('getNoteProperties')} canEdit={canSave && capabilities.has('updateNoteProperty')} busy={working} onApply={applyProperty} onApplyValue={applyProperty} onLocateTag={tag => {
+    </>} pendingChanges={session.current.pendingProperties} savedProperties={propertyData} vaultBinding={session.current.vaultBinding} iconAccess={capabilities.has('getPropertyIcons') && capabilities.has('setPropertyIcon')} layoutConnection={vaultId ? {vaultId,read:capabilities.has('getPropertyLayout'),write:capabilities.has('setPropertyLayout')} : undefined} onChangeTag={changeTag} note={metadata} tags={tags} inheritedTags={session.current.inheritedTags} relativePath={relativePath} canRead={capabilities.has('getNoteProperties')} canEdit={canSave && capabilities.has('updateNoteProperty')} busy={working} onApply={applyProperty} onApplyValue={applyProperty} onSetCreatedAt={canSave && capabilities.has('setNoteCreatedAt') ? setCreatedAt : undefined} onLocateTag={tag => {
       const target = Array.from(field.current?.querySelectorAll('.rich-inline-tag') ?? []).find(element => element.getAttribute('data-tag') === encodeURIComponent(tag));
       if (!target) return;
       field.current?.focus();

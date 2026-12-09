@@ -265,7 +265,6 @@
       "step": "1.5",
       "value": "1.5",
       "consumers": [
-        "apps/ui/ui/business/TagsPage.tsx",
         "apps/ui/ui/components/breadcrumb.tsx",
         "apps/ui/ui/components/button.tsx",
         "apps/ui/ui/components/calendar.tsx",
@@ -283,12 +282,12 @@
       "consumers": [
         "apps/ui/src/ImagePropertyEditor.core.tsx",
         "apps/ui/src/NoteProperties.core.tsx",
+        "apps/ui/ui/business/DatePropertyPicker.tsx",
         "apps/ui/ui/business/NoteCollectionFilterChips.tsx",
         "apps/ui/ui/business/NoteCollectionFilterDrawer.tsx",
         "apps/ui/ui/business/NoteSearchDialog.tsx",
         "apps/ui/ui/business/PropertyIconPicker.tsx",
         "apps/ui/ui/business/TagsLoading.tsx",
-        "apps/ui/ui/business/TagsPage.tsx",
         "apps/ui/ui/business/sidebar.tsx",
         "apps/ui/ui/components/dialog.tsx",
         "apps/ui/ui/components/drawer.tsx",
@@ -320,6 +319,7 @@
       "step": "3",
       "value": "3",
       "consumers": [
+        "apps/ui/ui/business/DatePropertyPicker.tsx",
         "apps/ui/ui/business/NoteCollectionFilterDrawer.tsx",
         "apps/ui/ui/business/NoteSearchDialog.tsx",
         "apps/ui/ui/components/tabs.tsx"

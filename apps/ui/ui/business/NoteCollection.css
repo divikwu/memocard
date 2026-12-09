@@ -100,7 +100,7 @@
 .ui-note-cover-slot:has(> :not([data-text-cover])) + .ui-note-card-text { padding: 0; }
 .ui-note-cover-slot:has(> :not([data-text-cover])) + .ui-note-card-text .ui-note-open { position: absolute; inset: 0; max-height: none; }
 .ui-note-cover-slot:has(> :not([data-text-cover])) + .ui-note-card-text .ui-note-open > span { display: none; }
-.ui-note-card-cover { position: relative; overflow: hidden; border-radius: var(--radius-card); background: var(--color-background-muted); }
+.ui-note-card-cover { position: relative; overflow: hidden; border-radius: var(--radius-card); background: var(--color-background-card); }
 .ui-note-preview-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--font-size-sm); line-height: var(--text-body-leading); }
 .ui-note-tags { display: flex; align-items: center; gap: calc(var(--spacing-1) * 2); min-width: 0; }
 .ui-note-card .ui-note-tags .ui-note-tag { position: relative; z-index: 1; flex-shrink: 1; min-width: 0; max-width: 100%; height: calc(var(--spacing-1) * 5); min-height: calc(var(--spacing-1) * 5); padding: 0 calc(var(--spacing-1) * 1.5); border: 0; border-radius: var(--radius-full); background: var(--tag-bg, var(--tag-default-bg, transparent)); color: var(--tag-fg, var(--tag-default-fg)); font-size: var(--font-size-sm); font-weight: var(--font-weight-normal); line-height: var(--text-body-leading); }

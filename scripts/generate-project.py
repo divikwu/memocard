@@ -66,7 +66,7 @@ def configs(name, target=None):
     return add(name+'configlist','XCConfigurationList',buildConfigurations=configs,defaultConfigurationIsVisible='0',defaultConfigurationName='Release')
 
 ios_names=['MemoCardApp.swift','VaultPresenter.swift','NativeChrome.swift','NativeSettingsPage.swift','NativeCollectionFilters.swift','NativeSurfaceState.swift','NativeSidebar.swift','NativeDesignedPanel.swift','NativeSurfacePreview.swift','DesignTokens.generated.swift','SidebarPreviewPalette.generated.swift',
-    'IOSNoteBlocks.swift','IOSNoteQuote.swift','IOSNoteTable.swift','IOSDetailTable.swift','IOSInlineFormatting.swift','IOSFormatToolbar.swift','IOSBodyCommands.swift','IOSBlockEditor.swift','IOSBlockText.swift','IOSMarkdown.swift','IOSVault.swift','IOSWorkspace.swift','IOSPanels.swift','IOSCaptureTagInput.swift','IOSLibraryViews.swift','IOSLibraryCollection.swift','IOSEditor.swift','IOSProperties.swift','IOSPropertyOptions.swift','IOSTags.swift','IOSAppearance.swift']
+    'IOSNoteBlocks.swift','IOSNoteQuote.swift','IOSNoteTable.swift','IOSDetailTable.swift','IOSInlineFormatting.swift','IOSFormatToolbar.swift','IOSBodyCommands.swift','IOSBlockEditor.swift','IOSBlockText.swift','IOSMarkdown.swift','IOSLivePhoto.swift','IOSVault.swift','IOSWorkspace.swift','IOSPanels.swift','IOSCaptureTagInput.swift','IOSLibraryViews.swift','IOSLibraryCollection.swift','IOSEditor.swift','IOSProperties.swift','IOSPropertyOptions.swift','IOSTags.swift','IOSPropertyIconCatalog.generated.swift','IOSEmojiCatalog.swift','IOSAppearance.swift']
 service_shared_names=['LocalReadServer.swift','MCPAuthorization.swift']
 source_refs={n:add('src'+n,'PBXFileReference',lastKnownFileType='sourcecode.swift',path=n,sourceTree='<group>') for n in ios_names+service_shared_names}
 sources=add('Sources','PBXGroup',path='Sources',sourceTree='<group>',children=list(source_refs.values()))
@@ -77,6 +77,8 @@ service_name_refs=[add('ServiceName'+language,'PBXFileReference',lastKnownFileTy
 service_names_resource=add('ServiceNames','PBXVariantGroup',name='InfoPlist.strings',sourceTree='<group>',children=service_name_refs)
 web=add('Web','PBXFileReference',lastKnownFileType='folder',path='Resources/Web',sourceTree='<group>')
 note_fonts=add('NoteFonts','PBXFileReference',lastKnownFileType='folder',path='Resources/NoteFonts',sourceTree='<group>')
+emoji_catalog=add('EmojiCatalog','PBXFileReference',lastKnownFileType='text.json',path='../ui/src/lib/emoji-zh.json',sourceTree='<group>')
+emoji_license=add('EmojiLicense','PBXFileReference',lastKnownFileType='text',path='../../docs/ui-reference/emoji-data-LICENSE',sourceTree='<group>')
 assets=add('Assets','PBXFileReference',lastKnownFileType='folder.assetcatalog',path='Resources/Assets.xcassets',sourceTree='<group>')
 package=add('core-package','XCLocalSwiftPackageReference',relativePath='../../packages/native-core')
 local_service_package=add('local-service-package','XCLocalSwiftPackageReference',relativePath='../../packages/local-service')
@@ -92,7 +94,7 @@ for name,reference in editor_packages.items():
     product_dependency=add(name+'-product','XCSwiftPackageProductDependency',package=reference,productName=name)
     ios_dependencies.append(product_dependency)
     ios_links.append(add(name+'-link','PBXBuildFile',productRef=product_dependency))
-ios_phases=[add('iOSsources','PBXSourcesBuildPhase',buildActionMask='2147483647',files=ios_builds,runOnlyForDeploymentPostprocessing='0'),add('iOSframeworks','PBXFrameworksBuildPhase',buildActionMask='2147483647',files=ios_links,runOnlyForDeploymentPostprocessing='0'),add('iOSresources','PBXResourcesBuildPhase',buildActionMask='2147483647',files=[add('iOSFontsBuild','PBXBuildFile',fileRef=note_fonts),add('iOSassetsbuild','PBXBuildFile',fileRef=assets)],runOnlyForDeploymentPostprocessing='0')]
+ios_phases=[add('iOSsources','PBXSourcesBuildPhase',buildActionMask='2147483647',files=ios_builds,runOnlyForDeploymentPostprocessing='0'),add('iOSframeworks','PBXFrameworksBuildPhase',buildActionMask='2147483647',files=ios_links,runOnlyForDeploymentPostprocessing='0'),add('iOSresources','PBXResourcesBuildPhase',buildActionMask='2147483647',files=[add('iOSFontsBuild','PBXBuildFile',fileRef=note_fonts),add('iOSassetsbuild','PBXBuildFile',fileRef=assets),add('iOSEmojiCatalog','PBXBuildFile',fileRef=emoji_catalog),add('iOSEmojiLicense','PBXBuildFile',fileRef=emoji_license)],runOnlyForDeploymentPostprocessing='0')]
 ios_target=add('targetiOS','PBXNativeTarget',name='MemoCardiOS',productName='MemoCard',productType='com.apple.product-type.application',productReference=ios_product,buildConfigurationList=configs('iOS','iOS'),buildPhases=ios_phases,buildRules=[],dependencies=[],packageProductDependencies=ios_dependencies)
 product_refs=[ios_product]; targets=[ios_target]
 service_product=add('Serviceproduct','PBXFileReference',explicitFileType='wrapper.application',path='MemoCardService.app',sourceTree='BUILT_PRODUCTS_DIR'); product_refs.append(service_product)
@@ -114,7 +116,7 @@ test_dependency=add('iOSUITestDependency','PBXTargetDependency',target=ios_targe
 test_phases=[add('iOSUITestSources','PBXSourcesBuildPhase',buildActionMask='2147483647',files=[add('iOSUITestBuild','PBXBuildFile',fileRef=test_source)],runOnlyForDeploymentPostprocessing='0'),add('iOSUITestFrameworks','PBXFrameworksBuildPhase',buildActionMask='2147483647',files=[],runOnlyForDeploymentPostprocessing='0')]
 test_target=add('targetiOSUITests','PBXNativeTarget',name='MemoCardiOSUITests',productName='MemoCardiOSUITests',productType='com.apple.product-type.bundle.ui-testing',productReference=test_product,buildConfigurationList=test_configs,buildPhases=test_phases,buildRules=[],dependencies=[test_dependency]); targets.append(test_target)
 products=add('Products','PBXGroup',name='Products',sourceTree='<group>',children=product_refs)
-main=add('Main','PBXGroup',sourceTree='<group>',children=[sources,service_sources,service_names_resource,test_group,web,assets,note_fonts,products])
+main=add('Main','PBXGroup',sourceTree='<group>',children=[sources,service_sources,service_names_resource,test_group,web,assets,note_fonts,emoji_catalog,emoji_license,products])
 project=add('project','PBXProject',attributes={'BuildIndependentTargetsInParallel':'YES','LastUpgradeCheck':'2710'},buildConfigurationList=configs('project'),compatibilityVersion='Xcode 14.0',developmentRegion='zh-Hans',hasScannedForEncodings='0',knownRegions=['zh-Hans','en','Base'],mainGroup=main,productRefGroup=products,projectDirPath='',projectRoot='',targets=targets,packageReferences=[package,local_service_package,*editor_packages.values()])
 def serialize(v,level=0):
     pad='\t'*level

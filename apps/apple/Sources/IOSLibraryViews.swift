@@ -14,13 +14,13 @@ private struct IOSTagNotesHeading: View {
     @ObservedObject var host: NativeHost
     let tag: String
     let iconBackgroundSize: CGFloat
-    let chooseIcon: () -> Void
+    let editTag: () -> Void
     @ScaledMetric(relativeTo: .title2) private var titleSize: CGFloat = 24
 
     var body: some View {
         let color = host.tagColors[tag]
         HStack(spacing: 0) {
-            Button(action: chooseIcon) {
+            Button(action: editTag) {
                 IOSTagIcon(action: host.tagAction(tag),
                            color: color.map { IOSAppearance.tagColor($0) } ?? host.appearance.secondaryIcon,
                            size: titleSize)
@@ -32,7 +32,7 @@ private struct IOSTagNotesHeading: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("更换标签图标")
+            .accessibilityLabel("编辑标签")
             .accessibilityValue(TagGlyphPicker.name(for: host.preferences.icons[tag] ?? ""))
             Text(tag).lineLimit(1)
                 .font(Font(IOSTypography.noteFont(host.appearance["headingFont"], size: titleSize, bold: true)))
@@ -52,8 +52,8 @@ struct IOSLibraryView: View {
     static let twoColumnSpacing: CGFloat = 6
     @ObservedObject var host: NativeHost
     let noteTransition: Namespace.ID
-    var showsTagNotes = false
-    @State private var choosingTagIcon = false
+    var editTag: ((String) -> Void)?
+    private var showsTagNotes: Bool { editTag != nil }
     @ScaledMetric(relativeTo: .subheadline) private var contentTypeTabHeight: CGFloat = 40
     @ScaledMetric(relativeTo: .title2) private var tagIconBackgroundSize: CGFloat = 40
 
@@ -84,27 +84,6 @@ struct IOSLibraryView: View {
             }
         }
         .tint(host.appearance.tint)
-        .sheet(isPresented: $choosingTagIcon) {
-            if let tag = host.directoryTag {
-                IOSGroupedSheet(appearance: host.appearance, title: nil) {
-                    NavigationStack {
-                        TagGlyphPicker(appearance: host.appearance, value: Binding(
-                            get: { host.preferences.icons[tag] ?? "" },
-                            set: { glyph in
-                                host.run {
-                                    try await host.changePreferences { $0.icons[tag] = glyph.isEmpty ? nil : glyph }
-                                }
-                            }), group: false, color: host.tagColors[tag] ?? "default")
-                            .toolbar {
-                                ToolbarItem(placement: .cancellationAction) {
-                                    Button("取消") { choosingTagIcon = false }
-                                }
-                            }
-                    }
-                }
-                .presentationCornerRadius(host.appearance.corners.page)
-            }
-        }
         .alert("操作未完成", isPresented: Binding(get: {
             host.libraryEditor == nil && (host.directoryTag != nil) == showsTagNotes && host.problem != nil
         }, set: { if !$0 { host.problem = nil } })) {
@@ -115,9 +94,9 @@ struct IOSLibraryView: View {
     }
 
     private var collectionUnderlapEdges: Edge.Set {
-        guard UIDevice.current.userInterfaceIdiom == .phone else { return [] }
-        if #available(iOS 26.0, *) { return .vertical }
-        return .bottom
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        if #available(iOS 26.0, *) { return phone ? .vertical : .top }
+        return phone ? .bottom : []
     }
 
     private func collectionViewport(width: CGFloat, home: Bool, barInsets: UIEdgeInsets) -> some View {
@@ -142,8 +121,8 @@ struct IOSLibraryView: View {
             if home {
                 homeHeader(showsSegments: hasLibraryControls, spacing: spacing)
                     .padding(.top, Self.homeHeaderTop)
-            } else if let tag {
-                IOSTagNotesHeading(host: host, tag: tag, iconBackgroundSize: tagIconBackgroundSize) { choosingTagIcon = true }
+            } else if let tag, let editTag {
+                IOSTagNotesHeading(host: host, tag: tag, iconBackgroundSize: tagIconBackgroundSize) { editTag(tag) }
             } else if hasLibraryControls {
                 contentTypeTabs
             }
@@ -637,10 +616,7 @@ struct IOSNoteRow: View {
                     HStack(spacing: IOSTypography.tagHorizontalSpacing) {
                         ForEach(tags.prefix(2), id: \.self) { name in
                             Button { host.openTag(name) } label: {
-                                Text(name).lineLimit(1)
-                                    .foregroundStyle(IOSAppearance.tagColor(host.tagColors[name]))
-                                    .padding(.horizontal, IOSTypography.tagHorizontalPadding).frame(minHeight: 20)
-                                    .background(IOSAppearance.tagFill(host.tagColors[name]), in: Capsule())
+                                PropertyPill(action: host.tagAction(name), color: host.tagColors[name])
                             }
                             .buttonStyle(.plain).accessibilityLabel("筛选标签 " + name)
                         }
@@ -886,10 +862,62 @@ struct IOSNoteCard: View {
 
     private func cardImage(_ image: UIImage) -> some View {
         GeometryReader { geometry in
-            Image(uiImage: image).resizable().scaledToFill()
+            IOSCardCover(image: image, cornerRadius: host.appearance.corners.card)
                 .frame(width: geometry.size.width, height: geometry.size.height)
-                .clipped()
         }
+    }
+}
+
+final class IOSCardPhotoView: UIView {
+    // UIKit snapshots this view during the zoom. Clip its contents so the snapshot includes the corners.
+    private let photo = UIImageView()
+    var image: UIImage? {
+        get { photo.image }
+        set { photo.image = newValue }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        photo.contentMode = .scaleAspectFill
+        photo.clipsToBounds = true
+        photo.layer.cornerCurve = .continuous
+        photo.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        photo.frame = bounds
+        addSubview(photo)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func setCornerRadius(_ radius: CGFloat) {
+        photo.layer.cornerRadius = radius
+    }
+
+    func scaleToDetail(width: CGFloat) -> CGFloat? {
+        guard let size = image?.size, size.width > 0, size.height > 0,
+              width > 0, !bounds.isEmpty else { return nil }
+        // The card fills its bounds. The detail fits the same photo to its width.
+        let fillScale = max(bounds.width / size.width, bounds.height / size.height)
+        return (width / size.width) / fillScale
+    }
+}
+
+private struct IOSCardCover: UIViewRepresentable {
+    let image: UIImage
+    let cornerRadius: CGFloat
+
+    func makeUIView(context: Context) -> IOSCardPhotoView {
+        let view = IOSCardPhotoView()
+        view.tag = IOSLibraryCardState.photoViewTag
+        return view
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: IOSCardPhotoView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func updateUIView(_ view: IOSCardPhotoView, context: Context) {
+        view.image = image
+        view.setCornerRadius(cornerRadius)
     }
 }
 
@@ -903,7 +931,7 @@ private struct IOSCardImagePager: UIViewRepresentable {
     func updateUIView(_ view: Pager, context: Context) { view.update(self) }
 
     final class Pager: UIScrollView, UIScrollViewDelegate {
-        private let pages = (0..<3).map { _ in UIImageView() }
+        private let pages = (0..<3).map { _ in IOSCardPhotoView() }
         private var gallery: IOSCardImagePager?
         private var current: Int?
 
@@ -914,11 +942,8 @@ private struct IOSCardImagePager: UIViewRepresentable {
             bounces = false
             hideScrollIndicators()
             contentInsetAdjustmentBehavior = .never
-            for page in pages {
-                page.clipsToBounds = true
-                page.contentMode = .scaleAspectFill
-                addSubview(page)
-            }
+            pages[1].tag = IOSLibraryCardState.photoViewTag
+            for page in pages { addSubview(page) }
             addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(openNote)))
         }
         required init?(coder: NSCoder) { nil }
@@ -962,7 +987,10 @@ private struct IOSCardImagePager: UIViewRepresentable {
             gallery.selection = index
         }
 
-        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { recenter() }
+        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+            pages[1].setCornerRadius(0)
+            recenter()
+        }
         func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { recenter() }
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
             if !decelerate { recenter() }
@@ -1010,6 +1038,7 @@ struct IOSNoteImages: View {
     var openingPhoto: IOSNoteOpeningPhoto?
     var awaitingAspectRatio = false
     var onPageChange: ((Int) -> Void)?
+    @Environment(\.libraryPhotoRoute) private var photoRoute
     @State private var selectedPage: Int?
     private var page: Int { selectedPage ?? images.firstIndex(where: { $0 == openingPhoto?.target }) ?? 0 }
     private var pageCountText: String { "\(page + 1)/\(images.count)" }
@@ -1029,7 +1058,7 @@ struct IOSNoteImages: View {
                 }
             }
             .background(Color(uiColor: IOSSemanticColors.fillSubtle))
-            .clipShape(RoundedRectangle(cornerRadius: host.appearance.corners.compact))
+            .detailPhotoTransition(openingPhoto == nil ? nil : photoRoute, corners: host.appearance.corners)
             .frame(maxWidth: .infinity)
             .buttonStyle(.plain)
             .task(id: awaitingAspectRatio ? nil : request) {
@@ -1040,7 +1069,12 @@ struct IOSNoteImages: View {
                     await measure(request)
                 }
             }
-            .onChange(of: page, initial: true) { _, index in onPageChange?(index) }
+            .onChange(of: page, initial: true) { _, index in
+                onPageChange?(index)
+                if openingPhoto != nil, images.indices.contains(index) {
+                    photoRoute?.selectDetailPhoto(images[index])
+                }
+            }
             .onChange(of: images) { previous, current in
                 let target = previous.indices.contains(page) ? previous[page] : nil
                 if !current.indices.contains(page) || current[page] != target {
@@ -1099,7 +1133,7 @@ struct IOSNoteImages: View {
                         }
                     } else {
                         image(item.id.target, loadsImage: abs(index - page) <= 1, onBlackBackground: true)
-                            .accessibilityElement(children: .ignore)
+                            .accessibilityElement(children: VaultStore.isLivePhotoCover(MarkdownTarget.link(item.id.target).target) ? .contain : .ignore)
                             .accessibilityLabel(pageLabel(index))
                     }
                 }
@@ -1122,12 +1156,14 @@ struct IOSNoteImages: View {
         }
     }
 
-    private func previewButton<Label: View>(index: Int, @ViewBuilder label: () -> Label) -> some View {
-        Button { expanded = true } label: {
-            label().contentShape(Rectangle())
+    @ViewBuilder private func previewButton<Label: View>(index: Int, @ViewBuilder label: () -> Label) -> some View {
+        if VaultStore.isLivePhotoCover(MarkdownTarget.link(images[index]).target) {
+            label()
+        } else {
+            Button { expanded = true } label: { label().contentShape(Rectangle()) }
+                .accessibilityLabel("预览图片")
+                .accessibilityValue(images.count > 1 ? pageLabel(index) : "")
         }
-        .accessibilityLabel("预览图片")
-        .accessibilityValue(images.count > 1 ? pageLabel(index) : "")
     }
 
     private func pageLabel(_ index: Int) -> String {
@@ -1139,6 +1175,7 @@ struct IOSNoteImages: View {
         let link = MarkdownTarget.link(target)
         return IOSResolvedImage(host: host, target: link.target, source: path, wiki: link.wiki,
                                 fillsWidth: fillsWidth, loadsImage: loadsImage, onBlackBackground: onBlackBackground,
+                                openLivePhoto: fillsWidth ? { expanded = true } : nil,
                                 preview: host.vault?.cachedCardImage(path: path, target: target) ?? (openingPhoto?.target == target ? openingPhoto?.thumbnail : nil))
     }
 }
@@ -1229,7 +1266,7 @@ struct IOSDetailWidthImage: View {
     }
 }
 
-private struct IOSInlinePinchImage: UIViewRepresentable {
+struct IOSInlinePinchImage: UIViewRepresentable {
     let image: UIImage
     let onZoom: () -> Void
 
@@ -1248,7 +1285,7 @@ private struct IOSInlinePinchImage: UIViewRepresentable {
     final class PinchView: UIView {
         let photo = UIImageView()
         var onZoom: (() -> Void)?
-        private var backdrop: UIView?
+        private var zoomPreview: UIImageView?
         private var startFrame = CGRect.zero
         private var startFocus = CGPoint.zero
 
@@ -1270,7 +1307,8 @@ private struct IOSInlinePinchImage: UIViewRepresentable {
 
         override func layoutSubviews() {
             super.layoutSubviews()
-            if backdrop == nil { photo.frame = restingFrame }
+            photo.frame = restingFrame
+            if let zoomPreview, zoomPreview.image !== photo.image { zoomPreview.image = photo.image }
         }
 
         override func didMoveToWindow() {
@@ -1281,7 +1319,7 @@ private struct IOSInlinePinchImage: UIViewRepresentable {
         @objc private func pinch(_ gesture: UIPinchGestureRecognizer) {
             switch gesture.state {
             case .began:
-                guard let window else { return }
+                guard let window, let image = photo.image else { return }
                 restore()
                 let overlay = UIView(frame: window.bounds)
                 overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -1289,47 +1327,51 @@ private struct IOSInlinePinchImage: UIViewRepresentable {
                 window.addSubview(overlay)
                 startFrame = convert(restingFrame, to: overlay)
                 startFocus = gesture.location(in: overlay)
-                backdrop = overlay
-                overlay.addSubview(photo)
-                photo.frame = startFrame
+                // Animate only the still frame. Keep the Live Photo renderer at its resting size.
+                let preview = UIImageView(image: image)
+                preview.contentMode = photo.contentMode
+                preview.clipsToBounds = true
+                preview.frame = startFrame
+                overlay.addSubview(preview)
+                zoomPreview = preview
+                photo.isHidden = true
                 onZoom?()
                 fallthrough
             case .changed:
-                guard let backdrop, let image = photo.image, gesture.numberOfTouches == 2 else { return }
+                guard let preview = zoomPreview, let backdrop = preview.superview,
+                      let image = preview.image, gesture.numberOfTouches == 2 else { return }
                 let scale = min(4, max(1, gesture.scale))
                 let focus = gesture.location(in: backdrop)
                 // Reveal the cropped ends of tall photos without moving the pixels under the fingers.
                 let naturalHeight = startFrame.width * image.size.height / image.size.width
                 let height = min(naturalHeight, startFrame.height + backdrop.bounds.height * (scale - 1)) * scale
-                photo.frame = CGRect(x: focus.x + (startFrame.minX - startFocus.x) * scale,
-                                     y: focus.y + (startFrame.midY - startFocus.y) * scale - height / 2,
-                                     width: startFrame.width * scale, height: height)
+                preview.frame = CGRect(x: focus.x + (startFrame.minX - startFocus.x) * scale,
+                                       y: focus.y + (startFrame.midY - startFocus.y) * scale - height / 2,
+                                       width: startFrame.width * scale, height: height)
                 backdrop.backgroundColor = UIColor.black.withAlphaComponent(min(0.65, scale - 1))
             case .ended, .cancelled, .failed:
-                guard let backdrop else { return }
+                guard let preview = zoomPreview, let backdrop = preview.superview else { return }
                 UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.25,
                                delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
-                    self.photo.frame = self.convert(self.restingFrame, to: backdrop)
+                    preview.frame = self.convert(self.restingFrame, to: backdrop)
                     backdrop.backgroundColor = .clear
                 } completion: { _ in
-                    if self.backdrop === backdrop { self.restore() }
+                    if self.zoomPreview === preview { self.restore() }
                 }
             default: break
             }
         }
 
         func restore() {
-            guard let backdrop else { return }
-            self.backdrop = nil
-            photo.layer.removeAllAnimations()
-            addSubview(photo)
-            photo.frame = restingFrame
-            backdrop.removeFromSuperview()
+            guard let preview = zoomPreview else { return }
+            zoomPreview = nil
+            preview.superview?.removeFromSuperview()
+            photo.isHidden = false
         }
     }
 }
 
-private struct IOSZoomableNoteImage: UIViewRepresentable {
+struct IOSZoomableNoteImage: UIViewRepresentable {
     let image: UIImage
     let onZoom: () -> Void
 
@@ -1344,6 +1386,7 @@ private struct IOSZoomableNoteImage: UIViewRepresentable {
     final class PhotoScrollView: UIScrollView, UIScrollViewDelegate {
         let photo = UIImageView()
         var onZoom: (() -> Void)?
+        var onZoomScaleChange: ((CGFloat) -> Void)?
         private var viewport = CGSize.zero
 
         init() {
@@ -1388,7 +1431,10 @@ private struct IOSZoomableNoteImage: UIViewRepresentable {
 
         func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) { onZoom?() }
 
-        func scrollViewDidZoom(_ scrollView: UIScrollView) { centerPhoto() }
+        func scrollViewDidZoom(_ scrollView: UIScrollView) {
+            centerPhoto()
+            onZoomScaleChange?(zoomScale)
+        }
 
         func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
             if scale == 1 { centerRestingImage() }
@@ -1427,6 +1473,7 @@ struct IOSResolvedImage: View {
     var fillsWidth = false
     var loadsImage = true
     var onBlackBackground = false
+    var openLivePhoto: (() -> Void)?
     var preview: UIImage?
     @Environment(\.displayScale) private var displayScale
     @State private var size: CGSize = .zero
@@ -1446,7 +1493,11 @@ struct IOSResolvedImage: View {
         Color.clear
         .overlay {
             if let image = currentImage ?? previewImage {
-                if fillsWidth {
+                if (fillsWidth || onBlackBackground), loadsImage, VaultStore.isLivePhotoCover(target), let vault = host.vault {
+                    IOSLivePhotoPlayback(vault: vault, target: target, source: source, wiki: wiki,
+                                         preview: image, fill: fillsWidth, revision: host.revision, open: openLivePhoto)
+                        .id(imageSource)
+                } else if fillsWidth {
                     IOSInlinePinchImage(image: image) { magnifiedSource = imageSource }
                         .id(imageSource)
                 } else if onBlackBackground {

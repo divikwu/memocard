@@ -359,7 +359,7 @@ private struct NativeMainChrome: View {
         })) {
             ZStack {
                 documentContent()
-                    .modifier(NativePhoneScrollEdges(enabled: usesBottomNavigation && extendsUnderBars))
+                    .modifier(NativePhoneBottomScrollEdge(hidden: usesBottomNavigation && extendsUnderBars))
                     .opacity(settingsState.surface == nil ? 1 : 0)
                     .accessibilityHidden(settingsState.surface != nil)
                     .allowsHitTesting(settingsState.surface == nil)
@@ -451,7 +451,7 @@ private struct NativeMainChrome: View {
                     switch destination {
                     case .tag:
                         if host.page == .tags, let tag = host.directoryTag {
-                            IOSLibraryView(host: host, noteTransition: noteTransition, showsTagNotes: true)
+                            IOSLibraryView(host: host, noteTransition: noteTransition) { tagSheet = TagSheet(group: false, key: $0) }
                                 .background(pageBackground.ignoresSafeArea())
                                 .navigationTitle("")
                                 .navigationBarTitleDisplayMode(.inline)
@@ -461,7 +461,7 @@ private struct NativeMainChrome: View {
                                         ToolbarItem(placement: .topBarTrailing) { collectionActions(in: chrome, tag: tag) }
                                     }
                                 }
-                                .modifier(NativePhoneScrollEdges(enabled: usesBottomNavigation))
+                                .modifier(NativePhoneBottomScrollEdge(hidden: usesBottomNavigation))
                                 .modifier(libraryBottomBarPlacement)
                         }
                     case .note(let route):
@@ -507,6 +507,7 @@ private struct NativeMainChrome: View {
         .environment(\.iosAppearance, host.appearance)
         .modifier(IOSProductText())
         .scrollIndicators(.never)
+        .modifier(IOSSoftTopScrollEdge())
     }
 
     private func collectionActions(in chrome: NativeSurface, tag: String? = nil) -> some View {
@@ -624,6 +625,7 @@ private struct IOSLibraryEditorScreen: View {
     @State private var attempt = 0
     @State private var failure: String?
     @State private var detailExpanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let session = host.libraryEditor === route ? host.editor ?? route.session : route.session
@@ -642,11 +644,12 @@ private struct IOSLibraryEditorScreen: View {
                 IOSNoteOpeningPreview(host: host, route: route, showsBodySkeleton: detailExpanded)
             }
         }
+            .environment(\.libraryPhotoRoute, route)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(background.ignoresSafeArea())
             .background {
                 if !detailExpanded {
-                    NoteOpeningAppearance(source: route.cardState.displayedCell) { detailExpanded = true }
+                    NoteOpeningAppearance(route: route, reduceMotion: reduceMotion, cardRadius: host.appearance.corners.card) { detailExpanded = true }
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -667,35 +670,146 @@ private struct IOSLibraryEditorScreen: View {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var libraryPhotoRoute: IOSLibraryEditorRoute? = nil
+}
+
+extension View {
+    @ViewBuilder func detailPhotoTransition(_ route: IOSLibraryEditorRoute?, corners: IOSCornerRadii) -> some View {
+        if #available(iOS 18, *), let route, route.photo != nil {
+            mask { PhotoZoomMask(route: route, corners: corners) }
+                // SwiftUI can remove the detail before UIKit asks for its return frame.
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { route.detailPhotoFrame = $0 }
+        } else {
+            clipShape(RoundedRectangle(cornerRadius: corners.compact))
+        }
+    }
+}
+
+private struct PhotoZoomMask: UIViewControllerRepresentable {
+    let route: IOSLibraryEditorRoute
+    let corners: IOSCornerRadii
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.route = route
+        controller.corners = corners
+    }
+
+    final class Controller: UIViewController {
+        weak var route: IOSLibraryEditorRoute?
+        var corners: IOSCornerRadii? {
+            didSet {
+                if oldValue?.compact != corners?.compact { view.layer.cornerRadius = corners?.compact ?? 0 }
+            }
+        }
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            view.backgroundColor = .white
+            view.layer.cornerCurve = .continuous
+            view.clipsToBounds = true
+        }
+
+        override func viewIsAppearing(_ animated: Bool) {
+            super.viewIsAppearing(animated)
+            coordinateCorners(opening: true)
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            coordinateCorners(opening: false)
+        }
+
+        private func coordinateCorners(opening: Bool) {
+            guard !UIAccessibility.isReduceMotionEnabled, let coordinator = transitionCoordinator, coordinator.isAnimated,
+                  let controller = coordinator.viewController(forKey: opening ? .to : .from),
+                  let navigation = controller.navigationController,
+                  coordinator.viewController(forKey: opening ? .from : .to)?.navigationController === navigation,
+                  let corners,
+                  let scale = route?.sourcePhotoView?.scaleToDetail(width: view.bounds.width) else { return }
+            var ancestor = parent
+            while let current = ancestor, current !== controller { ancestor = current.parent }
+            guard ancestor != nil else { return }
+
+            // The mask is in detail coordinates even while UIKit displays it at card size.
+            let collapsedRadius = corners.card * scale
+            view.layer.cornerRadius = opening ? collapsedRadius : corners.compact
+            let scheduled = coordinator.animate(alongsideTransition: { _ in
+                self.view.layer.cornerRadius = opening ? corners.compact : collapsedRadius
+            }, completion: { _ in self.view.layer.cornerRadius = self.corners?.compact ?? 0 })
+            if !scheduled { view.layer.cornerRadius = corners.compact }
+        }
+    }
+}
+
 // UIKit lays out the destination at full size before the zoom. The source card's
 // presentation frame still tracks the visible motion until the list settles.
 private struct NoteOpeningAppearance: UIViewControllerRepresentable {
-    let source: UICollectionViewCell?
+    let route: IOSLibraryEditorRoute
+    let reduceMotion: Bool
+    let cardRadius: CGFloat
     let onExpanded: () -> Void
 
     func makeUIViewController(context: Context) -> Controller { Controller() }
     func updateUIViewController(_ controller: Controller, context: Context) {
-        controller.source = source
+        controller.route = route
         controller.onExpanded = onExpanded
+        controller.reduceMotion = reduceMotion
+        controller.cardRadius = cardRadius
+        controller.configurePhotoZoom()
     }
     static func dismantleUIViewController(_ controller: Controller, coordinator: ()) { controller.stopObserving() }
 
     final class Controller: UIViewController {
-        weak var source: UICollectionViewCell?
+        weak var route: IOSLibraryEditorRoute?
+        var reduceMotion = false
+        var cardRadius: CGFloat = 0
+        private weak var configuredDestination: UIViewController?
         var onExpanded: (() -> Void)?
         private var displayLink: CADisplayLink?
         private var sawMotion = false
 
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            configurePhotoZoom()
+        }
+
+        func configurePhotoZoom() {
+            guard #available(iOS 18, *), !reduceMotion, let route, route.sourcePhotoView?.image != nil,
+                  var destination = parent else { return }
+            while let parent = destination.parent, !(parent is UINavigationController) { destination = parent }
+            guard destination.parent is UINavigationController, configuredDestination !== destination else { return }
+            let options = UIViewController.Transition.ZoomOptions()
+            options.alignmentRectProvider = { context in
+                guard let view = context.zoomedViewController.viewIfLoaded, let frame = route.detailPhotoFrame,
+                      let source = context.sourceView as? IOSCardPhotoView else { return nil }
+                let detail = view.convert(frame, from: view.window)
+                guard view.bounds.intersects(detail), !detail.isEmpty, let scale = source.scaleToDetail(width: detail.width) else { return nil }
+                let width = source.bounds.width * scale
+                let height = source.bounds.height * scale
+                return CGRect(x: detail.midX - width / 2, y: detail.midY - height / 2, width: width, height: height)
+            }
+            destination.preferredTransition = .zoom(options: options) { [cardRadius] _ in
+                guard let source = route.sourcePhotoView else { return nil }
+                source.setCornerRadius(cardRadius)
+                return source
+            }
+            configuredDestination = destination
+        }
+
         override func viewIsAppearing(_ animated: Bool) {
             super.viewIsAppearing(animated)
-            guard source != nil, displayLink == nil, transitionCoordinator?.isAnimated == true || animated else { return }
+            configurePhotoZoom()
+            guard route?.cardState.displayedCell != nil, displayLink == nil, transitionCoordinator?.isAnimated == true || animated else { return }
             let link = CADisplayLink(target: self, selector: #selector(checkFrame))
             displayLink = link
             link.add(to: .main, forMode: .common)
         }
 
         @objc private func checkFrame() {
-            guard let source, let window = source.window, let visible = source.layer.presentation(),
+            guard let source = route?.cardState.displayedCell, let window = source.window, let visible = source.layer.presentation(),
                   let screen = window.layer.presentation() else { return }
             let current = visible.convert(visible.bounds, to: screen)
             let target = source.convert(source.bounds, to: window)
@@ -1186,13 +1300,12 @@ private struct NativeBottomActionStyle: ButtonStyle {
     }
 }
 
-private struct NativePhoneScrollEdges: ViewModifier {
-    let enabled: Bool
+private struct NativePhoneBottomScrollEdge: ViewModifier {
+    let hidden: Bool
 
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content.scrollEdgeEffectStyle(enabled ? .soft : nil, for: .top)
-                .scrollEdgeEffectHidden(enabled, for: .bottom)
+            content.scrollEdgeEffectHidden(hidden, for: .bottom)
         } else { content }
     }
 }
@@ -1523,7 +1636,7 @@ private struct NativePanel: View {
     }
 
     var body: some View {
-        NavigationStack {
+        IOSSheetNavigationStack {
             if let surface {
                 panelList(surface)
                     .navigationTitle(surface.title)

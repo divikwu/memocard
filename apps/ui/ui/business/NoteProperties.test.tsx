@@ -23,6 +23,22 @@ beforeEach(() => {
  vi.stubGlobal('ResizeObserver',class { observe() {} unobserve() {} disconnect() {} });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+it('retains the selected creation time if saving fails and permits retry', async () => {
+ const onSave = vi.fn().mockRejectedValueOnce(new Error('保存中断')).mockResolvedValue(undefined);
+ const user = userEvent.setup();
+ render(<NoteProperties note={{...note,createdAt:'2024-10-10T01:23:45Z'}} tags={[]} canEdit busy={false} onApply={vi.fn()} onSetCreatedAt={onSave} />);
+ await user.click(screen.getByRole('button',{name:'更多属性'}));
+ await user.click(await screen.findByRole('button',{name:'编辑创建时间'}));
+ const field = await screen.findByLabelText('创建日期和时间');
+ fireEvent.change(field,{target:{value:'2023-06-14T22:15'}});
+ const save = screen.getByRole('button',{name:'保存'});
+ await user.click(save);
+ expect(await screen.findByRole('alert')).toHaveProperty('textContent','保存中断');
+ expect(field).toHaveProperty('value','2023-06-14T22:15');
+ await user.click(save);
+ expect(onSave).toHaveBeenLastCalledWith(new Date('2023-06-14T22:15').toISOString());
+ await waitFor(() => expect(screen.queryByLabelText('创建日期和时间')).toBeNull());
+});
 it('distinguishes tag sources, selects existing tags, creates tags and removes only property tags',async () => {
  const onApply = vi.fn().mockResolvedValue(undefined), onLocateTag = vi.fn();
  vi.mocked(request).mockImplementation(async operation => operation === 'getPropertyLabels' ? {labels:{},contentHash:'labels-hash'} : operation === 'listTags' ? {tags:[{name:'共享'},{name:'属性/分类'}]} : {properties:[],tagProperty:{name:'tags',type:'list',value:['共享'],editable:true},writable:true,contentHash:'hash'});

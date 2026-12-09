@@ -30,12 +30,15 @@ export const settingsSvgs = Object.fromEntries(settingsIcons.map(name =>
 const editorIcons = [
   "ArrowLeft01", "AtSign", "CodeXml", "Copy01", "Delete02", "Folder01", "Highlighter",
   "LeftToRightListNumber", "LeftToRightListStar", "MinusSign", "MoreHorizontal", "Pin", "PinOff",
-  "Quote", "SlidersHorizontal", "TextBold", "TextItalic", "Tick02",
+  "Profile", "Quote", "SlidersHorizontal", "TextBold", "TextItalic", "Tick02",
 ];
 export const editorSvgs = Object.fromEntries(editorIcons.map(name =>
   [`Editor-${name}`, renderGlyph(require(`@hugeicons/core-free-icons/${name}Icon`))]));
 
 const layoutSvgs = {
+  "Sidebar-emoji-smile": renderGlyph(require("@hugeicons/core-free-icons/SmileIcon")),
+  "Sidebar-emoji-spoon-and-fork": renderGlyph(require("@hugeicons/core-free-icons/SpoonAndForkIcon")),
+  "Sidebar-emoji-shapes": renderGlyph(require("@hugeicons/core-free-icons/ShapesIcon")),
   "Sidebar-tag-01": renderGlyph(Tag01Icon),
   "Capture-tag": renderGlyph(Tag01Icon, 20),
   "Tags-add": renderGlyph(require("@hugeicons/core-free-icons/TagsIcon"), 20),
@@ -48,6 +51,16 @@ const layoutSvgs = {
 
 export async function buildSidebarIcons({ check = false, outputRoot = root } = {}) {
   const stale = [];
+  const groups = Object.entries(propertyIconGroups).map(([title, entries]) => {
+    const choices = entries.map(([key, label]) => `            (${JSON.stringify(key)}, ${JSON.stringify(label)}),`);
+    return [`        (${JSON.stringify(title)}, "tag-${entries[0][0]}", [`, ...choices, "        ]),"].join("\n");
+  });
+  const files = [["apps/apple/Sources/IOSPropertyIconCatalog.generated.swift", [
+    "// Generated from property-icon-groups.ts by pnpm icons:build.",
+    "enum IOSPropertyIconCatalog {",
+    "    static let groups: [(title: String, symbol: String, choices: [(String, String)])] = [",
+    ...groups, "    ]", "}", "",
+  ].join("\n")]];
   const sidebarAssets = Object.entries({ ...sidebarSvgs, ...tagSvgs }).map(([name, svg]) => [`Sidebar-${name}`, svg]);
   for (const [symbol, svg] of [...sidebarAssets, ...Object.entries({ ...settingsSvgs, ...layoutSvgs, ...editorSvgs })]) {
     const directory = `apps/apple/Resources/Assets.xcassets/${symbol}.imageset`;
@@ -60,17 +73,20 @@ export async function buildSidebarIcons({ check = false, outputRoot = root } = {
       }, null, 2) + "\n",
     };
     for (const [filename, content] of Object.entries(outputs)) {
-      const destination = join(directory, filename), path = join(outputRoot, destination);
-      let existing;
-      try { existing = await readFile(path, "utf8"); } catch (error) {
-        if (error.code !== "ENOENT") throw error;
-      }
-      if (existing === content) continue;
-      if (check) stale.push(destination);
-      else {
-        await mkdir(dirname(path), { recursive: true });
-        await writeFile(path, content);
-      }
+      files.push([join(directory, filename), content]);
+    }
+  }
+  for (const [destination, content] of files) {
+    const path = join(outputRoot, destination);
+    let existing;
+    try { existing = await readFile(path, "utf8"); } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    if (existing === content) continue;
+    if (check) stale.push(destination);
+    else {
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, content);
     }
   }
   if (stale.length) throw new Error(`Native icon outputs are missing or stale:\n${stale.join("\n")}\nRun pnpm icons:build.`);

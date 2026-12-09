@@ -8,6 +8,7 @@ import OSLog
 final class ServiceHost {
     private static let vaultLogger = Logger(subsystem: "dev.divikwu.memocard.service", category: "VaultSelection")
     private static let reselectVault = "请通过「切换笔记库…」或「打开已有笔记库」重新选择原文件夹。"
+    private static let cardThumbnailCacheURL = URL.cachesDirectory.appending(path: "MemoCardCardThumbnails-v1", directoryHint: .isDirectory)
 
     private let defaults: UserDefaults
     private let localDataURL: URL
@@ -40,7 +41,7 @@ final class ServiceHost {
         self.mcpDirectoryPicker = mcpDirectoryPicker ?? Self.pickMCPDirectory
         self.localDataURL = localDataURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("MemoCard", isDirectory: true)
-        store = try VaultStore(localDataURL: self.localDataURL)
+        store = try VaultStore(localDataURL: self.localDataURL, cardThumbnailCacheURL: Self.cardThumbnailCacheURL)
         let records = (defaults.data(forKey: "vaultBookmarks").flatMap { try? JSONDecoder().decode([StoredVaultRecord].self, from: $0) }) ?? []
         vaultRegistry = VaultRegistry(records: records, activeID: defaults.string(forKey: "activeVaultID"))
         let attempt = vaultAttempt
@@ -118,7 +119,7 @@ final class ServiceHost {
         do {
             let (url, updatedBookmark) = try restore(bookmark, renewIfStale: true)
             restored = url
-            let candidate = try VaultStore(localDataURL: localDataURL)
+            let candidate = try VaultStore(localDataURL: localDataURL, cardThumbnailCacheURL: Self.cardThumbnailCacheURL)
             pendingStore = candidate
             let resumedBinding = record.flatMap { LocalWebServer.restoredBinding(from: webRestartFile, vaultID: $0.id) }
             let generation = resumedBinding ?? UUID()
@@ -167,6 +168,9 @@ final class ServiceHost {
         }, assetHandler: { [weak self] path in
             guard let self else { throw Self.fault("APP_NOT_RUNNING", "菜单栏服务已退出") }
             return try await self.webAsset(path)
+        }, coverPreviewHandler: { [weak self] path in
+            guard let self else { throw Self.fault("APP_NOT_RUNNING", "菜单栏服务已退出") }
+            return try await self.webCoverPreview(path)
         })
         startingWebServer = candidate
         let task = Task { @MainActor in
@@ -214,7 +218,7 @@ final class ServiceHost {
 
     private let webOperations: Set<String> = [
         "getEnvironment", "getStatus", "selectVault", "listVaults", "activateVault", "queryNotes", "getNote", "listTags", "listFolders",
-        "resolveLink", "getDrafts", "saveDraft", "dismissDraftReminder", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "saveNote", "getNotePins", "setNotePinned", "getTagPreferences", "setTagPreferences", "getNoteProperties", "updateNoteProperty", "getPropertyLabels", "renamePropertyLabel", "getPropertyLayout", "setPropertyLayout", "getPropertyIcons", "setPropertyIcon", "importAttachment",
+        "resolveLink", "getDrafts", "saveDraft", "dismissDraftReminder", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "saveNote", "getNotePins", "setNotePinned", "getTagPreferences", "setTagPreferences", "getNoteProperties", "updateNoteProperty", "setNoteCreatedAt", "getPropertyLabels", "renamePropertyLabel", "getPropertyLayout", "setPropertyLayout", "getPropertyIcons", "setPropertyIcon", "importAttachment",
     ]
 
     private func webRequest(_ request: [String: Any]) async -> [String: Any] {
@@ -275,6 +279,18 @@ final class ServiceHost {
         return data
     }
 
+    private func webCoverPreview(_ path: String) async throws -> Data {
+        let selectedStore = store
+        let generation = vaultGeneration
+        guard let data = try await selectedStore.webCardPreview(relativePath: path, expectedBinding: generation) else {
+            throw fault("NOT_FOUND", "封面预览不可用")
+        }
+        guard selectedStore === store, generation == vaultGeneration else {
+            throw fault("UNAUTHORIZED", "笔记库已切换，请重新连接")
+        }
+        return data
+    }
+
     private func selectVault(create: Bool, reconnect: Bool) async throws -> [String: Any] {
         guard !selectingVault else { throw fault("BUSY", "请先完成当前笔记库选择") }
         selectingVault = true
@@ -317,7 +333,7 @@ final class ServiceHost {
 
     private func switchVault(to selected: URL, bookmark: Data, create: Bool, reconnect: Bool, expectedVaultID: String? = nil) async throws -> [String: Any] {
         let candidate: VaultStore
-        do { candidate = try VaultStore(localDataURL: localDataURL) }
+        do { candidate = try VaultStore(localDataURL: localDataURL, cardThumbnailCacheURL: Self.cardThumbnailCacheURL) }
         catch {
             selected.stopAccessingSecurityScopedResource()
             logVaultFailure("initialize local vault data", error)

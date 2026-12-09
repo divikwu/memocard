@@ -24,7 +24,7 @@ import { Card, CardContent } from "../components/card";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/empty";
 import { Skeleton } from "../components/skeleton";
 import { Spinner } from "../components/spinner";
-import { Tabs, TabsContent, TabsList, TabsPillTrigger, TabsTrigger, tabsListVariants, tabsPillTriggerStyles, tabsTriggerStyles } from "../components/tabs";
+import { SegmentedControl, SegmentedControlButton, Tabs, TabsContent, TabsList, TabsPillTrigger, TabsTrigger, tabsListVariants, tabsPillTriggerStyles } from "../components/tabs";
 import { TooltipHints } from "../components/tooltip";
 import { EmptyIllustration } from "./EmptyIllustration";
 import { cn } from "../lib/utils";
@@ -68,7 +68,7 @@ export type NoteCollectionProps = {
 
 function CardPreviewLoading({ note, coverSlot }: { note: Note; coverSlot: HTMLDivElement | null }) {
   if (note.cardPreview?.images.length || mayContainMarkdownImage(note.body)) {
-    return coverSlot && createPortal(<Skeleton className="ui-note-card-cover" data-text-cover={note.contentTypeOverride === "text" || undefined} />, coverSlot);
+    return coverSlot && createPortal(<div className="ui-note-card-cover" data-text-cover={note.contentTypeOverride === "text" || undefined} />, coverSlot);
   }
   return <Skeleton className="h-4 w-full rounded-lg" />;
 }
@@ -198,10 +198,10 @@ export function NoteCollection({ home, heading, hidden, notes, activeTag, recent
   }, [recentTags]);
   const cards = layout === "cards";
   const recentTagButtonStyles = cn(tabsPillTriggerStyles, "ui-note-recent-tag");
-  const layoutButtons = <div role="group" aria-label={home ? "主页布局" : "笔记布局"} data-variant="default" className={cn(tabsListVariants(), "ui-note-layout")}>
-    <Button type="button" variant="ghost" className={tabsTriggerStyles} aria-label="卡片布局" data-ui-tooltip="卡片布局" aria-pressed={cards} onClick={() => changeLayout("cards")}><HugeiconsIcon icon={GridViewIcon} aria-hidden="true" strokeWidth={2} /></Button>
-    <Button type="button" variant="ghost" className={tabsTriggerStyles} aria-label="列表布局" data-ui-tooltip="列表布局" aria-pressed={!cards} onClick={() => changeLayout("list")}><HugeiconsIcon icon={LeftToRightListBulletIcon} aria-hidden="true" strokeWidth={2} /></Button>
-  </div>;
+  const layoutButtons = <SegmentedControl aria-label={home ? "主页布局" : "笔记布局"} className="ui-note-layout">
+    <SegmentedControlButton aria-label="卡片布局" data-ui-tooltip="卡片布局" aria-pressed={cards} onClick={() => changeLayout("cards")}><HugeiconsIcon icon={GridViewIcon} aria-hidden="true" strokeWidth={2} /></SegmentedControlButton>
+    <SegmentedControlButton aria-label="列表布局" data-ui-tooltip="列表布局" aria-pressed={!cards} onClick={() => changeLayout("list")}><HugeiconsIcon icon={LeftToRightListBulletIcon} aria-hidden="true" strokeWidth={2} /></SegmentedControlButton>
+  </SegmentedControl>;
   const content = <TooltipHints>
     {loading && <span role="status" aria-label="正在读取笔记库" className="sr-only">正在读取笔记库…</span>}
     <div className="ui-note-results" aria-busy={loading}>

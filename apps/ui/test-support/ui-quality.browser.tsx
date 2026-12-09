@@ -1016,10 +1016,101 @@ test("image covers fill the card and retain a named open button", async () => {
   } finally { releaseAssets(); }
 });
 
+test("visible card covers read first and nearby covers start before entering the scroll viewport", async () => {
+  await page.viewport(390, 844);
+  const blob = await new Promise<Blob>(resolve => document.createElement("canvas").toBlob(value => resolve(value!)));
+  const reads: string[] = [];
+  const assets = {
+    get "assets/close.png"() { reads.push("close"); return blob; },
+    get "assets/visible.png"() { reads.push("visible"); return blob; },
+    get "assets/nearby.png"() { reads.push("nearby"); return blob; },
+    get "assets/distant.png"() { reads.push("distant"); return blob; },
+  };
+  const release = setStorybookBrowserAssets(assets);
+  const view = render(<PreviewModeProvider mode="light">
+    <div data-testid="cover-scroll" style={{ height: 350, width: 360, overflowY: "auto" }}>
+      <NoteCollection notes={["close", "visible", "text-0", "text-1", "nearby", ...Array.from({ length: 8 }, (_, index) => `text-${index + 2}`), "distant"].map(id => ({
+        ...editorNote, id, title: id, body: id.startsWith("text") ? "" : `![${id}](../assets/${id}.png)`,
+      }))} hasMore={false} paging={false} loadMoreDisabled={false} canOpen canCreate
+        onNewNote={() => {}} onOpen={() => {}} onSelectTag={() => {}} onLoadMore={() => {}} onError={() => {}} formatDate={() => "今天"} />
+    </div>
+  </PreviewModeProvider>);
+  try {
+    const scroll = view.getByTestId("cover-scroll");
+    const visible = await view.findByAltText("visible");
+    const nearby = await view.findByAltText("nearby");
+    const distant = await view.findByAltText("distant");
+    const bottom = () => scroll.getBoundingClientRect().bottom;
+    const top = (image: HTMLElement) => image.getBoundingClientRect().top;
+    expect(top(visible)).toBeLessThan(bottom());
+    expect(top(nearby)).toBeGreaterThan(bottom());
+    await waitFor(() => {
+      expect(reads.slice(0, 2).sort()).toEqual(["close", "visible"]);
+      expect(reads.slice(2)).toEqual(["nearby"]);
+    });
+    expect(visible).toHaveAttribute("fetchpriority", "high");
+    expect(nearby).toHaveAttribute("fetchpriority", "low");
+    expect(distant).not.toHaveAttribute("src");
+    scroll.scrollTop += top(distant) - bottom() - 120;
+    expect(top(distant)).toBeGreaterThan(bottom());
+    await waitFor(() => expect(reads.slice(2)).toEqual(["nearby", "distant"]));
+    expect(distant).toHaveAttribute("fetchpriority", "low");
+    scroll.scrollTop += 140;
+    await waitFor(() => expect(distant).toHaveAttribute("fetchpriority", "high"));
+    expect(reads.filter(id => id === "distant")).toHaveLength(1);
+  } finally { view.unmount(); release(); }
+});
+
+test("a cached cover preview fills the card before the sharp image arrives", async () => {
+  await page.viewport(390, 844);
+  await commands.setReducedMotion("reduce");
+  const canvas = document.createElement("canvas");
+  canvas.width = 120; canvas.height = 60;
+  canvas.getContext("2d")!.fillRect(0, 0, 120, 60);
+  const blob = await new Promise<Blob>(resolve => canvas.toBlob(value => resolve(value!)));
+  let finishLoad!: (image: Blob) => void;
+  const delayed = new Promise<Blob>(resolve => { finishLoad = resolve; });
+  let asset = Promise.resolve(blob);
+  const release = setStorybookBrowserAssets({ get "assets/gradual.png"() { return asset; } });
+  let finishCaching!: () => void;
+  const cached = new Promise<void>(resolve => { finishCaching = resolve; });
+  const toBlob = HTMLCanvasElement.prototype.toBlob;
+  const canvasSpy = vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(function (this: HTMLCanvasElement, callback, ...options) {
+    toBlob.call(this, preview => { callback(preview); finishCaching(); }, ...options);
+  });
+  const note = { ...editorNote, title: "渐进封面", body: "![封面](../assets/gradual.png)" };
+  const collection = (notes: Note[]) => <PreviewModeProvider mode="light"><NoteCollection notes={notes} canOpen canCreate
+    hasMore={false} paging={false} loadMoreDisabled={false} onOpen={() => {}} onNewNote={() => {}} onSelectTag={() => {}}
+    onLoadMore={() => {}} onError={() => {}} formatDate={() => "今天"} /></PreviewModeProvider>;
+  const view = render(collection([note]));
+  try {
+    await view.findByRole("img", { name: "封面" });
+    await cached;
+    view.rerender(collection([]));
+    asset = delayed;
+    view.rerender(collection([note]));
+    const sharp = await view.findByAltText("封面");
+    const surface = sharp.parentElement!;
+    const preview = surface.querySelector<HTMLImageElement>("[data-cover-preview]")!;
+    const bounds = surface.getBoundingClientRect().toJSON();
+    expect(getComputedStyle(surface).backgroundColor).toBe(getComputedStyle(surface.closest(".ui-note-card")!).backgroundColor);
+    await waitFor(() => expect(preview).toBeVisible());
+    expect(preview.naturalWidth).toBe(40);
+    expect(preview).toHaveAttribute("aria-hidden", "true");
+    expect(sharp).not.toBeVisible();
+    finishLoad(blob);
+    await waitFor(() => expect(sharp).toBeVisible());
+    await waitFor(() => expect(preview).not.toBeVisible());
+    expect(surface.getBoundingClientRect().toJSON()).toEqual(bounds);
+  } finally { finishLoad(blob); view.unmount(); canvasSpy.mockRestore(); release(); }
+});
+
 test("image cards skip broken slides and separate pagination from opening a note", async () => {
   await page.viewport(390, 844);
   const blob = await new Promise<Blob>(resolve => document.createElement("canvas").toBlob(value => resolve(value!)));
-  const release = setStorybookBrowserAssets({ "assets/a.png": blob, "assets/b.png": blob, "assets/c.png": blob });
+  let finishCover!: (blob: Blob) => void;
+  const pendingCover = new Promise<Blob>(resolve => { finishCover = resolve; });
+  const release = setStorybookBrowserAssets({ "assets/a.png": pendingCover, "assets/b.png": blob, "assets/c.png": blob });
   const note = { ...editorNote, title: "多图笔记", body: "![坏图](../assets/missing.png)\n\n![第一张](../assets/a.png)\n\n![第二张](../assets/b.png)\n\n![第三张](../assets/c.png)" };
   const onOpen = vi.fn();
   try {
@@ -1028,11 +1119,20 @@ test("image cards skip broken slides and separate pagination from opening a note
       onLoadMore={() => {}} onError={() => {}} formatDate={() => "今天"} /></PreviewModeProvider>;
     const view = render(collection(note));
     const ui = within(view.container);
-    await ui.findByText("1 / 3");
+    await ui.findByText("1 / 3", {}, { timeout: 5000 });
     const gallery = ui.getByRole("group", { name:"笔记图片" });
     const height = gallery.getBoundingClientRect().height;
     expect(height).toBeGreaterThan(0);
-    const dots = ui.getByRole("group", { name: "选择图片" });
+    const firstImage = ui.getByAltText("第一张");
+    const coverSurface = firstImage.parentElement!;
+    expect(coverSurface).toHaveAttribute("data-image-state", "loading");
+    expect(getComputedStyle(coverSurface).backgroundColor).toBe(getComputedStyle(gallery.closest(".ui-note-card")!).backgroundColor);
+    expect(firstImage).not.toBeVisible();
+    expect(ui.queryByRole("group", { name: "选择图片" })).toBeNull();
+    finishCover(blob);
+    const dots = await ui.findByRole("group", { name: "选择图片" });
+    await waitFor(() => expect(firstImage).toBeVisible());
+    expect(gallery.getBoundingClientRect().height).toBe(height);
     expect(getComputedStyle(dots).height).toBe("16px");
     expect(getComputedStyle(within(dots).getByRole("button", { name: "切换到第 1 张图片" })).height).toBe("24px");
     if (matchMedia("(hover: hover) and (pointer: fine)").matches) {
@@ -1076,7 +1176,7 @@ test("image cards skip broken slides and separate pagination from opening a note
     view.rerender(collection({ ...note, body: "![坏图](../assets/missing.png)", contentTypeOverride: "text", cardPreview: {images:[], text:"文字摘要"} }));
     await ui.findByText("文字摘要");
     expect(ui.queryByRole("img")).toBeNull();
-  } finally { release(); }
+  } finally { finishCover(blob); release(); }
 });
 
 test("card previews align at the top, truncate overflowing text with a three-line clamp", async () => {
@@ -3708,9 +3808,10 @@ test("Web tag directory supports flat labels, renaming and responsive layouts", 
         expect(chip.height).toBe(36);
         const tab = directory.getByRole("tab", {name: "全部"});
         expect(getComputedStyle(coffee).paddingInlineStart).toBe(getComputedStyle(tab).paddingInlineStart);
-        expect(getComputedStyle(coffee).columnGap).toBe(getComputedStyle(tab).columnGap);
+        expect(getComputedStyle(coffee).columnGap).toBe("6px");
+        expect(getComputedStyle(tab).columnGap).toBe("4px");
         expect(getComputedStyle(coffee.closest("ul")!).gap).toBe("8px");
-        expect(getComputedStyle(tab.closest('[role="tablist"]')!).columnGap).toBe(width < 768 ? "normal" : "8px");
+        expect(getComputedStyle(tab.closest('[role="tablist"]')!).columnGap).toBe("normal");
         expect(actions.right).toBeLessThan(chip.right);
         expect(actions.top + actions.height / 2).toBeCloseTo(chip.top + chip.height / 2, 1);
         expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width + 1);

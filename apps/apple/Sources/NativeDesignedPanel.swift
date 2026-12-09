@@ -257,8 +257,11 @@ struct NativeDesignedPanel: View {
                                 let isTag = item.id.hasPrefix("tag:")
                                 Button { send(item.id) } label: {
                                     HStack(spacing: 8) {
-                                        NativeSidebarIcon(symbol: isTag ? "hash" : "tag-file", size: 16)
-                                            .foregroundStyle(color("icon-secondary"))
+                                        if isTag {
+                                            IOSTagIcon(action: item, color: host.tagColors[item.title].map(IOSAppearance.tagColor) ?? color("icon-secondary"), size: 16)
+                                        } else {
+                                            NativeSidebarIcon(symbol: "tag-file", size: 16).foregroundStyle(color("icon-secondary"))
+                                        }
                                         highlighted(item.title).lineLimit(1)
                                     }
                                     .padding(.horizontal, rowInset).padding(.vertical, 8)

@@ -1,61 +1,42 @@
-import { useEffect, useRef, useState, type DragEventHandler } from "react";
-import { bindNoteImage } from "../../src/note-image";
+import { Suspense, useEffect, useRef, useState, type DragEventHandler } from "react";
+import { recoverableLazy } from "../components/recoverable-lazy";
 import { isBrowserVault } from "../../src/client-mode";
 import { useNoteImage } from "../../src/use-note-image";
 import { mermaidSVG } from "../../src/mermaid-svg";
 import { Button } from "../components/button";
 import { ActionGroup, useMobileActionGroup } from "../components/action-group";
-import { Dialog, DialogClose, DialogContent, DialogTitle } from "../components/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/tabs";
 import { HugeiconsIcon } from "@hugeicons/react";
 import SourceCodeIcon from "@hugeicons/core-free-icons/SourceCodeIcon";
 import GitBranchIcon from "@hugeicons/core-free-icons/GitBranchIcon";
 import Layout2RowIcon from "@hugeicons/core-free-icons/Layout2RowIcon";
-import { CloseIcon } from "../icons";
 import "./note-content.css";
 
 export type VaultImageProps = { source: string; alt: string; width?: string | number; height?: string | number; loading?: "lazy"; interactive?: boolean; onDragStart?: DragEventHandler<HTMLImageElement> };
 
-function ViewerClose({ label }: { label: string }) {
-  const grouped = useMobileActionGroup();
-  const close = <DialogClose render={<Button variant={grouped ? "ghost" : "outline"} size={grouped ? "icon" : "icon-lg"} className={grouped ? undefined : "note-viewer-close"} aria-label={label} />}><CloseIcon aria-hidden="true" /></DialogClose>;
-  return grouped ? <ActionGroup className="note-viewer-close" aria-label="查看器操作">{close}</ActionGroup> : close;
-}
-
 export function VaultImage({ source, alt, width, height, loading, interactive = true, onDragStart }: VaultImageProps) {
-  const { ref: image, state, dimensions, onLoaded, onFailed, retry } = useNoteImage(source, loading === 'lazy');
+  const { ref: image, state, resolvedSource, dimensions, onLoaded, onFailed, retry } = useNoteImage(source, loading === 'lazy');
   const [open, setOpen] = useState(false);
   const dragged = useRef(false);
+  const live = (resolvedSource ?? source).endsWith(".livephoto/cover.jpg");
   const visual = <>
     <img ref={image} src={source.startsWith("memocard-resolve:") || isBrowserVault ? undefined : source} alt={alt} loading={dimensions ? undefined : loading} width={width ?? dimensions?.width} height={height ?? dimensions?.height} draggable={!!onDragStart} onPointerDown={() => { dragged.current = false; }} onDragStart={onDragStart ? event => { onDragStart(event); dragged.current = !event.defaultPrevented; } : undefined} onLoad={onLoaded} onError={onFailed} />
+    {live && interactive && <span className="note-live-badge" aria-hidden="true">▶ 实况</span>}
     {state === "loading" && <span className="sr-only">正在读取图片…</span>}
     {state === "failed" && <span className="note-image-message">图片暂时无法读取</span>}
   </>;
   return <>
-    {interactive ? <Button variant="ghost" type="button" className="ui-note-image" data-image-state={state} data-image-width={Boolean(width) || undefined} data-image-sized={Boolean((width && height) || dimensions) || undefined} aria-label={alt ? `查看大图 ${alt}` : "查看大图"} aria-busy={state === "loading"} onClick={event => { event.stopPropagation(); if (!dragged.current || event.detail === 0) setOpen(true); }}>{visual}</Button>
+    {interactive ? <Button variant="ghost" type="button" className="ui-note-image" data-image-state={state} data-image-width={Boolean(width) || undefined} data-image-sized={Boolean((width && height) || dimensions) || undefined} aria-label={live ? `播放实况照片 ${alt}`.trim() : alt ? `查看大图 ${alt}` : "查看大图"} aria-busy={state === "loading"} onClick={event => { event.stopPropagation(); if (!dragged.current || event.detail === 0) setOpen(true); }}>{visual}</Button>
       : <span className="ui-note-image" data-image-state={state} data-image-width={Boolean(width) || undefined} data-image-sized={Boolean((width && height) || dimensions) || undefined}>{visual}</span>}
     {interactive && state === 'failed' && <Button type="button" variant="ghost" size="sm" aria-label={`重试读取图片 ${alt}`} onClick={event => { event.stopPropagation(); retry(); }}>重试</Button>}
     {open && <ImageViewer source={source} alt={alt || "笔记图片"} onClose={() => setOpen(false)} />}
   </>;
 }
 
-export function ImageViewer({ source, alt, onClose }: { source: string; alt: string; onClose: () => void }) {
-  const [result, setResult] = useState<{ source: string; url?: string; failed?: boolean }>();
-  useEffect(() => {
-    const image = new Image();
-    image.onload = () => setResult({ source, url: image.src });
-    image.onerror = () => setResult({ source, failed: true });
-    const dispose = bindNoteImage(image, source, () => setResult({ source, failed: true }));
-    return () => { image.onload = null; image.onerror = null; dispose(); };
-  }, [source]);
-  const current = result?.source === source ? result : undefined;
-  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
-    <DialogContent className="ui-note-viewer" aria-describedby={undefined} showCloseButton={false} onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
-      <DialogTitle className="sr-only">{alt}</DialogTitle>
-      <ViewerClose label="关闭图片" />
-      {current?.url ? <img className="note-viewer-image" src={current.url} alt={alt} /> : <p role={current?.failed ? "alert" : "status"}>{current?.failed ? "图片暂时无法读取，请检查文件是否可用。" : "正在读取图片…"}</p>}
-    </DialogContent>
-  </Dialog>;
+const MediaViewer = recoverableLazy(() => import("./NoteMediaViewer"), "查看器");
+
+export function ImageViewer(props: { source: string; alt: string; onClose: () => void }) {
+  return <Suspense fallback={null}><MediaViewer {...props} closeLabel="关闭图片" /></Suspense>;
 }
 
 function Diagram({ svg, enlarged = false }: { svg: string; enlarged?: boolean }) {
@@ -91,13 +72,11 @@ function MermaidDiagram({ source, interactive = true }: { source: string; intera
     {current?.svg ? <div className="note-diagram-scroll" role="region" aria-label="Mermaid 图形预览，可横向滚动" tabIndex={interactive ? 0 : -1}>
       {interactive ? <Button variant="ghost" className="note-diagram-trigger" aria-label="放大 Mermaid 图表" onClick={() => setOpen(true)}><Diagram svg={current.svg} /></Button> : <Diagram svg={current.svg} />}
     </div> : <p className="text-sm text-secondary" role={current?.failed ? "alert" : "status"}>{current?.failed ? "暂时无法预览，请检查语法或图表类型。源码已保留。" : "正在生成图表预览…"}</p>}
-    {open && current?.svg && <Dialog open onOpenChange={value => { if (!value) setOpen(false); }}>
-      <DialogContent className="ui-note-viewer" aria-describedby={undefined} showCloseButton={false} onClick={event => { if (event.target === event.currentTarget) setOpen(false); }}>
-        <DialogTitle className="sr-only">Mermaid 图表</DialogTitle>
-        <ViewerClose label="关闭图表" />
+    {open && current?.svg && <Suspense fallback={null}>
+      <MediaViewer alt="Mermaid 图表" closeLabel="关闭图表" onClose={() => setOpen(false)}>
         <div className="note-diagram-enlarged" role="region" aria-label="Mermaid 大图，可滚动" tabIndex={0}><Diagram svg={current.svg} enlarged /></div>
-      </DialogContent>
-    </Dialog>}
+      </MediaViewer>
+    </Suspense>}
   </div>;
 }
 

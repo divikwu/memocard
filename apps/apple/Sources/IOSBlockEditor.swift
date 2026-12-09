@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftMath
 import SwiftUI
 
@@ -156,7 +157,12 @@ struct IOSBlockEditor<Header: View>: View {
         rows.allObjects.first { $0.window != nil && $0.convert($0.bounds, to: scroll).contains(point) }
     }
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        row(at: touch.location(in: scroll))?.canLift == true
+        var view = touch.view
+        while let ancestor = view, ancestor !== scroll {
+            if ancestor is PHLivePhotoView { return false }
+            view = ancestor.superview
+        }
+        return row(at: touch.location(in: scroll))?.canLift == true
     }
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer

@@ -6,4 +6,5 @@ const runtime = isBrowserVault ? await import('./browser-vault') : undefined;
 
 export const browserTransport = runtime?.browserTransport;
 export const getBrowserVaultBinding = () => runtime?.getBrowserVaultBinding() ?? null;
-export const readBrowserAsset = (path: string, expectedBinding?: string) => runtime!.readBrowserAsset(path, expectedBinding);
+export const readBrowserAsset = (...args: Parameters<typeof import('./browser-vault').readBrowserAsset>) =>
+  runtime!.readBrowserAsset(...args);

@@ -29,7 +29,7 @@ type Options = {
   parseLegacy?: typeof parseBrowserNote;
   parseCompatible?: typeof parseObsidianNote;
 };
-const propertyOperations = ["getNoteProperties", "updateNoteProperty"];
+const propertyOperations = ["getNoteProperties", "updateNoteProperty", "setNoteCreatedAt"];
 const operations = ["getStatus", "queryNotes", "getNote", "saveNote", ...propertyOperations, "getPropertyLabels", "renamePropertyLabel", "getPropertyLayout", "setPropertyLayout", "getPropertyIcons", "setPropertyIcon", "getNotePins", "setNotePinned", "getTagPreferences", "setTagPreferences", "listTags", "listFolders", "resolveLink", "saveDraft", "getDrafts", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "importAttachment"];
 const coverageEmpty = (): Coverage => ({ complete: false, indexed: 0, pending: 0, issues: 0, indexedAt: null });
 const now = () => new Date().toISOString();
@@ -426,8 +426,9 @@ export class BrowserVault {
       const snapshot=await this.scan(selected);
       if(!snapshot.coverage.complete)throw new BrowserVaultError('SCAN_INCOMPLETE','笔记库尚未完成校验，请稍后重试。');
       if(snapshot.duplicateIds.has(id))throw new BrowserVaultError('DUPLICATE_ID','笔记 ID 重复，无法删除。');
-      const note=snapshot.parsed.find(item=>item.note.id===id && !item.note.deletedAt)?.note;
-      if(!note)throw new BrowserVaultError('NOTE_NOT_FOUND','找不到此笔记。');
+      const item=snapshot.parsed.find(item=>item.note.id===id && !item.note.deletedAt);
+      if(!item)throw new BrowserVaultError('NOTE_NOT_FOUND','找不到此笔记。');
+      const note = item.note;
       return this.lock(`memocard:browser:index:${this.scope(selected)}`,async()=>{
         await this.active(selected);
         const parts=safeParts(note.relativePath,this.compatible ? 'vault' : 'notes');
@@ -442,7 +443,7 @@ export class BrowserVault {
         try{await this.active(selected);await stream.write(bytes);await stream.close();}
         catch(error){await stream.abort().catch(()=>undefined);throw error;}
         if(await sha256(await readBytes(backup))!==baseHash)throw new BrowserVaultError('IO_ERROR','回收副本校验失败，原笔记已保留。');
-        await (await import('./browser-trash')).writeTrashMetadata(selected.handle,token,note);
+        await (await import('./browser-trash')).writeTrashMetadata(selected.handle,token,note,item.identityCreatedAt);
         await this.active(selected);
         const current=await fileAt(selected.handle,note.relativePath,this.compatible ? 'vault' : 'notes');
         if(!await current.isSameEntry(source) || await sha256(await readBytes(current))!==baseHash)throw new BrowserVaultError('HASH_CONFLICT','笔记已在其他位置修改，原笔记和回收副本均已保留。');
@@ -493,7 +494,7 @@ export class BrowserVault {
           const bytes = await readBytes(file);
           before = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
           if (await sha256(bytes) !== save.baseHash) throw new BrowserVaultError("HASH_CONFLICT", "文件已在其他位置修改，原文未被覆盖；草稿仍然保留。");
-          const parsed = this.compatible ? await parseObsidianNote(bytes, path, selected.vaultId, { id: save.id, path, hash: save.baseHash!, createdAt: existing!.note.createdAt }, (await file.getFile()).lastModified) : await parseBrowserNote(bytes, path, selected.vaultId);
+          const parsed = this.compatible ? await parseObsidianNote(bytes, path, selected.vaultId, { id: save.id, path, hash: save.baseHash!, createdAt: existing!.identityCreatedAt }, (await file.getFile()).lastModified) : await parseBrowserNote(bytes, path, selected.vaultId);
           original = parsed;
           if (parsed.note.id !== save.id || parsed.note.deletedAt) throw new BrowserVaultError("HASH_CONFLICT", "目标文件的身份或删除状态已改变。");
           frontmatter = parsed.frontmatter;
@@ -506,7 +507,8 @@ export class BrowserVault {
         let definitionSource:string | null = null;
         if (!existing) {
           const { inheritedProperties, parsePropertyDefinitions, propertyDefinitionPath } = await import('./property-definitions');
-          const { readProperties, patchProperty } = await import('./note-properties');
+          const { readProperties } = await import('./note-properties');
+          const { patchProperty } = await import('./patch-note-property');
           const { renameSource } = await import('./browser-rename');
           definitionSource = await renameSource(selected.handle,propertyDefinitionPath,this.compatible);
           let definitions;
@@ -519,7 +521,7 @@ export class BrowserVault {
           bytes = textBytes(source);
         }
         if (bytes.length > 8 * 1024 * 1024) throw new BrowserVaultError('NOTE_TOO_LARGE','单条 Markdown 最大支持 8 MiB。');
-        const identity = {id:save.id,path,hash:await sha256(bytes),createdAt:existing?.note.createdAt ?? now()};
+        const identity = {id:save.id,path,hash:await sha256(bytes),createdAt:existing?.identityCreatedAt ?? now()};
         const saved = this.compatible ? await parseObsidianNote(bytes, path, selected.vaultId, identity, Date.now()) : await parseBrowserNote(bytes, path, selected.vaultId);
         const newlyCreated = !file;
         await this.active(selected);
@@ -738,15 +740,24 @@ export class BrowserVault {
     });
   }
 
-  async asset(path: string, expectedBinding?: string): Promise<Blob> {
+  async asset(path: string, expectedBinding?: string, onCoverVersion?: (version: string) => void): Promise<Blob> {
     const selected = this.selection;
     await this.initialize();
     const context = selected ?? this.selection;
     this.requireBinding(context, expectedBinding);
     await this.active(context);
     safeParts(path, this.compatible ? "vault" : "assets");
-    if (!/\.(png|jpe?g|webp|gif|heic|heif|dng)$/i.test(path)) throw new BrowserVaultError("PATH_NOT_ALLOWED", "只允许读取笔记库中的图片附件。");
+    const motion = path.endsWith('.livephoto/motion.mp4');
+    if (!motion && !/\.(png|jpe?g|webp|gif|heic|heif|dng)$/i.test(path)) throw new BrowserVaultError("PATH_NOT_ALLOWED", "只允许读取笔记库中的图片或实况照片附件。");
     const file = await (await fileAt(context.handle, path, this.compatible ? "vault" : "assets")).getFile();
+    if (motion) {
+      this.requireBinding(context, expectedBinding);
+      return file.slice(0, file.size, 'video/mp4');
+    }
+    if (onCoverVersion) {
+      this.requireBinding(context, expectedBinding);
+      onCoverVersion(JSON.stringify([context.binding, path, file.lastModified, file.size]));
+    }
     if (/\.dng$/i.test(path)) {
       const { dngPreview } = await import('./dng-preview');
       const preview = await dngPreview(file);
@@ -766,7 +777,7 @@ export class BrowserVault {
     if (operation === "getEnvironment") return this.environment();
     if (operation === "getStatus") return this.status(selected);
     this.requireBinding(selected, params.vaultBinding);
-    if (["queryNotes", "listTags", "getNoteProperties", "updateNoteProperty", "getNote", "saveNote", "saveDraft", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "importAttachment"].includes(operation) && params.vaultId !== undefined && params.vaultId !== selected.vaultId) throw new BrowserVaultError('VAULT_CHANGED', '笔记库已切换，请重新打开笔记。');
+    if (["queryNotes", "listTags", "getNoteProperties", "updateNoteProperty", "setNoteCreatedAt", "getNote", "saveNote", "saveDraft", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "importAttachment"].includes(operation) && params.vaultId !== undefined && params.vaultId !== selected.vaultId) throw new BrowserVaultError('VAULT_CHANGED', '笔记库已切换，请重新打开笔记。');
     if (operation === "saveDraft") return this.storeDraft(selected, this.saveParams(params));
     if (operation === "getDrafts") {
       const drafts = await this.storage.drafts(this.scope(selected));
@@ -878,4 +889,5 @@ export const browserVault = new BrowserVault();
 export function createBrowserTransport(options: Options = {}) { return new BrowserVault(options).request; }
 export const browserTransport = browserVault.request;
 export const getBrowserVaultBinding = () => browserVault.binding;
-export const readBrowserAsset = (path: string, expectedBinding?: string) => browserVault.asset(path, expectedBinding);
+export const readBrowserAsset = (path: string, expectedBinding?: string, onCoverVersion?: (version: string) => void) =>
+  browserVault.asset(path, expectedBinding, onCoverVersion);

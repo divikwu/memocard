@@ -5,6 +5,21 @@ import type { PropertyChange } from '@memocard/contracts';
 const initial: Draft = { id: 'a', body: '', tags: [], baseHash: null, relativePath: 'notes/a.md' };
 const note = { id: 'a', contentHash: 'new-hash' };
 afterEach(() => vi.useRealTimers());
+it('serializes creation time with body edits and uses the returned hash for the next save', async () => {
+ const createdAt = '2020-02-29T06:05:00.000Z';
+ const transport = vi.fn(async (op:string,params:Record<string,unknown>) => ({...note,body:params.body,createdAt,contentHash:op === 'saveNote' ? 'body-hash' : 'time-hash'}));
+ const committed = vi.fn();
+ const session = new EditorSession({...initial,baseHash:'original',vaultBinding:'bound'},transport as never,false,vi.fn(),committed);
+ session.update('edited body');
+ await session.setCreatedAt(createdAt);
+ expect(transport.mock.calls.map(([op]) => op)).toEqual(['saveNote','setNoteCreatedAt']);
+ expect(transport).toHaveBeenLastCalledWith('setNoteCreatedAt',expect.objectContaining({id:'a',baseHash:'body-hash',vaultBinding:'bound',createdAt}));
+ expect(committed).toHaveBeenLastCalledWith(expect.objectContaining({createdAt,contentHash:'time-hash'}));
+ session.update('later edit');
+ await session.flush();
+ expect(transport).toHaveBeenLastCalledWith('saveNote',expect.objectContaining({body:'later edit',baseHash:'time-hash'}));
+ session.dispose();
+});
 it('keeps a quick-capture recovery reference when opening an isolated page draft',async()=>{
  const recoveredFrom={draftKey:'capture-draft',revision:'capture-revision'};
  const transport=vi.fn(async(op:string)=>op==='saveNote' ? {...note,body:'Continue writing'} : undefined);

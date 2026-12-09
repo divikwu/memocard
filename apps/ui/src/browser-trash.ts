@@ -8,12 +8,15 @@ type Metadata={id:string;relativePath:string;createdAt:string;deletedAt:string};
 type Context={root:BrowserDirectoryHandle;vaultId:string;compatible:boolean;active:()=>Promise<unknown>};
 const decode=(bytes:Uint8Array)=>new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
 const missing=(cause:unknown)=>cause instanceof Error && cause.name==='NotFoundError';
-export async function writeTrashMetadata(root:BrowserDirectoryHandle,token:string,note:Note) {
+export async function writeTrashMetadata(root:BrowserDirectoryHandle,token:string,note:Note,identityCreatedAt:string) {
   const directory=await trashDirectory(root,token),file=await directory.getFileHandle('entry.json',{create:true}),stream=await file.createWritable({mode:'exclusive'});
-  try{await stream.write(JSON.stringify({id:note.id,relativePath:note.relativePath,createdAt:note.createdAt,deletedAt:new Date().toISOString()}));await stream.close();}
+  try{await stream.write(JSON.stringify({id:note.id,relativePath:note.relativePath,createdAt:identityCreatedAt,deletedAt:new Date().toISOString()}));await stream.close();}
   catch(cause){await stream.abort().catch(()=>undefined);throw cause;}
 }
 export async function readTrashedNote(context:Context,key:string):Promise<TrashNote> {
+  return (await readTrashEntry(context,key)).value;
+}
+async function readTrashEntry(context:Context,key:string) {
   const [token,...parts]=trashParts(key),relativePath=parts.join('/');
   await context.active();
   const file=await trashFile(context.root,key),bytes=await readBytes(file),directory=await trashDirectory(context.root,token);
@@ -26,7 +29,7 @@ export async function readTrashedNote(context:Context,key:string):Promise<TrashN
   const note=context.compatible ? (await parseObsidianNote(bytes,relativePath,context.vaultId,identity,modified)).note : (await parseBrowserNote(bytes,relativePath,context.vaultId)).note;
   if(record && note.id!==record.id)throw new BrowserVaultError('INVALID_TRASH','回收记录与笔记身份不匹配。');
   await context.active();
-  return {trashKey:key,deletedAt,note};
+  return {value:{trashKey:key,deletedAt,note},identity};
 }
 export async function getTrash(context:Context):Promise<TrashList> {
   const result:TrashList={notes:[],issues:[]};
@@ -53,7 +56,7 @@ export async function getTrash(context:Context):Promise<TrashList> {
   return result;
 }
 export async function restoreNote(context:Context,key:string,baseHash:string,storage:BrowserVaultStorage,scope:string,snapshot:{parsed:ParsedBrowserNote[];duplicateIds:Set<string>;coverage:Coverage}):Promise<Note> {
-  const value=await readTrashedNote(context,key),bytes=await readBytes(await trashFile(context.root,key));
+  const {value,identity:archivedIdentity}=await readTrashEntry(context,key),bytes=await readBytes(await trashFile(context.root,key));
   if(value.note.contentHash!==baseHash || await sha256(bytes)!==baseHash)throw new BrowserVaultError('HASH_CONFLICT','回收笔记已变化，请刷新后重试。');
   if(!snapshot.coverage.complete)throw new BrowserVaultError('SCAN_INCOMPLETE','笔记库尚未完成校验，请稍后重试。');
   if(snapshot.parsed.some(item=>item.note.id===value.note.id))throw new BrowserVaultError('DUPLICATE_ID','此笔记身份已存在，回收记录已保留。');
@@ -63,7 +66,7 @@ export async function restoreNote(context:Context,key:string,baseHash:string,sto
   const names=new Set<string>();for await(const [name]of directory.entries())names.add(name.normalize('NFC').toLowerCase());
   let name=original,count=2;
   while(names.has(name.normalize('NFC').toLowerCase()))name=original.replace(/(\.md)$/i,` (${count++})$1`);
-  const path=[...prefix,name].join('/'),source=decode(bytes),identity:FileIdentity={id:value.note.id,path,hash:baseHash,createdAt:value.note.createdAt};
+  const path=[...prefix,name].join('/'),source=decode(bytes),identity:FileIdentity={id:value.note.id,path,hash:baseHash,createdAt:archivedIdentity.createdAt};
   const journal={changes:[{path,before:null,after:source},{path:'.memocard/trash/'+key,before:source,after:null}],identities:await storage.identities(scope)};
   await commitRename(context.root,context.compatible,storage,scope,journal,context.active,false,identity);
   const restored=context.compatible ? await parseObsidianNote(bytes,path,context.vaultId,identity,Date.now()) : await parseBrowserNote(bytes,path,context.vaultId);

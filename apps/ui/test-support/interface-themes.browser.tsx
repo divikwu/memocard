@@ -210,9 +210,8 @@ test("minimal theme aligns visible page titles with the all-notes heading", asyn
     const expectedPageColor = pageColor();
     const baseline = typography(await canvas.findByRole("heading", { name: "所有笔记", level: 1 }));
     expect(baseline).toMatchObject({ fontSize: "32px", fontWeight: "700" });
-    const measureTabs = async (label: string) => {
-      const list = await canvas.findByRole("tablist", { name: label });
-      const [selected, inactive] = within(list).getAllByRole("tab");
+    const measureSegments = async (list: HTMLElement, role: "button" | "tab") => {
+      const [selected, inactive] = within(list).getAllByRole(role);
       const styles = (tab: HTMLElement) => {
         const { height, paddingInline, columnGap, fontWeight, backgroundColor, transitionProperty } = getComputedStyle(tab);
         return { height, paddingInline, columnGap, fontWeight, backgroundColor, transitionProperty };
@@ -221,14 +220,16 @@ test("minimal theme aligns visible page titles with the all-notes heading", asyn
       await userEvent.hover(inactive);
       const onHover = styles(inactive);
       await userEvent.unhover(inactive);
-      const indicator = await waitFor(() => {
-        const element = list.querySelector('[data-slot="tabs-indicator"]');
+      const indicator = role === "button" ? getComputedStyle(list, "::before") : getComputedStyle(await waitFor(() => {
+        const element = list.querySelector('[data-slot="tabs-indicator"]:not([hidden])');
         expect(element).not.toBeNull();
         return element!;
-      });
-      return { gap: getComputedStyle(list).columnGap, selected: styles(selected), indicator: getComputedStyle(indicator).backgroundColor, atRest, onHover };
+      }));
+      const { height, padding, columnGap, backgroundColor } = getComputedStyle(list);
+      return { height, padding, columnGap, backgroundColor, selected: styles(selected), indicator: indicator.backgroundColor, atRest, onHover };
     };
-    const noteTabs = await measureTabs("内容类型");
+    await act(async () => { await current.onNavigate("home"); });
+    const homeLayout = await measureSegments(await canvas.findByRole("group", { name: "主页布局" }), "button");
     for (const [route, name, bodySelector] of [
       ["notes", "所有笔记", ".ui-note-collection"], ["tags", "标签", ".ui-tag-directory-tabs"],
       ["settings", "设置", ".web-settings-panel"], ["trash", "回收站", ".ui-trash > header + *"],
@@ -247,7 +248,15 @@ test("minimal theme aligns visible page titles with the all-notes heading", asyn
       if (route === "tags") {
         expect(body.getBoundingClientRect().width).toBe(1280);
         expect(getComputedStyle(body).rowGap).toBe("12px");
-        expect(await measureTabs("标签视图")).toEqual(noteTabs);
+        const tagViews = canvas.getByRole("tablist", { name: "标签视图" });
+        expect(await measureSegments(tagViews, "tab")).toEqual(homeLayout);
+        const all = within(tagViews).getByRole("tab", { name: "全部" });
+        const groups = within(tagViews).getByRole("tab", { name: "标签群组" });
+        await userEvent.click(groups);
+        expect(canvas.getByRole("tabpanel", { name: "标签群组" })).toBeVisible();
+        await userEvent.keyboard("{ArrowLeft}");
+        expect(all).toHaveFocus();
+        expect(canvas.getByRole("tabpanel", { name: "全部" })).toBeVisible();
         expect(getComputedStyle(body.querySelector(".ui-tag-directory-panel:not([hidden])")!).borderRadius).toBe("16px");
       }
       if (route === "settings") {
@@ -498,7 +507,7 @@ test.each(["home", "notes"])("returns to a paged %s card collection and reopens 
     const card = await canvas.findByRole("button", {name:`打开 ${target.title?.trim() || "新内容"}`});
     const row = card.closest("li")!;
     // Keep a reference to the mounted preview, including its image element.
-    const cover = await waitFor(() => { const img = row.querySelector("img"); expect(img).not.toBeNull(); return img!; });
+    const cover = await waitFor(() => { const img = row.querySelector<HTMLImageElement>("img:not([data-cover-preview])"); expect(img).not.toBeNull(); return img!; });
     const scroll = view.container.querySelector<HTMLElement>("#web-main-content")!;
     card.scrollIntoView({block:"center"});
     await waitFor(() => expect(cover.naturalWidth).toBe(24));
@@ -513,7 +522,7 @@ test.each(["home", "notes"])("returns to a paged %s card collection and reopens 
     const breadcrumbs = canvas.getByRole("navigation", {name:"当前位置"});
     await userEvent.click(within(breadcrumbs).getByRole("button", {name:route === "home" ? "主页" : "所有笔记"}));
     await waitFor(() => expect(card).toBeVisible());
-    expect(row.querySelector("img")).toBe(cover);
+    expect(row.querySelector("img:not([data-cover-preview])")).toBe(cover);
     expect(scroll.scrollTop).toBeCloseTo(top, 0);
     expect(canvas.getByRole("list", {name:"笔记列表"}).children).toHaveLength(37);
     hold = true;

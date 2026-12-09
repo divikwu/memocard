@@ -1075,6 +1075,19 @@ describe("independent browser vault", () => {
     await expect(call(h.core, "importAttachment", { name: "fake.png", base64: btoa("not an image"), noteId })).rejects.toMatchObject({ code: "INVALID_ATTACHMENT" });
   });
 
+  it("reads only the web rendition of a Live Photo as video from the selected vault", async () => {
+    const h = await open();
+    const assets = await h.root.getDirectoryHandle("assets");
+    const pair = await assets.getDirectoryHandle("test.livephoto", { create: true });
+    pair.children.set("motion.mp4", new TestFile("motion.mp4", "motion"));
+    const video = await h.core.asset("assets/test.livephoto/motion.mp4");
+    expect(video.type).toBe("video/mp4");
+    expect(await video.text()).toBe("motion");
+    for (const path of ["assets/video.mp4", "assets/test.livephoto/paired.mov"]) {
+      await expect(h.core.asset(path)).rejects.toMatchObject({ code: "PATH_NOT_ALLOWED" });
+    }
+  });
+
   it("requires successful image decoding before creating an attachment file", async () => {
     const root = await fixture();
     const core = new BrowserVault({ storage: new TestStorage(), lock, supported: () => true, picker: async () => root,
@@ -1165,6 +1178,66 @@ describe("Obsidian shared folders", () => {
     const plainNote = page.notes.find(note => note.relativePath === "Plain.md")!;
     await call(reopened.core, "saveNote", { id: plainNote.id, body: "Still plain", tags: [], baseHash: plainNote.contentHash });
     expect(plain.text).toBe("Still plain");
+  });
+
+  it("reads the creation time edited on iOS for an Obsidian file without using the owner's createdAt field", async () => {
+    const root = new TestDirectory("Obsidian");
+    const time = "2024-06-12T12:34:00.000Z";
+    root.children.set("Edited.md", new TestFile("Edited.md", `---\ncreatedAt: yesterday\n"memocard:createdAt": "${time}"\n---\nBody`));
+    const h = harness(root);
+    await call(h.core, "selectVault");
+    const { notes } = await call<NotePage>(h.core, "queryNotes");
+    expect(notes[0].createdAt).toBe(time);
+    const data = await call<NoteProperties>(h.core, "getNoteProperties", { id: notes[0].id });
+    expect(data.properties.map(field => field.name)).not.toContain("memocard:createdAt");
+  });
+
+  it('keeps the original Obsidian date after saving, restoring and removing a creation time override', async () => {
+    const root = new TestDirectory('Obsidian');
+    root.children.set('Field.md', new TestFile('Field.md', 'Original'));
+    const h = harness(root);
+    await call(h.core, 'selectVault');
+    const [original] = (await call<NotePage>(h.core, 'queryNotes')).notes;
+    const changed = await call<Note>(h.core, 'setNoteCreatedAt', {id:original.id, baseHash:original.contentHash, createdAt:'2001-01-01T00:00:00Z'});
+    const edited = await call<Note>(h.core, 'saveNote', {id:original.id, baseHash:changed.contentHash, body:'Edited', tags:[]});
+    await call(h.core, 'deleteNote', {id:edited.id, baseHash:edited.contentHash});
+    const [item] = (await call<import('@memocard/contracts').TrashList>(h.core, 'getTrash')).notes;
+    const restored = await call<Note>(h.core, 'restoreNote', {trashKey:item.trashKey, baseHash:item.contentHash});
+    expect(restored.createdAt).toBe(changed.createdAt);
+    (await root.getFileHandle(restored.relativePath)).bytes = bytes('Edited');
+    const reopened = harness(root, h.storage);
+    await call(reopened.core, 'selectVault');
+    expect(await call<Note>(reopened.core, 'getNote', {id:original.id})).toMatchObject({createdAt:original.createdAt});
+  });
+
+  it.each(['legacy','obsidian'])('saves creation time in %s files and reopens with the new sort order', async format => {
+    const legacy = format === 'legacy';
+    const root = legacy ? await fixture() : new TestDirectory('Obsidian');
+    const directory = legacy ? await root.getDirectoryHandle('notes') : root;
+    const key = legacy ? 'createdAt' : 'memocard:createdAt';
+    const original = legacy ? source().replace('04:00:00Z"','04:00:00Z" # original') :
+      '---\r\ncreatedAt: yesterday\r\n"memocard:createdAt": "2026-09-28T04:00:00Z" # original\r\n---\r\nBody';
+    const file = new TestFile(legacy ? `${noteId}.md` : 'First.md', original);
+    directory.children.set(file.name,file);
+    const second = new TestFile(legacy ? `${secondId}.md` : 'Second.md', legacy ? source(secondId) : 'Another note');
+    directory.children.set(second.name,second);
+    const h = harness(root);
+    await call(h.core,'selectVault');
+    const page = await call<NotePage>(h.core,'queryNotes');
+    const before = page.notes.find(item => item.relativePath.endsWith(file.name))!;
+    const params = {id:before.id,baseHash:before.contentHash,createdAt:'2001-02-03T14:05:00+08:00'};
+    await expect(call(h.core,'setNoteCreatedAt',{...params,createdAt:'2001-02-30'})).rejects.toMatchObject({code:'INVALID_DATE'});
+    await expect(call(h.core,'updateNoteProperty',{...params,name:key,type:'text',value:params.createdAt})).rejects.toMatchObject({code:'INVALID_PROPERTY'});
+    expect(file.text).toBe(original);
+    const saved = await call<Note>(h.core,'setNoteCreatedAt',params);
+    expect(saved).toMatchObject({id:before.id,createdAt:'2001-02-03T06:05:00.000Z',propertyData:{contentHash:saved.contentHash}});
+    expect(file.text).toContain('"2001-02-03T06:05:00.000Z" # original');
+    if (!legacy) expect(file.text).toContain('createdAt: yesterday\r\n');
+    await expect(call(h.core,'setNoteCreatedAt',params)).rejects.toMatchObject({code:'HASH_CONFLICT'});
+    const other = harness(root,h.storage);
+    await call(other.core,'selectVault');
+    const reread = await call<NotePage>(other.core,'queryNotes',{sort:'createdAt'});
+    expect(reread.notes.at(-1)).toMatchObject({id:saved.id,createdAt:saved.createdAt});
   });
 
   it("resolves root, relative and short-name links, rejecting ambiguous and private targets", async () => {

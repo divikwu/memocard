@@ -228,6 +228,24 @@ public actor VaultStore {
         try requireBinding(expectedBinding)
         let (root, _) = try active()
         guard let path = try imageAttachmentPath(target, sourcePath: sourcePath, wiki: wiki, root: root) else { return nil }
+        return try await thumbnail(relativePath: path, root: root, maxPixels: maxPixels, expectedBinding: expectedBinding,
+                                   priority: priority, showPreview: showPreview)
+    }
+
+    public func webCardPreview(relativePath: String, expectedBinding: UUID) async throws -> Data? {
+        try requireBinding(expectedBinding)
+        let (root, _) = try active()
+        guard let image = try await thumbnail(relativePath: relativePath, root: root, maxPixels: 40,
+                                              expectedBinding: expectedBinding, priority: .userInitiated, showPreview: nil) else { return nil }
+        let bytes = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(bytes, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        return CGImageDestinationFinalize(destination) ? bytes as Data : nil
+    }
+
+    private func thumbnail(relativePath path: String, root: URL, maxPixels: Int, expectedBinding: UUID,
+                           priority: TaskPriority, showPreview: (@MainActor @Sendable (CGImage) -> Void)?) async throws -> CGImage? {
+        try Task.checkCancellation()
         let url = try attachmentURL(path, root: root)
         try validate(url, inside: root)
         // Coordinated reads remain authoritative for file providers without reliable local change stamps.
@@ -255,10 +273,14 @@ public actor VaultStore {
                 if maxPixels < 600 { return (preview, false) }
                 await showPreview(preview)
             }
-            let data = try await self.asset(relativePath: path, expectedBinding: expectedBinding)
-            guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return (nil, false) }
-            let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: maxPixels] as CFDictionary)
+            try await self.requireBinding(expectedBinding)
+            let image = try self.coordinateRead(url, inside: root) { file -> CGImage? in
+                try self.requireReadableAttachment(file)
+                guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
+                return CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+                    kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+            }
             return (image, true)
         }
         if let request { cardThumbnailLoads[request] = task }
@@ -320,6 +342,16 @@ public actor VaultStore {
 
     /// Web image elements need a display rendition of DNG attachments.
     public func webImage(relativePath: String, expectedBinding: UUID? = nil) throws -> Data {
+        if relativePath.hasSuffix(".livephoto/motion.mp4") {
+            try requireBinding(expectedBinding)
+            let (root, _) = try active()
+            let cover = String(relativePath.dropLast("motion.mp4".count)) + "cover.jpg"
+            let folder = try attachmentURL(cover, root: root).deletingLastPathComponent()
+            return try coordinateRead(folder.appendingPathComponent("motion.mp4"), inside: root) { url in
+                try self.requireReadableAttachment(url)
+                return try Data(contentsOf: url, options: .mappedIfSafe)
+            }
+        }
         let data = try asset(relativePath: relativePath, expectedBinding: expectedBinding)
         guard relativePath.lowercased().hasSuffix(".dng") else { return data }
         let error = VaultError(code: "INVALID_ATTACHMENT", message: "无法生成这张 DNG 原片的预览。")
@@ -491,7 +523,7 @@ public actor VaultStore {
     public func perform(operation: String, params: Data, expectedBinding: UUID? = nil) async throws -> Data {
         do {
             try requireBinding(expectedBinding)
-            if ["getTagPreferences", "setTagPreferences", "getPropertyLayout", "setPropertyLayout", "getPropertyIcons", "setPropertyIcon", "getNoteProperties", "updateNoteProperty", "getPropertyLabels", "renamePropertyLabel", "listTags", "queryNotes", "getNote", "createNote", "updateNote", "saveNote", "saveDraft", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "importAttachment"].contains(operation) {
+            if ["getTagPreferences", "setTagPreferences", "getPropertyLayout", "setPropertyLayout", "getPropertyIcons", "setPropertyIcon", "getNoteProperties", "updateNoteProperty", "setNoteCreatedAt", "getPropertyLabels", "renamePropertyLabel", "listTags", "queryNotes", "getNote", "createNote", "updateNote", "saveNote", "saveDraft", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "importAttachment"].contains(operation) {
                 struct Scope: Decodable { var vaultId: String?; var vaultBinding: UUID? }
                 let scope = try decode(Scope.self, params)
                 try requireBinding(scope.vaultBinding)
@@ -499,14 +531,14 @@ public actor VaultStore {
             }
             let operationBinding = binding
             if let task = sourceIndexTask {
-                var wait = ["createNote", "updateNote", "saveNote", "updateNoteProperty", "getNoteProperties", "resolveLink", "deleteNote", "restoreNote"].contains(operation)
+                var wait = ["createNote", "updateNote", "saveNote", "updateNoteProperty", "setNoteCreatedAt", "getNoteProperties", "resolveLink", "deleteNote", "restoreNote"].contains(operation)
                 if operation == "getNote", let id = (try? JSONSerialization.jsonObject(with: params)) as? [String: Any] {
                     let requestedID = id["id"] as? String
                     wait = id["includeCardPreview"] as? Bool == true || initialScan?.result.notes.contains(where: { $0.note.id == requestedID }) != true
                         || (compatible && !identities.contains(where: { $0.id == requestedID }))
                 }
                 if wait {
-                    if ["saveNote", "updateNoteProperty", "getNoteProperties"].contains(operation),
+                    if ["saveNote", "updateNoteProperty", "setNoteCreatedAt", "getNoteProperties"].contains(operation),
                        let input = (try? JSONSerialization.jsonObject(with: params)) as? [String: Any], input["deferWhileIndexing"] as? Bool == true {
                         throw VaultError(code: "INDEXING", message: "正在完成首次校验，内容已保留在本机草稿，校验后会自动保存。", retryable: true)
                     }
@@ -585,6 +617,14 @@ public actor VaultStore {
                 struct Request: Decodable { let key: String; let label: String; let baseHash: String }
                 let request = try decode(Request.self, params)
                 return try encode(renamePropertyLabel(key: request.key, label: request.label, baseHash: request.baseHash))
+            case "setNoteCreatedAt":
+                struct Request: Decodable { let id, baseHash, createdAt: String }
+                let request = try decode(Request.self, params)
+                let value = timestamp(try parseDate(request.createdAt))
+                clearRefreshSnapshot()
+                let change = PropertyChange(id: request.id, baseHash: request.baseHash,
+                    name: compatible ? creationTimePropertyKey : "createdAt", type: "text", value: .text(value), remove: nil)
+                return try encode(updateNoteProperty(change, editingCreationTime: true))
             case "updateNoteProperty":
                 clearRefreshSnapshot()
                 return try encode(updateNoteProperty(try decode(PropertyChange.self, params)))
@@ -715,7 +755,7 @@ public actor VaultStore {
                 try self.requireNoConflict(coordinated)
                 let data = try self.readSource(coordinated)
                 guard stamp == (try? SourceStamp(coordinated, localAPFS: true)) else { return nil }
-                let identity = FileIdentity(id: existing.note.id, path: path, hash: sha256(data), createdAt: existing.note.createdAt)
+                let identity = FileIdentity(id: existing.note.id, path: path, hash: sha256(data), createdAt: existing.identityCreatedAt)
                 let modified = try coordinated.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? Date(timeIntervalSince1970: 0)
                 let parsed = try self.compatible ? parseObsidianNote(data, relativePath: path, vaultID: metadata.vaultId, identity: identity, modified: modified) : parseNote(data, relativePath: path, vaultID: metadata.vaultId)
                 self.parseMissCount += 1
@@ -739,7 +779,7 @@ public actor VaultStore {
                 let byPath = Dictionary(uniqueKeysWithValues: index.snapshot.notes.map { ($0.note.relativePath, $0.note) })
                 try persistIdentities(identities.map { previous in
                     guard let note = byPath[previous.path] else { return previous }
-                    return FileIdentity(id: note.id, path: note.relativePath, hash: note.contentHash, createdAt: note.createdAt)
+                    return FileIdentity(id: note.id, path: note.relativePath, hash: note.contentHash, createdAt: previous.createdAt)
                 })
             }
         }
@@ -1100,7 +1140,7 @@ public actor VaultStore {
                 try values.encode(capabilities, forKey: .capabilities)
             }
         }
-        let capabilities = ["getStatus", "queryNotes", "getNote", "saveNote", "getNoteProperties", "updateNoteProperty", "getPropertyLabels", "renamePropertyLabel", "getPropertyLayout", "setPropertyLayout", "getPropertyIcons", "setPropertyIcon", "getNotePins", "setNotePinned", "getTagPreferences", "setTagPreferences", "listTags", "listFolders", "resolveLink", "saveDraft", "getDrafts", "dismissDraftReminder", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "importAttachment"]
+        let capabilities = ["getStatus", "queryNotes", "getNote", "saveNote", "getNoteProperties", "updateNoteProperty", "setNoteCreatedAt", "getPropertyLabels", "renamePropertyLabel", "getPropertyLayout", "setPropertyLayout", "getPropertyIcons", "setPropertyIcon", "getNotePins", "setNotePinned", "getTagPreferences", "setTagPreferences", "listTags", "listFolders", "resolveLink", "saveDraft", "getDrafts", "dismissDraftReminder", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "importAttachment"]
         guard let root, let metadata else {
             return try encode(Status(connected: false, vaultId: nil, vaultName: nil,
                 coverage: Coverage(complete: false, indexed: 0, pending: 0, issues: 0, indexedAt: nil),
@@ -1364,7 +1404,7 @@ public actor VaultStore {
                     throw VaultError(code: "HASH_CONFLICT", message: "文件已在其他位置修改，原文未被覆盖。请保留草稿并重新读取。")
                 }
                 let parsed = try self.compatible ? parseObsidianNote(data, relativePath: self.relative(coordinated, root: root), vaultID: metadata.vaultId,
-                    identity: FileIdentity(id: existing?.note.id ?? id, path: self.relative(coordinated, root: root), hash: sha256(data), createdAt: existing?.note.createdAt ?? timestamp()), modified: Date()) : parseNote(data, relativePath: self.relative(coordinated, root: root), vaultID: metadata.vaultId)
+                    identity: FileIdentity(id: existing?.note.id ?? id, path: self.relative(coordinated, root: root), hash: sha256(data), createdAt: existing?.identityCreatedAt ?? timestamp()), modified: Date()) : parseNote(data, relativePath: self.relative(coordinated, root: root), vaultID: metadata.vaultId)
                 original = parsed
                 guard parsed.note.id == id else { throw VaultError(code: "HASH_CONFLICT", message: "目标文件身份已改变。") }
                 guard parsed.note.deletedAt == nil else { throw VaultError(code: "NOTE_DELETED", message: "此笔记已删除，M1 不提供恢复编辑。") }
@@ -1389,7 +1429,7 @@ public actor VaultStore {
             guard data.count <= 8 * 1024 * 1024 else {
                 throw VaultError(code: "NOTE_TOO_LARGE", message: "M1 单条 Markdown 最大支持 8 MiB。")
             }
-            let identity = FileIdentity(id: id, path: self.relative(coordinated, root: root), hash: sha256(data), createdAt: existing?.note.createdAt ?? timestamp())
+            let identity = FileIdentity(id: id, path: self.relative(coordinated, root: root), hash: sha256(data), createdAt: existing?.identityCreatedAt ?? timestamp())
             let note = try self.compatible ? parseObsidianNote(data, relativePath: identity.path, vaultID: metadata.vaultId, identity: identity, modified: Date()).note : parseNote(data, relativePath: identity.path, vaultID: metadata.vaultId).note
             try self.writeSource(data, before: before, at: coordinated, identity: identity, root: root)
             return note
@@ -1836,7 +1876,7 @@ public actor VaultStore {
             if let rename = change.optionRename, case .list(let values) = property.value { retainedValues = values.map { $0 == rename.from ? rename.to : $0 } }
             let after = try patchNoteProperty(before, change: update, updatedAt: compatible ? nil : timestamp(), retainedValues: retainedValues)
             guard after.count <= 8 * 1024 * 1024 else { throw VaultError(code: "NOTE_TOO_LARGE", message: "单条 Markdown 最大支持 8 MiB。") }
-            let identity = FileIdentity(id: item.note.id, path: item.note.relativePath, hash: sha256(after), createdAt: item.note.createdAt)
+            let identity = FileIdentity(id: item.note.id, path: item.note.relativePath, hash: sha256(after), createdAt: item.identityCreatedAt)
             let parsed = try compatible ? parseObsidianNote(after, relativePath: identity.path, vaultID: metadata.vaultId, identity: identity, modified: Date()) : parseNote(after, relativePath: identity.path, vaultID: metadata.vaultId)
             changes.append(RenameChange(path: identity.path, before: before, after: after))
             updatedSnapshot.notes[index] = parsed
@@ -1869,17 +1909,18 @@ public actor VaultStore {
         parsedCache.removeAll(); invalidateSnapshot()
         return PropertyUpdateResult(note: saved, propertyData: propertyData)
     }
-    private func updateNoteProperty(_ change: PropertyChange) throws -> PropertyUpdateResult {
+    private func updateNoteProperty(_ change: PropertyChange, editingCreationTime: Bool = false) throws -> PropertyUpdateResult {
         let id = try canonicalID(change.id)
         let snapshot = try scan()
         guard snapshot.coverage.complete else { throw VaultError(code: "SCAN_INCOMPLETE", message: "笔记库尚未完整读取，无法安全修改属性。") }
         guard let existing = snapshot.notes.first(where: { $0.note.id == id }), existing.note.deletedAt == nil else { throw VaultError(code: "NOTE_NOT_FOUND", message: "找不到可编辑的笔记。") }
         let (root, metadata) = try active()
-        if change.name != ContentType.propertyKey && (change.definition == true || change.remove == true) { return try updatePropertyDefinition(change, snapshot: snapshot, existing: existing, root: root, metadata: metadata) }
+        let systemValue = editingCreationTime || change.name == ContentType.propertyKey
+        if !systemValue && (change.definition == true || change.remove == true) { return try updatePropertyDefinition(change, snapshot: snapshot, existing: existing, root: root, metadata: metadata) }
         let config = try readPropertyDefinitions(root)
         guard change.definitionHash == nil || change.definitionHash == config.hash else { throw VaultError(code: "HASH_CONFLICT", message: "属性定义已在其他位置修改，请重新打开后重试。") }
         var adjusted = change
-        if change.name != ContentType.propertyKey, let stored = config.values[change.name], change.remove != true, change.renameTo == nil {
+        if !systemValue, let stored = config.values[change.name], change.remove != true, change.renameTo == nil {
             let definition = resolvedPropertyDefinition(stored, properties: stored.type == "list" ? try libraryProperties(snapshot).filter { $0.name == change.name } : [])
             guard change.type == definition.type else { throw VaultError(code: "INVALID_PROPERTY", message: "属性类型已变化，请重新打开后编辑。") }
             if let options = change.options, !(change.create == true && options.isEmpty) {
@@ -1896,13 +1937,13 @@ public actor VaultStore {
             if let copyFrom = adjusted.copyFrom, !raw.properties.contains(where: { $0.name == copyFrom }), let copied = effective.properties.first(where: { $0.name == copyFrom && $0.editable }), adjusted.create == true {
                 adjusted = PropertyChange(id: id, baseHash: change.baseHash, name: change.name, type: copied.type, value: copied.value, remove: nil, create: true, options: copied.options)
             }
-            if change.name != ContentType.propertyKey, !raw.properties.contains(where: { $0.name == change.name }), let inherited = effective.properties.first(where: { $0.name == change.name && $0.editable }), change.create != true, change.renameTo == nil {
+            if !systemValue, !raw.properties.contains(where: { $0.name == change.name }), let inherited = effective.properties.first(where: { $0.name == change.name && $0.editable }), change.create != true, change.renameTo == nil {
                 guard adjusted.type == inherited.type else { throw VaultError(code: "INVALID_PROPERTY", message: "属性类型已变化，请重新打开后编辑。") }
                 adjusted.create = true
                 adjusted.options = inherited.options
             }
-            let data = try patchNoteProperty(before, change: adjusted, updatedAt: self.compatible ? nil : timestamp())
-            let identity = FileIdentity(id: id, path: existing.note.relativePath, hash: sha256(data), createdAt: existing.note.createdAt)
+            let data = try patchNoteProperty(before, change: adjusted, updatedAt: self.compatible ? nil : timestamp(), editingCreationTime: editingCreationTime)
+            let identity = FileIdentity(id: id, path: existing.note.relativePath, hash: sha256(data), createdAt: existing.identityCreatedAt)
             let parsed = try self.compatible ? parseObsidianNote(data, relativePath: identity.path, vaultID: metadata.vaultId, identity: identity, modified: Date()) : parseNote(data, relativePath: identity.path, vaultID: metadata.vaultId)
             var updatedSnapshot = snapshot
             if let index = updatedSnapshot.notes.firstIndex(where: { $0.note.id == id }) { updatedSnapshot.notes[index] = parsed }
@@ -1965,7 +2006,7 @@ public actor VaultStore {
         guard sha256(original) == request.baseHash else { throw VaultError(code: "HASH_CONFLICT", message: "文件已在其他位置修改，原文未被覆盖。") }
         let caseOnly = old.lowercased() == path.lowercased()
         guard try renameBytes(path, root: root, exactName: caseOnly) == nil else { throw VaultError(code: "HASH_CONFLICT", message: "重命名目标已存在，原文未被覆盖。") }
-        let parsed = try compatible ? parseObsidianNote(original, relativePath: old, vaultID: metadata.vaultId, identity: FileIdentity(id: existing.note.id, path: old, hash: sha256(original), createdAt: existing.note.createdAt), modified: Date()) : parseNote(original, relativePath: old, vaultID: metadata.vaultId)
+        let parsed = try compatible ? parseObsidianNote(original, relativePath: old, vaultID: metadata.vaultId, identity: FileIdentity(id: existing.note.id, path: old, hash: sha256(original), createdAt: existing.identityCreatedAt), modified: Date()) : parseNote(original, relativePath: old, vaultID: metadata.vaultId)
         var frontmatter = parsed.frontmatter
         if !compatible { frontmatter["updatedAt"] = Node(timestamp(), Tag(.str), .doubleQuoted) }
         let displayTitle = noteTitleOverride(request.title, original: parsed, path: path)
@@ -2020,7 +2061,7 @@ public actor VaultStore {
         } catch { try recoverRename(); throw error }
         parsedCache.removeAll(); invalidateSnapshot()
         try? removeCommittedDraft(request, id: existing.note.id, tags: validatedTags(inlineTags(request.body)))
-        return try compatible ? parseObsidianNote(data, relativePath: path, vaultID: metadata.vaultId, identity: FileIdentity(id: existing.note.id, path: path, hash: sha256(data), createdAt: existing.note.createdAt), modified: Date()).note : parseNote(data, relativePath: path, vaultID: metadata.vaultId).note
+        return try compatible ? parseObsidianNote(data, relativePath: path, vaultID: metadata.vaultId, identity: FileIdentity(id: existing.note.id, path: path, hash: sha256(data), createdAt: existing.identityCreatedAt), modified: Date()).note : parseNote(data, relativePath: path, vaultID: metadata.vaultId).note
     }
 
     private func removeCommittedDraft(_ request: SaveRequest, id: String, tags: [String]) throws {
@@ -2184,7 +2225,13 @@ public actor VaultStore {
     }
 
     private struct TrashMetadata: Codable { let id: String; let relativePath: String; let createdAt: String; let deletedAt: String }
-    private struct TrashedNote: Encodable { let trashKey: String; let deletedAt: String; let note: Note }
+    private struct TrashedNote: Encodable {
+        let trashKey: String
+        let deletedAt: String
+        let note: Note
+        let identityCreatedAt: String
+        enum CodingKeys: String, CodingKey { case trashKey, deletedAt, note }
+    }
 
     private func trashLocation(_ key: String) throws -> (token: String, path: String, url: URL) {
         let (root, _) = try active(), parts = key.split(separator:"/",omittingEmptySubsequences:false)
@@ -2214,7 +2261,7 @@ public actor VaultStore {
         let id = record?.id ?? location.token, createdAt = record?.createdAt ?? date
         let note = try compatible ? parseObsidianNote(bytes,relativePath:location.path,vaultID:metadata.vaultId,identity:FileIdentity(id:id,path:location.path,hash:sha256(bytes),createdAt:createdAt),modified:Date()).note : parseNote(bytes,relativePath:location.path,vaultID:metadata.vaultId).note
         if let record, note.id != record.id { throw VaultError(code:"INVALID_TRASH",message:"回收记录与笔记身份不匹配。") }
-        return TrashedNote(trashKey:key,deletedAt:date,note:note)
+        return TrashedNote(trashKey:key,deletedAt:date,note:note,identityCreatedAt:createdAt)
     }
 
     private func getTrash() throws -> Data {
@@ -2277,7 +2324,7 @@ public actor VaultStore {
             // archive state when moving an inode out of .memocard/trash.
             try original.write(to: target, options: .withoutOverwriting)
             try self.fm.removeItem(at: location.url)
-            let identity=FileIdentity(id:archived.note.id,path:path,hash:baseHash,createdAt:archived.note.createdAt)
+            let identity=FileIdentity(id:archived.note.id,path:path,hash:baseHash,createdAt:archived.identityCreatedAt)
             if self.compatible { try self.persistIdentities(self.identities.filter{$0.id != identity.id && $0.path != path} + [identity]) }
             try self.fm.removeItem(at:self.renameJournalURL)
             restored = try self.compatible ? parseObsidianNote(original,relativePath:path,vaultID:metadata.vaultId,identity:identity,modified:Date()).note : parseNote(original,relativePath:path,vaultID:metadata.vaultId).note
@@ -2290,7 +2337,8 @@ public actor VaultStore {
         let id = try canonicalID(id), (root, _) = try active(), snapshot = try scan()
         guard snapshot.coverage.complete else { throw VaultError(code: "SCAN_INCOMPLETE", message: "笔记库尚未完成校验，请稍后重试。", retryable: true) }
         guard !snapshot.duplicateIDs.contains(id) else { throw VaultError(code: "DUPLICATE_ID", message: "笔记 ID 重复，无法删除。") }
-        guard let note = snapshot.notes.first(where: { $0.note.id == id })?.note, note.deletedAt == nil else { throw VaultError(code: "NOTE_NOT_FOUND", message: "找不到此笔记。") }
+        guard let item = snapshot.notes.first(where: { $0.note.id == id && $0.note.deletedAt == nil }) else { throw VaultError(code: "NOTE_NOT_FOUND", message: "找不到此笔记。") }
+        let note = item.note
         let source = root.appendingPathComponent(note.relativePath)
         let trashPath = ".memocard/trash/\(UUID().uuidString.lowercased())/\(note.relativePath)"
         let target = root.appendingPathComponent(trashPath)
@@ -2305,7 +2353,7 @@ public actor VaultStore {
             let tokenDirectory = root.appendingPathComponent(trashPath.split(separator:"/").prefix(3).joined(separator:"/"))
             let metadataURL = tokenDirectory.appendingPathComponent("entry.json")
             try self.validate(metadataURL, inside:root)
-            try encode(TrashMetadata(id:id,relativePath:note.relativePath,createdAt:note.createdAt,deletedAt:timestamp())).write(to:metadataURL,options:.atomic)
+            try encode(TrashMetadata(id:id,relativePath:note.relativePath,createdAt:item.identityCreatedAt,deletedAt:timestamp())).write(to:metadataURL,options:.atomic)
             let journal = RenameJournal(root:root.path,scope:self.localScope,changes:[RenameChange(path:trashPath,before:nil,after:original),RenameChange(path:note.relativePath,before:original,after:nil)],identities:self.identities)
             try encode(journal).write(to:self.renameJournalURL,options:.atomic)
             try self.fm.moveItem(at: url, to: target)
@@ -2398,16 +2446,7 @@ public actor VaultStore {
     }
 
     public func importAttachment(_ data: Data, noteID: String?, requestedPath: String?, expectedBinding: UUID, dngOnly: Bool = false) async throws -> ImportedAttachment {
-        try requireBinding(expectedBinding)
-        if let task = sourceIndexTask {
-            await indexingCheckpoint?("waiting")
-            await task.value
-            try requireBinding(expectedBinding)
-            if let indexFailure { throw indexFailure }
-        }
-        try recoverRename()
-        invalidateSnapshot()
-        let (root, _) = try active()
+        let (root, notePath) = try await attachmentDestination(noteID: noteID, requestedPath: requestedPath, expectedBinding: expectedBinding)
         guard !data.isEmpty,
               let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0,
               let type = CGImageSourceGetType(source), let uniformType = UTType(type as String),
@@ -2422,6 +2461,75 @@ public actor VaultStore {
         guard supportedTypes.contains(uniformType.identifier) else {
             throw VaultError(code: "UNSUPPORTED_ATTACHMENT", message: "暂不支持此图片格式，请先转换为 PNG、JPEG、GIF、WebP、HEIC、HEIF 或 DNG。")
         }
+        let path = "assets/\(UUID().uuidString.lowercased()).\(ext)"
+        let target = root.appendingPathComponent(path)
+        try validate(target, inside: root)
+        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try coordinateWrite(target, inside: root) { url in
+            guard !self.fm.fileExists(atPath: url.path) else { throw VaultError(code: "FILE_EXISTS", message: "附件文件已存在。") }
+            try data.write(to: url, options: .atomic)
+        }
+        return importedAttachment(path: path, notePath: notePath)
+    }
+
+    // The picker prepares all renditions outside the vault before publishing the directory in one rename.
+    public func importLivePhoto(from directory: URL, noteID: String?, requestedPath: String?, expectedBinding: UUID) async throws -> ImportedAttachment {
+        let (root, notePath) = try await attachmentDestination(noteID: noteID, requestedPath: requestedPath, expectedBinding: expectedBinding)
+        let path = "assets/\(UUID().uuidString.lowercased()).livephoto"
+        let target = root.appendingPathComponent(path)
+        try validate(target, inside: root)
+        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try coordinateWrite(target, inside: root) { url in
+            let staging = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).tmp")
+            defer { try? self.fm.removeItem(at: staging) }
+            try self.fm.createDirectory(at: staging, withIntermediateDirectories: false)
+            let names = try self.fm.contentsOfDirectory(atPath: directory.path)
+            let originals = ["original.heic", "original.heif"].filter(names.contains)
+            for name in ["cover.jpg", "paired.mov", "motion.mp4"] + originals {
+                let file = directory.appendingPathComponent(name)
+                guard names.contains(name), try self.fileType(file) == .typeRegular,
+                      (try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) > 0 else {
+                    throw VaultError(code: "INVALID_ATTACHMENT", message: "实况照片附件不完整，请重新选择。")
+                }
+                try self.fm.copyItem(at: file, to: staging.appendingPathComponent(name))
+            }
+            try self.fm.moveItem(at: staging, to: url)
+        }
+        return importedAttachment(path: path + "/cover.jpg", notePath: notePath)
+    }
+
+    public static func isLivePhotoCover(_ path: String) -> Bool { path.hasSuffix(".livephoto/cover.jpg") }
+
+    public func livePhotoResourceURLs(target: String, sourcePath: String, wiki: Bool, expectedBinding: UUID) throws -> [URL] {
+        try requireBinding(expectedBinding)
+        let (root, _) = try active()
+        guard let path = try imageAttachmentPath(target, sourcePath: sourcePath, wiki: wiki, root: root),
+              Self.isLivePhotoCover(path) else { throw VaultError(code: "INVALID_ATTACHMENT", message: "找不到实况照片。") }
+        let folder = root.appendingPathComponent(path).deletingLastPathComponent()
+        return try coordinateRead(folder, inside: root) { directory in
+            let names = try self.fm.contentsOfDirectory(atPath: directory.path)
+            // JPEG originals double as the cover. Other originals retain their format and pairing metadata.
+            let photo = ["original.heic", "original.heif"].first { names.contains($0) || names.contains("." + $0 + ".icloud") } ?? "cover.jpg"
+            let urls = [photo, "paired.mov"].map { directory.appendingPathComponent($0) }
+            for url in urls {
+                try self.validate(url, inside: root)
+                try self.requireReadableAttachment(url)
+            }
+            return urls
+        }
+    }
+
+    private func attachmentDestination(noteID: String?, requestedPath: String?, expectedBinding: UUID) async throws -> (URL, String) {
+        try requireBinding(expectedBinding)
+        if let task = sourceIndexTask {
+            await indexingCheckpoint?("waiting")
+            await task.value
+            try requireBinding(expectedBinding)
+            if let indexFailure { throw indexFailure }
+        }
+        try recoverRename()
+        invalidateSnapshot()
+        let (root, _) = try active()
         var notePath = compatible ? "new.md" : "notes/new.md"
         if let noteID {
             let id = try canonicalID(noteID)
@@ -2439,14 +2547,10 @@ public actor VaultStore {
                 notePath = try newNotePath(requestedPath, id: id, root: root)
             }
         }
-        let path = "assets/\(UUID().uuidString.lowercased()).\(ext)"
-        let target = root.appendingPathComponent(path)
-        try validate(target, inside: root)
-        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try coordinateWrite(target, inside: root) { url in
-            guard !self.fm.fileExists(atPath: url.path) else { throw VaultError(code: "FILE_EXISTS", message: "附件文件已存在。") }
-            try data.write(to: url, options: .atomic)
-        }
+        return (root, notePath)
+    }
+
+    private func importedAttachment(path: String, notePath: String) -> ImportedAttachment {
         let directoryDepth = notePath.split(separator: "/").count - 1
         return ImportedAttachment(relativePath: path, markdownPath: String(repeating: "../", count: directoryDepth) + path,
                                   notePath: notePath)

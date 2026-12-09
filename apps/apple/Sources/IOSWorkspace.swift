@@ -81,6 +81,20 @@ final class IOSLibraryEditorRoute: Hashable {
     var transitionSource: IOSLibraryTransitionSource {
         IOSLibraryTransitionSource(noteID: noteID, cellID: cardState.displayedCellID)
     }
+    var detailPhotoFrame: CGRect?
+    private var cardShowsDetailPhoto = true
+    var sourcePhotoView: IOSCardPhotoView? { cardShowsDetailPhoto ? cardState.photoView : nil }
+
+    func selectDetailPhoto(_ target: String) {
+        let paths = session?.imagePaths ?? [:]
+        let images = cardState.images
+        let index = images.firstIndex(of: target) ?? paths[target].flatMap { path in
+            images.firstIndex { paths[$0] == path }
+        }
+        if photo?.aboveTitle == true, let index { cardState.slide = index }
+        cardShowsDetailPhoto = index == (photo?.aboveTitle == true ? cardState.slide : 0)
+    }
+
     let photo: IOSNoteOpeningPhoto?
     let libraryChrome: NativeSurface?
     var session: IOSEditSession?

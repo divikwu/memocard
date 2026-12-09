@@ -574,7 +574,7 @@ struct IOSLinkComposer: View {
         return scheme == "mailto" ? !url.path.isEmpty : ["http", "https"].contains(scheme) && url.host?.isEmpty == false
     }
     var body: some View {
-        NavigationStack {
+        IOSSheetNavigationStack {
             IOSForm {
                 IOSFormSection {
                     Picker("链接类型", selection: $wiki) {

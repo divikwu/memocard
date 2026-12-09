@@ -88,10 +88,12 @@ func parseObsidianNote(_ data: Data, relativePath: String, vaultID: String, iden
     }
     let (title, body) = noteContent(String(source.dropFirst(header.count)), path: relativePath, header: header)
     let tags = try validatedTags(propertyTags(root["tags"]) + inlineTags(body))
-    return ParsedNote(note: Note(title: title, id: identity.id, body: body, tags: tags, createdAt: identity.createdAt,
+    let override = root[creationTimePropertyKey]?.scalar?.string
+    let createdAt = override.flatMap { (try? parseDate($0)) != nil ? $0 : nil } ?? identity.createdAt
+    return ParsedNote(note: Note(title: title, id: identity.id, body: body, tags: tags, createdAt: createdAt,
         updatedAt: timestamp(modified), deletedAt: nil, contentHash: sha256(data), relativePath: relativePath,
         sourceUrl: "memocard://note/\(identity.id)?vault=\(vaultID)",
-        contentTypeOverride: ContentType.read(from: root)), frontmatter: root, createdDate: try parseDate(identity.createdAt), originalHeader: header)
+        contentTypeOverride: ContentType.read(from: root)), frontmatter: root, createdDate: try parseDate(createdAt), identityCreatedAt: identity.createdAt, originalHeader: header)
 }
 
 func encodedObsidianNote(_ parsed: ParsedNote?, body: String, displayTitle: String?) -> Data {

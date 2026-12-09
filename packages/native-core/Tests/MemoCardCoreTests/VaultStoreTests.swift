@@ -1312,6 +1312,51 @@ final class VaultStoreTests: XCTestCase {
         }
     }
 
+    func testEditCreationTimePersistsAcrossReadersAndReordersNotes() async throws {
+        for shared in [false, true] {
+            vault = temporary.appendingPathComponent("created-time-\(shared)")
+            if shared { try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true) }
+            let core = try await store(create: !shared)
+            let target = try await save(core, body: "First #keep")
+            _ = try await save(core, body: "Second")
+            let id = target["id"] as! String
+            let path = vault.appendingPathComponent(target["relativePath"] as! String)
+            var request: [String: Any] = ["id": id, "baseHash": target["contentHash"]!, "createdAt": "invalid"]
+            await expectCode("INVALID_DATE") { _ = try await self.call(core, "setNoteCreatedAt", request) }
+            request["createdAt"] = "2035-06-12T20:34:00+08:00"
+            let saved = try await call(core, "setNoteCreatedAt", request)
+            XCTAssertEqual(try parseDate(saved["createdAt"] as! String), try parseDate("2035-06-12T12:34:00Z"))
+            XCTAssertEqual(saved["body"] as? String, "First #keep")
+            await expectCode("HASH_CONFLICT") { _ = try await self.call(core, "setNoteCreatedAt", request) }
+            let reader = try VaultStore(localDataURL: temporary.appendingPathComponent("other-reader-\(shared)"))
+            try await reader.open(url: vault, create: false)
+            let notes = try await call(reader, "queryNotes", ["sort": "createdAt"])["notes"] as! [[String: Any]]
+            XCTAssertEqual(notes.first?["relativePath"] as? String, target["relativePath"] as? String)
+            XCTAssertEqual(notes.first?["createdAt"] as? String, saved["createdAt"] as? String)
+            XCTAssertTrue(try String(contentsOf: path, encoding: .utf8).contains("First #keep"))
+            let fields = try await call(reader, "getNoteProperties", ["id": notes[0]["id"]!])["properties"] as! [[String: Any]]
+            XCTAssertFalse(fields.contains { $0["name"] as? String == creationTimePropertyKey })
+        }
+    }
+
+    func testRemovingObsidianCreationOverrideRestoresIdentityDateAfterSaveAndTrash() async throws {
+        try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
+        let file = vault.appendingPathComponent("Field.md")
+        try Data("Original".utf8).write(to: file)
+        let core = try await store(create: false)
+        let page = try await call(core, "queryNotes")["notes"] as! [[String: Any]]
+        let original = try XCTUnwrap(page.first)
+        let id = original["id"] as! String
+        let changed = try await call(core, "setNoteCreatedAt", ["id": id, "baseHash": original["contentHash"]!, "createdAt": "2001-01-01T00:00:00Z"])
+        let edited = try await save(core, id: id, body: "Edited", hash: changed["contentHash"] as? String)
+        let receipt = try await call(core, "deleteNote", ["id": id, "baseHash": edited["contentHash"]!])
+        let restored = try await call(core, "restoreNote", ["trashKey": receipt["trashKey"]!, "baseHash": edited["contentHash"]!])
+        XCTAssertEqual(restored["createdAt"] as? String, changed["createdAt"] as? String)
+        try Data("Edited".utf8).write(to: file)
+        let reread = try await call(core, "getNote", ["id": id])
+        XCTAssertEqual(reread["createdAt"] as? String, original["createdAt"] as? String)
+    }
+
     func testPropertyWritesReturnFreshPropertiesWithoutAnotherScan() async throws {
         for shared in [false, true] {
             if shared {
@@ -3189,6 +3234,39 @@ final class VaultStoreTests: XCTestCase {
         }
     }
 
+    func testLivePhotoPublishesOneMarkdownAttachmentWithNativeAndWebRenditions() async throws {
+        let core = try await store()
+        let binding = UUID()
+        try await core.open(url: vault, create: false, binding: binding)
+        let source = temporary.appendingPathComponent("prepared")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: false)
+        for name in ["cover.jpg", "original.heic", "paired.mov", "motion.mp4"] {
+            try Data(name.utf8).write(to: source.appendingPathComponent(name))
+        }
+        let imported = try await core.importLivePhoto(from: source, noteID: nil, requestedPath: nil, expectedBinding: binding)
+        XCTAssertTrue(VaultStore.isLivePhotoCover(imported.relativePath))
+        XCTAssertEqual(imported.markdownPath, "../" + imported.relativePath)
+        try FileManager.default.removeItem(at: source.appendingPathComponent("paired.mov"))
+        await expectCode("INVALID_ATTACHMENT") {
+            _ = try await core.importLivePhoto(from: source, noteID: nil, requestedPath: nil, expectedBinding: binding)
+        }
+        try FileManager.default.removeItem(at: source)
+        let urls = try await core.livePhotoResourceURLs(target: imported.markdownPath, sourcePath: "notes/test.md", wiki: false, expectedBinding: binding)
+        XCTAssertEqual(urls.map(\.lastPathComponent), ["original.heic", "paired.mov"])
+        let motion = String(imported.relativePath.dropLast("cover.jpg".count)) + "motion.mp4"
+        let bytes = try await core.webImage(relativePath: motion, expectedBinding: binding)
+        XCTAssertEqual(bytes, Data("motion.mp4".utf8))
+        await expectCode("UNAUTHORIZED") { _ = try await core.webImage(relativePath: motion, expectedBinding: UUID()) }
+        await expectCode("PATH_NOT_ALLOWED") { _ = try await core.webImage(relativePath: "assets/video.mp4") }
+        await expectCode("PATH_NOT_ALLOWED") { _ = try await core.webImage(relativePath: "assets/../escape.livephoto/motion.mp4") }
+        do {
+            _ = try await core.importLivePhoto(from: source, noteID: nil, requestedPath: nil, expectedBinding: binding)
+            XCTFail("An incomplete copy must fail")
+        } catch {
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: vault.appendingPathComponent("assets").path).count, 1)
+        }
+    }
+
     func testCardThumbnailSharesDecodedImageAndInvalidatesReplacedAttachment() async throws {
         let core = try await store()
         let binding = UUID()
@@ -3326,6 +3404,18 @@ final class VaultStoreTests: XCTestCase {
         XCTAssertEqual(cold?.width, 384)
         _ = try await persistedThumbnail(in: cache, width: 768)
         _ = try await persistedThumbnail(in: cache, width: 384)
+
+        let webPreview = try await core.webCardPreview(relativePath: "assets/Cover.png", expectedBinding: binding)
+        let webSource = try XCTUnwrap(CGImageSourceCreateWithData(try XCTUnwrap(webPreview) as CFData, nil))
+        XCTAssertEqual(CGImageSourceGetType(webSource) as String?, UTType.png.identifier)
+        XCTAssertEqual(CGImageSourceCreateImageAtIndex(webSource, 0, nil)?.width, 40)
+        _ = try await persistedThumbnail(in: cache, width: 40)
+        await expectCode("PATH_NOT_ALLOWED") {
+            _ = try await core.webCardPreview(relativePath: "assets/../Cover.png", expectedBinding: binding)
+        }
+        await expectCode("UNAUTHORIZED") {
+            _ = try await core.webCardPreview(relativePath: "assets/Cover.png", expectedBinding: UUID())
+        }
     }
 
     private func persistedThumbnail(in cache: URL, width: Int) async throws -> URL {

@@ -34,7 +34,8 @@ struct IOSFilterProperty: Decodable {
     let name, type: String
     let options: [Option]?
     var label: String?
-    var icon: String { type == "multiSelect" ? "checklist" : "layers" }
+    static func choiceIcon(for type: String) -> String { type == "multiSelect" ? "checklist" : "layers" }
+    var icon: String { Self.choiceIcon(for: type) }
     var categoryID: String { "property:" + name }
     func optionID(_ option: String) -> String { "choice:\(name.utf8.count):\(name):\(option)" }
 }

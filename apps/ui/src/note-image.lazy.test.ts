@@ -4,9 +4,9 @@ import { bindNoteImage } from './note-image';
 import { request } from './bridge';
 import { readBrowserAsset } from './browser-runtime';
 
-const state = vi.hoisted(() => ({ binding: 'vault-a', browser: true }));
+const state = vi.hoisted(() => ({ binding: 'vault-a', browser: true, localWeb: false }));
 vi.mock('./bridge', () => ({ request: vi.fn() }));
-vi.mock('./client-mode', () => ({ isLocalWeb: false, get isBrowserVault() { return state.browser; } }));
+vi.mock('./client-mode', () => ({ get isLocalWeb() { return state.localWeb; }, get isBrowserVault() { return state.browser; } }));
 vi.mock('./browser-runtime', () => ({ readBrowserAsset: vi.fn(), getBrowserVaultBinding: () => state.binding }));
 
 const releases: (() => void)[] = [];
@@ -32,7 +32,7 @@ const image = (index: number, source = `memocard-asset://vault/assets/photo-${in
   return target;
 };
 beforeEach(() => {
-  state.binding = 'vault-a'; state.browser = true; observers.length = 0;
+  state.binding = 'vault-a'; state.browser = true; state.localWeb = false; observers.length = 0;
   vi.mocked(request).mockReset();
   vi.mocked(readBrowserAsset).mockReset().mockResolvedValue(new Blob(['image']));
   vi.stubGlobal('IntersectionObserver', VisibilityObserver);
@@ -61,6 +61,22 @@ it('does not read clipped or offscreen lazy images and limits visible file reads
   pending.splice(0).forEach(resolve => resolve(new Blob(['image'])));
   await settle();
   expect(readBrowserAsset).toHaveBeenCalledTimes(8);
+});
+
+it('moves a visible cover ahead of earlier queued file reads', async () => {
+  vi.mocked(readBrowserAsset).mockImplementation(() => new Promise(resolve => pending.push(resolve)));
+  for (let index = 0; index < 5; index++) {
+    image(index);
+    observers.at(-1)!.show();
+  }
+  const cover = document.createElement('img');
+  document.body.append(cover);
+  releases.push(bindNoteImage(cover, 'memocard-asset://vault/assets/cover.png', undefined, { lazy: 'cover' }));
+  observers.at(-1)!.show();
+  expect(readBrowserAsset).toHaveBeenCalledTimes(4);
+  pending.shift()!(new Blob(['image']));
+  await settle();
+  expect(readBrowserAsset).toHaveBeenLastCalledWith('assets/cover.png', 'vault-a');
 });
 
 it('waits for visibility before resolving a wiki image and skips unmounted queued reads', async () => {
@@ -130,6 +146,25 @@ it('keeps native lazy URL delivery in the browser loader without allocating JS a
   expect(target.getAttribute('src')).toBe('memocard-asset://vault/assets/photo-0.png');
   expect(observers).toHaveLength(0);
   expect(readBrowserAsset).not.toHaveBeenCalled();
+});
+
+it('delays a local Web cover URL until it has a fetch priority', () => {
+  state.browser = false;
+  state.localWeb = true;
+  const cover = document.createElement('img');
+  const preview = document.createElement('img');
+  document.body.append(cover, preview);
+  releases.push(bindNoteImage(cover, '/api/assets/cover%20one.jpg', undefined, { lazy: 'cover', coverPreview: preview }));
+  expect(cover.getAttribute('src')).toBeNull();
+  expect(preview.getAttribute('src')).toBeNull();
+  observers.at(-1)!.show();
+  expect(cover.getAttribute('fetchpriority')).toBe('high');
+  expect(preview.getAttribute('fetchpriority')).toBe('high');
+  expect(cover.getAttribute('src')).toBe('/api/assets/cover%20one.jpg');
+  expect(preview.getAttribute('src')).toBe('/api/cover-previews/cover%20one.jpg');
+  expect(readBrowserAsset).not.toHaveBeenCalled();
+  releases.at(-1)!();
+  expect(preview.getAttribute('src')).toBeNull();
 });
 
 it('checks every clipping ancestor and listens to nested scrolls without IntersectionObserver', async () => {

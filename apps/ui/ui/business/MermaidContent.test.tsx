@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { renderMermaidSVG } from 'beautiful-mermaid';
@@ -44,15 +44,14 @@ it('debounces source typing and cancels stale or unmounted diagram work', async 
 });
 
 it('keeps source editable, prevents toolbar editing, and closes fullscreen on its blank area', async () => {
+  vi.useRealTimers();
   render(<MermaidContent source="A"><pre contentEditable>A</pre></MermaidContent>);
   expect(screen.getByRole('tablist').getAttribute('contenteditable')).toBe('false');
   expect(screen.getByText('A').getAttribute('contenteditable')).toBe('true');
-  await act(() => vi.advanceTimersByTimeAsync(180));
-  fireEvent.click(screen.getByRole('button', { name: '放大 Mermaid 图表' }));
-  const viewer = screen.getByRole('dialog', { name: 'Mermaid 图表' });
+  fireEvent.click(await screen.findByRole('button', { name: '放大 Mermaid 图表' }));
+  const viewer = await screen.findByRole('dialog', { name: 'Mermaid 图表' });
   fireEvent.click(screen.getByRole('region', { name: 'Mermaid 大图，可滚动' }));
   expect(screen.getByRole('dialog', { name: 'Mermaid 图表' })).toBe(viewer);
   fireEvent.click(viewer);
-  await act(() => vi.runOnlyPendingTimersAsync());
-  expect(screen.queryByRole('dialog', { name: 'Mermaid 图表' })).toBeNull();
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Mermaid 图表' })).toBeNull());
 });

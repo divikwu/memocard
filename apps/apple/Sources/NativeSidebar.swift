@@ -64,6 +64,7 @@ struct NativeNavigationSidebar: View {
     private func send(_ id: String) { if let surface { host.nativeAction(surface, id) } }
     var body: some View {
         ScrollView { header }
+        .modifier(IOSSoftTopScrollEdge())
         .scrollIndicators(.never)
         .modifier(IOSProductText()).foregroundStyle(color("sidebar-foreground"))
         .background(color("sidebar").ignoresSafeArea())
@@ -144,7 +145,7 @@ struct NativeMoreNavigation: View {
     }
 
     var body: some View {
-        NavigationStack {
+        IOSSheetNavigationStack {
             IOSForm {
                 if let surface = state.surface {
                     ForEach((surface.sections ?? []).reversed()) { section in

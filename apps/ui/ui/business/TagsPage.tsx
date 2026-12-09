@@ -24,7 +24,7 @@ import { Textarea } from "../components/textarea";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/table";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/empty";
 import { useHoverMenu, DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../components/dropdown-menu";
-import { Tabs, TabsContent, TabsList, TabsPillTrigger, TabsTrigger } from "../components/tabs";
+import { SegmentedControl, SegmentedControlButton, Tabs, TabsContent, TabsList, TabsTrigger } from "../components/tabs";
 import { useThemeScopeProps } from "../components/theme-scope";
 import { useSlidingHover } from "../components/sliding-hover";
 import { SidebarIcon } from "./sidebar-icons";
@@ -44,8 +44,6 @@ const tagViews = [
   { id: "all", title: "全部", icon: <TagIcon /> },
   { id: "groups", title: "标签群组", icon: groupIcon },
 ];
-const viewTabStyles = "group/view-tab flex-none gap-1.5 font-normal text-primary hover:bg-[color-mix(in_oklch,var(--tag-default-bg),var(--color-text-primary)_5%)] data-active:font-medium data-active:hover:bg-tab-active";
-const viewTabIconStyles = "text-secondary group-data-active/view-tab:text-primary group-hover/view-tab:text-inherit";
 
 type Tag = { name: string; count: number };
 type TagDraft = { kind: "label" | "group"; anchor: HTMLElement; group?: TagGroup };
@@ -73,9 +71,7 @@ export function TagsPage({ tags: indexedTags, heading, vaultId, loading, connect
   const { "data-interface-theme": interfaceTheme, "data-workspace-layout": layout } = useThemeScopeProps();
   const classicTheme = interfaceTheme === "classic" && layout !== "sidebar";
   const minimalTheme = interfaceTheme === "minimal" && layout !== "sidebar";
-  const useNoteTabStyles = minimalTheme && layout === "topbar";
   const hasCreateMenu = classicTheme || minimalTheme;
-  const viewTabClassName = classicTheme ? "group/view-tab gap-1.5" : viewTabStyles;
   const { preferences, error, saveAppearance, updatePreferences } = useTagPreferences(vaultId);
   const tags = useMemo(() => {
     const known = new Set(indexedTags.map(tag => tag.name));
@@ -305,11 +301,8 @@ export function TagsPage({ tags: indexedTags, heading, vaultId, loading, connect
     <Tabs value={view} onValueChange={changeView} className="ui-tag-directory-tabs">
       <div className="ui-tag-directory-tab-header">
         {isIOSNative ? <IOSInlineSegments title="标签视图" value={view}
-          options={[{ id: "all", title: "全部" }, { id: "groups", title: "标签群组" }]} onChange={changeView} /> : <TabsList ref={tabs} variant={classicTheme ? "default" : "pill"} aria-label="标签视图"
-          data-transparent-inactive={!classicTheme || undefined} className={classicTheme ? "w-full" : useNoteTabStyles ? "ui-collection-tabs" : "gap-2"}>
-          {tagViews.map(({ id, title, icon }) => useNoteTabStyles
-            ? <TabsPillTrigger key={id} value={id}>{icon}{title}</TabsPillTrigger>
-            : <TabsTrigger key={id} value={id} className={viewTabClassName}><span className={viewTabIconStyles}>{icon}</span>{title}</TabsTrigger>)}
+          options={[{ id: "all", title: "全部" }, { id: "groups", title: "标签群组" }]} onChange={changeView} /> : <TabsList ref={tabs} render={<SegmentedControl />} aria-label="标签视图" className={classicTheme ? "w-full" : undefined}>
+          {tagViews.map(({ id, title, icon }) => <TabsTrigger key={id} value={id} render={<SegmentedControlButton />}>{icon}{title}</TabsTrigger>)}
           <Suspense fallback={null}><TabsIndicator /></Suspense>
         </TabsList>}
         {minimalTheme && !docked && searchActions}
