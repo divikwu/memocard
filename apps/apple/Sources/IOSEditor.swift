@@ -295,6 +295,11 @@ final class IOSEditSession: Identifiable {
         dirty = version != before
     }
     func importPhoto(_ item: PhotosPickerItem) async throws -> VaultStore.ImportedAttachment {
+        if let live = try await item.loadTransferable(type: PHLivePhoto.self) {
+            let directory = try await IOSLivePhotoImport.prepare(live)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            return try await vault.core.importLivePhoto(from: directory, noteID: id, requestedPath: path, expectedBinding: vault.binding)
+        }
         guard let photo = try await item.loadTransferable(type: PickedPhoto.self) else {
             throw VaultError(code: "INVALID_ATTACHMENT", message: "未能从相册读取这张图片，请重新选择。")
         }
@@ -431,7 +436,8 @@ struct IOSNoteOpeningPreview: View {
         let ratio = route.photo?.aspectRatio ?? max(IOSNoteImages.minimumAspectRatio, image.size.width / image.size.height)
         return Color.clear.aspectRatio(ratio, contentMode: .fit)
             .overlay { IOSDetailWidthImage(image: image) }
-            .clipShape(RoundedRectangle(cornerRadius: host.appearance.corners.compact))
+            .background(Color(uiColor: IOSSemanticColors.fillSubtle))
+            .detailPhotoTransition(route, corners: host.appearance.corners)
             .accessibilityHidden(true)
     }
 }
@@ -482,6 +488,7 @@ private struct WholeBodyInput: UIViewRepresentable {
     }
     func makeUIView(context: Context) -> Input {
         let view = Input()
+        if #available(iOS 26.0, *) { view.topEdgeEffect.style = .soft }
         view.hideScrollIndicators()
         view.text = draft.text
         view.draft = draft
@@ -517,6 +524,7 @@ struct IOSEditor<Placeholder: View>: View {
     @ViewBuilder let placeholder: () -> Placeholder
     @ObservedObject private var chromeState: NativeSurfaceState
     @State private var typography = false
+    @State private var properties = false
     @State private var folders: [String]?
     @State private var showsFinishButton = false
     @State private var finishing = false
@@ -546,7 +554,20 @@ struct IOSEditor<Placeholder: View>: View {
             ToolbarItem(placement: .topBarLeading) { backButton }
         }
         if let chrome = chromeState.surface {
-            ToolbarItem(placement: .topBarTrailing) { pageMenu(chrome) }
+            ToolbarItem(placement: .topBarTrailing) {
+                NativeToolbarButtonPair(appearance: host.appearance) {
+                    Button(action: openProperties) {
+                        Image("Editor-Profile").renderingMode(.template).resizable().scaledToFit()
+                            .frame(width: 20, height: 20)
+                            .foregroundStyle(host.appearance.primaryIcon)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("查看属性")
+                    .disabled(session == nil)
+                    .accessibilityHidden(session == nil)
+                    pageMenu(chrome)
+                }
+            }
         }
         if showsFinishButton {
             if #available(iOS 26.0, *) {
@@ -560,7 +581,7 @@ struct IOSEditor<Placeholder: View>: View {
         // Keep one toolbar host when the loading placeholder is replaced by the editor.
         ZStack {
             if let session {
-                IOSEditorContent(host: host, session: session, typography: $typography,
+                IOSEditorContent(host: host, session: session, typography: $typography, properties: $properties,
                                  showsFinishButton: $showsFinishButton, finishing: $finishing,
                                  finishRequest: finishRequest).id(session.draftKey)
             } else {
@@ -575,6 +596,7 @@ struct IOSEditor<Placeholder: View>: View {
         }
         .onChange(of: session?.draftKey) { _, _ in
             typography = false
+            properties = false
             folders = nil
             showsFinishButton = false
             finishing = false
@@ -592,8 +614,17 @@ struct IOSEditor<Placeholder: View>: View {
         host.run { try await host.closeEditor() }
     }
 
+    private func openProperties() {
+        guard let session else { return }
+        host.keyWindow?.endEditing(true)
+        host.run {
+            try await session.flush()
+            if host.editor === session { properties = true }
+        }
+    }
+
     private func pageMenu(_ chrome: NativeSurface) -> some View {
-        NativePageMenu(host: host, chrome: chrome) {
+        NativePageMenu(host: host, chrome: chrome, hitSize: 44) {
             if let session, session.hash == nil {
                 Button {
                     host.run {
@@ -670,19 +701,17 @@ private struct IOSEditorContent: View {
     let host: NativeHost
     @Bindable var session: IOSEditSession
     @Binding var typography: Bool
+    @Binding var properties: Bool
     @Binding var showsFinishButton: Bool
     @Binding var finishing: Bool
     let finishRequest: Int
     private var document: IOSNoteBlocks { session.document }
-    @ScaledMetric(relativeTo: .title) private var titleSize: CGFloat = UIDevice.current.userInterfaceIdiom == .phone ? 28 : 32
-    @ScaledMetric(relativeTo: .body) private var propertyTextSize = IOSTypography.fontSize
     @ScaledMetric(relativeTo: .body) private var codeToolbarIconSize: CGFloat = 22
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var titleFocused: Bool
     @State private var outlineTarget: UUID?
     @State private var bodyScrollTarget: UUID?
     @State private var bodyViewportWidth: CGFloat = 0
-    @State private var properties = false
     @State private var pendingBodyTag: String?
     @State private var wholeBody: WholeBodyDraft?
     @State private var choosingPhoto = false
@@ -715,11 +744,12 @@ private struct IOSEditorContent: View {
         editing || session.holdsBodyFocus || properties || wholeBody != nil || linkSheet != nil || table || choosingPhoto || host.busy
     }
 
-    init(host: NativeHost, session: IOSEditSession, typography: Binding<Bool>,
+    init(host: NativeHost, session: IOSEditSession, typography: Binding<Bool>, properties: Binding<Bool>,
          showsFinishButton: Binding<Bool>, finishing: Binding<Bool>, finishRequest: Int) {
         self.host = host
         self.session = session
         _typography = typography
+        _properties = properties
         _showsFinishButton = showsFinishButton
         _finishing = finishing
         self.finishRequest = finishRequest
@@ -858,7 +888,7 @@ private struct IOSEditorContent: View {
             }
         }
         .sheet(item: $wholeBody, onDismiss: resumeEditing) { draft in
-            NavigationStack {
+            IOSSheetNavigationStack {
                 let appearance = noteAppearance
                 WholeBodyInput(draft: draft, appearance: appearance)
                     .padding(.horizontal, appearance.bodyMargin)
@@ -939,33 +969,11 @@ private struct IOSEditorContent: View {
     }
 
     private func header(imageAboveTitle: Bool, appearance: IOSAppearance) -> some View {
-        let visualSpacing: CGFloat = 16
-        let font = UIFont.systemFont(ofSize: propertyTextSize)
-        let label = NSAttributedString(string: "查看属性", attributes: [.font: font])
-        let ink = IOSTypography.glyphInkBounds(label)
-        let buttonHeight = max(44, ceil(font.lineHeight))
-        let labelInset = (buttonHeight - ink.height) / 2
-        // The multiline title field includes space above and below the visible glyphs.
-        let titleBottomInset = titleSize * 4 / 28
-        return VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             IOSDetailTitle(appearance: appearance, title: $session.title,
                            imageAboveTitle: imageAboveTitle)
                 .focused($titleFocused)
                 .accessibilityIdentifier("editor-title")
-            Button {
-                host.keyWindow?.endEditing(true)
-                host.run {
-                    try await session.flush()
-                    properties = true
-                }
-            } label: {
-                IOSGlyphCenteredLine(height: buttonHeight, inkCenter: ink.midY) {
-                    Text("查看属性").font(Font(font)).foregroundStyle(host.appearance.secondaryText)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .padding(.top, visualSpacing - titleBottomInset - labelInset)
             if let error = session.failure {
                 Text(error).foregroundStyle(host.appearance.errorText).padding(.top, 8)
                 HStack {
@@ -994,7 +1002,7 @@ private struct IOSEditorContent: View {
                 }.padding(.top, 8)
             }
         }
-        .padding(.bottom, session.failure == nil ? visualSpacing - labelInset : 20)
+        .padding(.bottom, session.failure == nil ? 16 : 20)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -1328,7 +1336,7 @@ private struct IOSTableComposer: View {
     @Environment(\.dismiss) private var dismiss
     @State private var cells = [["", ""], ["", ""]]
     var body: some View {
-        NavigationStack {
+        IOSSheetNavigationStack {
             IOSForm {
                 ForEach(cells.indices, id: \.self) { row in
                     IOSFormSection(heading: row == 0 ? "表头" : "第 \(row) 行") {

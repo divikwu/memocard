@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useEffectEvent, useState } from "react";
+import { Suspense, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Note } from "@memocard/contracts";
 import { analyzeNoteContent } from "../../src/markdown-images";
@@ -11,12 +11,15 @@ import "./note-card-gallery.css";
 const NoteCardGallery = recoverableLazy(() => import("./NoteCardGallery"), "卡片轮播");
 
 function CardCover({ source, alt, textCover, onFailure }: { source: string; alt: string; textCover?: boolean; onFailure: (source: string) => void }) {
-  const { ref, state, onLoaded, onFailed } = useNoteImage(source, true);
+  const preview = useRef<HTMLImageElement>(null);
+  const { ref, state, onLoaded, onFailed } = useNoteImage(source, "cover", preview);
   useEffect(() => {
     if (state === "failed") onFailure(source);
   }, [state, onFailure, source]);
   return <div className="ui-note-card-cover" data-image-state={state} data-text-cover={textCover || undefined}>
-    <img draggable={false} ref={ref} alt={alt} loading="lazy" onLoad={onLoaded} onError={onFailed} />
+    <img ref={preview} data-cover-preview="" alt="" aria-hidden="true" draggable={false} decoding="async"
+      onLoad={event => { if (state === "loading") event.currentTarget.setAttribute("data-ready", ""); }} />
+    <img draggable={false} ref={ref} alt={alt} decoding="async" onLoad={onLoaded} onError={onFailed} />
   </div>;
 }
 
@@ -46,7 +49,7 @@ export function NoteCardPreview({ note, coverSlot, onOpen, onError }: { onOpen?:
   if (images.length) {
     const textCover = preview?.type === "text";
     const firstCover = <CardCover key={images[0].source} {...images[0]} textCover={textCover} onFailure={reject} />;
-    return coverSlot && createPortal(textCover || images.length === 1 ? firstCover : <Suspense fallback={firstCover}>
+    return coverSlot && createPortal(textCover || images.length === 1 ? firstCover : <Suspense fallback={<div className="ui-note-card-cover" />}>
       <NoteCardGallery>{images.map(image => <button className="ui-gallery-slide" type="button" key={image.source} tabIndex={-1}
         disabled={!onOpen} aria-label={`打开笔记 · ${image.alt}`} onClick={onOpen}>
         <CardCover {...image} onFailure={reject} />

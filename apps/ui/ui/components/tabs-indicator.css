@@ -44,7 +44,6 @@
   }
   &:has(> button + button[aria-pressed=true])::before { translate: 100%; }
   &:dir(rtl):has(> button + button[aria-pressed=true])::before { translate: -100%; }
-  & > button { transition-property: color, translate; }
   & > [aria-pressed=true] { background-color: transparent; }
 }
 @media (max-width: 767px) {

@@ -7,6 +7,14 @@ struct TagSheet: Identifiable {
     let key: String?
 }
 
+extension NativeAction {
+    init(id: String, title: String, glyph: String, defaultIcon: String) {
+        let symbol = glyph.hasPrefix("icon:")
+        self.init(id: id, title: title, icon: symbol ? String(glyph.dropFirst(5)) : defaultIcon,
+                  emoji: glyph.isEmpty || symbol ? nil : glyph)
+    }
+}
+
 struct IOSTagIcon: View {
     let action: NativeAction
     let color: Color
@@ -23,12 +31,12 @@ struct IOSTagIcon: View {
 }
 
 extension View {
-    func tagFormSheet(host: NativeHost, item: Binding<TagSheet?>) -> some View {
+    func tagFormSheet(host: NativeHost, item: Binding<TagSheet?>,
+                      changeTag: ((String, String?) async throws -> Void)? = nil) -> some View {
         sheet(item: item) { item in
             IOSGroupedSheet(appearance: host.appearance, title: nil) {
-                IOSTagForm(host: host, item: item)
+                IOSTagForm(host: host, item: item, changeTag: changeTag ?? { try await host.changeTag($0, to: $1) })
             }
-            .presentationCornerRadius(host.appearance.corners.page)
         }
     }
 }
@@ -341,6 +349,7 @@ struct IOSTagDirectory: View {
 private struct IOSTagForm: View {
     @ObservedObject var host: NativeHost
     let item: TagSheet
+    let changeTag: (String, String?) async throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
     @State private var details: String
@@ -353,19 +362,21 @@ private struct IOSTagForm: View {
     @State private var saving = false
     @State private var renamedTag: String?
 
-    init(host: NativeHost, item: TagSheet) {
+    init(host: NativeHost, item: TagSheet, changeTag: @escaping (String, String?) async throws -> Void) {
         self.host = host
         self.item = item
+        self.changeTag = changeTag
         let group = item.group ? host.preferences.groups.first { $0.id == item.key } : nil
         let tag = item.group ? nil : item.key
         _name = State(initialValue: group?.name ?? tag ?? "")
         _details = State(initialValue: group?.description ?? tag.flatMap { host.preferences.labels[$0] } ?? "")
         _glyph = State(initialValue: group?.icon ?? tag.flatMap { host.preferences.icons[$0] } ?? "")
-        _color = State(initialValue: group?.color ?? "default")
+        _color = State(initialValue: group?.color ?? tag.flatMap { host.tagColors[$0] } ?? "default")
         let groups = tag.map { name in host.preferences.groups.filter { $0.tags.contains(name) }.map(\.id) }
         _members = State(initialValue: Set(group?.tags ?? groups ?? []))
     }
 
+    private var namePlaceholder: String { item.group ? "群组名称" : "标签名称" }
     private var membershipTitle: String { item.group ? "群组成员" : "加入群组" }
     private var choices: [NativeAction] {
         if item.group {
@@ -383,22 +394,27 @@ private struct IOSTagForm: View {
     }
 
     var body: some View {
-        NavigationStack {
+        IOSSheetNavigationStack {
             IOSGroupedSheetList(spacing: 16, topInset: 12) {
                 IOSGroupedSection(heading: "名称") {
                     HStack(spacing: 12) {
                         Button { choosingIcon = true } label: {
                             TagFormGlyph(value: glyph, group: item.group, color: color, iconSize: 16)
                                 .frame(width: 32, height: 32)
-                                .background(host.appearance.control, in: Circle())
+                                .background(IOSAppearance.tagFill(color), in: Circle())
                                 .contentShape(.interaction, Rectangle().inset(by: -6))
                         }
                         .buttonStyle(.plain).accessibilityLabel("更换图标").accessibilityValue(TagGlyphPicker.name(for: glyph))
-                        TextField(item.group ? "群组名称" : "标签名称", text: $name)
+                        TextField(namePlaceholder, text: $name)
                             .accessibilityLabel("名称").autocorrectionDisabled().textInputAutocapitalization(.never)
                     }
                     .padding(8)
                     .modifier(TagFormLayout.card)
+                    if !item.group, let original = item.key, name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != original {
+                        Text("重命名会更新整个笔记库中使用此标签的笔记。")
+                            .font(.footnote).foregroundStyle(host.appearance.secondaryText)
+                            .padding(.horizontal, IOSGroupedList.rowInset)
+                    }
                 }
                 IOSGroupedSection(heading: "说明") {
                     TextField("添加说明…", text: $details, axis: .vertical)
@@ -406,33 +422,23 @@ private struct IOSTagForm: View {
                         .tagFormRow()
                         .modifier(TagFormLayout.card)
                 }
-                VStack(spacing: 0) {
-                    NavigationLink {
-                        TagMembershipPicker(appearance: host.appearance, title: membershipTitle, choices: choices, group: item.group, selected: $members)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(membershipTitle)
-                            Spacer()
-                            Text("\(members.count)").monospacedDigit().foregroundStyle(host.appearance.controlText)
-                            Image(systemName: "chevron.forward").font(.footnote.weight(.semibold))
-                                .foregroundStyle(host.appearance.controlText).accessibilityHidden(true)
-                        }.tagFormRow()
-                    }
-                    .accessibilityLabel(membershipTitle)
-                    .accessibilityValue(item.group ? "\(members.count) 个标签" : "\(members.count) 个群组")
-                    .accessibilityIdentifier("tag-form-membership")
-                    if item.group {
-                        IOSChoiceMenuRow(title: "群组颜色", options: TagFormGlyph.colors, selection: $color,
-                                         minimumHeight: TagFormLayout.minimumRowHeight) {
-                            Text("群组颜色").foregroundStyle(host.appearance.primaryText)
-                                .padding(.vertical, 8)
-                        }
-                        .accessibilityIdentifier("tag-form-color")
-                        .overlay(alignment: .top) { IOSGroupedDivider() }
-                    }
+                NavigationLink {
+                    TagMembershipPicker(appearance: host.appearance, title: membershipTitle, choices: choices, group: item.group, selected: $members)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(membershipTitle)
+                        Spacer()
+                        Text("\(members.count)").monospacedDigit().foregroundStyle(host.appearance.controlText)
+                        Image(systemName: "chevron.forward").font(.footnote.weight(.semibold))
+                            .foregroundStyle(host.appearance.controlText).accessibilityHidden(true)
+                    }.tagFormRow()
                 }
+                .accessibilityLabel(membershipTitle)
+                .accessibilityValue(item.group ? "\(members.count) 个标签" : "\(members.count) 个群组")
+                .accessibilityIdentifier("tag-form-membership")
                 .buttonStyle(IOSRowHighlightStyle(radius: 0))
                 .modifier(TagFormLayout.card)
+                TagColorList(color: $color)
                 if let error { Text(error).foregroundStyle(host.appearance.errorText).accessibilityAddTraits(.updatesFrequently) }
                 if item.key != nil {
                     Button(role: .destructive) { deleting = true } label: {
@@ -445,13 +451,24 @@ private struct IOSTagForm: View {
             }
             .modifier(IOSProductText())
             .foregroundStyle(host.appearance.primaryText)
-            .disabled(saving).scrollDismissesKeyboard(.interactively)
+            .disabled(saving).scrollDismissesKeyboard(.immediately)
             .navigationTitle(item.group ? (item.key == nil ? "新建标签群组" : "编辑标签群组") : (item.key == nil ? "新建标签" : "编辑标签"))
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(isPresented: $choosingIcon) {
                 TagGlyphPicker(appearance: host.appearance, value: $glyph, group: item.group, color: color)
             }
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let preview = NativeAction(id: "preview", title: title.isEmpty ? namePlaceholder : title, glyph: glyph,
+                                               defaultIcon: item.group ? "folder" : "hash")
+                    PropertyPill(action: preview, color: color)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(preview.title)
+                        .accessibilityValue(TagGlyphPicker.name(for: glyph) + "，" + (TagColorList.colors.first { $0.id == color }?.title ?? "默认"))
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("tag-form-preview")
+                }
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(saving) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") { save() }.disabled(saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -464,7 +481,7 @@ private struct IOSTagForm: View {
     }
 
     private func save(delete: Bool = false) {
-        guard !saving else { return }
+        guard !saving, let vault = host.vault else { return }
         var key = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let description = details.trimmingCharacters(in: .whitespacesAndNewlines)
         if !delete && description.utf16.count > 280 {
@@ -494,13 +511,14 @@ private struct IOSTagForm: View {
             do {
                 if !item.group, let source = renamedTag ?? item.key, delete || source != key.lowercased() {
                     let destination = delete ? nil : key.lowercased()
-                    try await host.changeTag(source, to: destination)
+                    try await changeTag(source, destination)
                     renamedTag = destination
                     if delete {
                         dismiss()
                         return
                     }
                 }
+                guard host.vault === vault else { throw VaultError(code: "VAULT_CHANGED", message: "笔记库已切换。") }
                 try await host.changePreferences { prefs in
                     if item.group {
                         let id = item.key ?? UUID().uuidString.lowercased()
@@ -520,6 +538,9 @@ private struct IOSTagForm: View {
                         }
                     }
                 }
+                if !item.group, host.vault === vault, (host.tagColors[key.lowercased()] ?? "default") != color {
+                    host.setTagColor(color, for: key.lowercased())
+                }
                 dismiss()
             } catch { self.error = error.localizedDescription }
         }
@@ -531,9 +552,6 @@ private struct TagFormGlyph: View {
     let group: Bool
     let color: String
     var iconSize: CGFloat = 20
-    static let colors = [("default", "默认"), ("brown", "棕色"), ("orange", "橙色"), ("yellow", "黄色"),
-                         ("green", "绿色"), ("blue", "蓝色"), ("purple", "紫色"), ("pink", "粉色"), ("red", "红色")]
-        .map { NativeAction(id: $0, title: $1, color: $0) }
 
     var body: some View {
         if value.isEmpty || value.hasPrefix("icon:") {
@@ -552,35 +570,25 @@ struct TagGlyphPicker: View {
     let color: String
     @Environment(\.dismiss) private var dismiss
     @State private var emoji: Bool
+    @State private var hasMoreBelow = false
+    @State private var emojiCategory: String
+    @State private var iconCategory: String
     @State private var query = ""
     @FocusState private var searchFocused: Bool
-    private static let icons = [
-        ("note", "笔记"), ("file", "文件"), ("folder", "文件夹"), ("book", "书籍"),
-        ("bookmark", "书签"), ("task", "任务"), ("check", "完成"), ("calendar", "日历"),
-        ("clock", "时钟"), ("flag", "旗帜"), ("star", "星标"), ("target", "目标"),
-        ("sticky-note", "便签"), ("notebook", "笔记本"), ("files", "多个文件"), ("archive", "归档"),
-        ("pin", "图钉"), ("checklist", "清单"), ("grid", "网格"), ("layers", "图层"),
-        ("user", "人物"), ("team", "团队"), ("mail", "邮件"), ("comment", "评论"),
-        ("link", "链接"), ("tag", "标签"), ("edit", "编辑"), ("idea", "灵感"),
-        ("chart", "图表"), ("database", "数据库"), ("code", "代码"), ("shield", "安全"),
-        ("briefcase", "公文包"), ("presentation", "演示"), ("brush", "画笔"), ("ai", "人工智能"),
-        ("settings", "设置"), ("wrench", "扳手"), ("shopping-bag", "购物袋"), ("rocket", "火箭"),
-        ("image", "图片"), ("camera", "相机"), ("music", "音乐"), ("headphones", "耳机"),
-        ("trophy", "奖杯"), ("gift", "礼物"), ("home", "家"), ("location", "地点"),
-        ("globe", "地球"), ("airplane", "旅行"), ("coffee", "咖啡"), ("leaf", "叶子"),
-        ("paw", "动物"), ("sun", "太阳"), ("moon", "月亮"), ("fire", "火焰"),
-        ("video", "视频"), ("dumbbell", "健身"), ("game", "游戏"), ("wallet", "钱包"),
-        ("restaurant", "餐饮"), ("health", "健康"), ("laptop", "笔记本电脑"), ("phone", "手机"),
-    ]
-    private static let emojis = [("📚", "书籍"), ("🗂️", "文件夹"), ("💡", "灵感"), ("⭐", "星标"),
-                                 ("🎨", "设计"), ("💼", "工作"), ("📝", "笔记"), ("🎯", "目标"),
-                                 ("🌱", "生活"), ("📅", "日历"), ("📷", "摄影"), ("🧩", "项目")]
+
+    private static let allIcons = IOSPropertyIconCatalog.groups.flatMap(\.choices)
+    private static let iconCategories = [(id: "all", title: "全部图标", icon: "tag-grid")]
+        + IOSPropertyIconCatalog.groups.map { (id: $0.symbol, title: $0.title, icon: $0.symbol) }
+
+    private var category: String { emoji ? emojiCategory : iconCategory }
+    private var selectionFill: Color { appearance.controlSelected.opacity(0.55) }
+    private var searchTerm: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     static func name(for value: String) -> String {
         if value.isEmpty { return "默认" }
         if value.hasPrefix("icon:") {
             let key = String(value.dropFirst(5))
-            return icons.first { $0.0 == key }?.1 ?? key
+            return allIcons.first { $0.0 == key }?.1 ?? key
         }
         return value
     }
@@ -590,15 +598,22 @@ struct TagGlyphPicker: View {
         _value = value
         self.group = group
         self.color = color
-        _emoji = State(initialValue: !value.wrappedValue.isEmpty && !value.wrappedValue.hasPrefix("icon:"))
+        let glyph = value.wrappedValue
+        let usesEmoji = !glyph.isEmpty && !glyph.hasPrefix("icon:")
+        _emoji = State(initialValue: usesEmoji)
+        _emojiCategory = State(initialValue: usesEmoji ? IOSEmojiCatalog.category(containing: glyph) : IOSEmojiCatalog.categories[0].id)
+        let key = String(glyph.dropFirst(5))
+        let iconGroup = glyph.hasPrefix("icon:") ? IOSPropertyIconCatalog.groups.first { $0.choices.contains { $0.0 == key } } : nil
+        _iconCategory = State(initialValue: iconGroup?.symbol ?? "all")
     }
+
     private var options: [(String, String)] {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let custom = needle.count == 1 && needle.unicodeScalars.contains { $0.properties.isEmoji && $0.value > 127 || $0.value == 0xFE0F }
-        if emoji && custom { return [(needle, needle)] }
-        return (emoji ? Self.emojis : Self.icons).filter {
-            needle.isEmpty || $0.0.localizedCaseInsensitiveContains(needle) || $0.1.localizedCaseInsensitiveContains(needle)
+        let needle = searchTerm
+        if emoji { return IOSEmojiCatalog.choices(in: emojiCategory, matching: needle) }
+        if needle.isEmpty {
+            return IOSPropertyIconCatalog.groups.first { $0.symbol == iconCategory }?.choices ?? Self.allIcons
         }
+        return Self.allIcons.filter { $0.0.localizedCaseInsensitiveContains(needle) || $0.1.localizedCaseInsensitiveContains(needle) }
     }
 
     var body: some View {
@@ -607,22 +622,22 @@ struct TagGlyphPicker: View {
                                   focused: $searchFocused, identifier: "tag-glyph-search")
                 .padding(.top, 4)
                 .padding(.bottom, 8)
-            IOSGroupedSheetList(spacing: 12) {
-                IOSSegments(titles: ["图标", "Emoji"], selection: Binding(get: { emoji ? 1 : 0 }, set: { emoji = $0 == 1 }))
-                    .frame(height: IOSSegments.height)
-                if options.isEmpty {
-                    IOSLibraryEmptyState(appearance: appearance, art: "EmptyLoupe", title: emoji ? "没有匹配的 Emoji" : "没有匹配的图标",
-                                         detail: emoji ? "试试其他关键词，或直接输入 Emoji。" : "试试其他关键词。")
-                } else {
-                    grid.padding(8).modifier(IOSGroupedCard(singleLineHeight: 60))
-                }
-                Button { value = ""; dismiss() } label: {
-                    Text("恢复默认图标").foregroundStyle(appearance.primaryText).tagFormRow()
-                }
-                .buttonStyle(.plain)
-                .modifier(TagFormLayout.card)
+            IOSSegments(titles: ["图标", "Emoji"], selection: Binding(get: { emoji ? 1 : 0 }, set: { emoji = $0 == 1 }))
+                .frame(height: IOSSegments.height)
+                .padding(.horizontal, IOSGroupedList.rowInset)
+                .frame(maxWidth: 600)
+            pickerCard(options)
+                .padding(.horizontal, IOSGroupedList.rowInset)
+                .padding(.top, 12)
+                .frame(maxWidth: 600)
+            Button { value = ""; dismiss() } label: {
+                Text("恢复默认图标").foregroundStyle(appearance.primaryText).tagFormRow()
             }
-            .scrollDismissesKeyboard(.interactively)
+            .buttonStyle(.plain)
+            .modifier(TagFormLayout.card)
+            .padding(.horizontal, IOSGroupedList.rowInset)
+            .padding(.vertical, 8)
+            .frame(maxWidth: 600)
         }
         .modifier(IOSProductText())
         .background(appearance.background)
@@ -630,19 +645,82 @@ struct TagGlyphPicker: View {
         .onChange(of: emoji) { query = "" }
     }
 
-    private var grid: some View {
+    private var emptyResults: some View {
+        IOSLibraryEmptyState(appearance: appearance, art: "EmptyLoupe", title: emoji ? "没有匹配的 Emoji" : "没有匹配的图标",
+                             detail: emoji ? "试试其他关键词，或直接输入 Emoji。" : "试试其他关键词。")
+    }
+
+    private func pickerCard(_ choices: [(String, String)]) -> some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                Group {
+                    if choices.isEmpty { emptyResults }
+                    else { grid(choices) }
+                }
+                .padding(8)
+                .onGeometryChange(for: Bool.self) { geometry in
+                    guard let viewport = geometry.bounds(of: .scrollView) else { return false }
+                    return geometry.size.height > viewport.maxY + 1
+                } action: { hasMoreBelow = $0 }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .id(category + query)
+            .overlay(alignment: .bottom) {
+                if hasMoreBelow {
+                    LinearGradient(colors: [appearance.card.opacity(0), appearance.card], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 32)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            ViewThatFits(in: .horizontal) {
+                categoryButtons
+                ScrollView(.horizontal) { categoryButtons }.scrollIndicators(.hidden)
+            }
+            .padding(.horizontal, 4)
+            .padding(.bottom, 4)
+        }
+        .background(appearance.card)
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    private var categoryButtons: some View {
+        HStack(spacing: 0) {
+            ForEach(emoji ? IOSEmojiCatalog.categories : Self.iconCategories, id: \.id) { item in
+                let selected = item.id == category && searchTerm.isEmpty
+                Button {
+                    if emoji { emojiCategory = item.id } else { iconCategory = item.id }
+                    query = ""
+                    searchFocused = false
+                } label: {
+                    Circle().fill(selected ? selectionFill : .clear)
+                        .frame(width: 36, height: 36)
+                        .overlay {
+                            NativeSidebarIcon(symbol: item.icon, size: 16)
+                                .foregroundStyle(selected ? appearance.primaryIcon : appearance.secondaryIcon)
+                        }
+                        .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityLabel(item.title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+    }
+
+    private func grid(_ choices: [(String, String)]) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 4)], spacing: 4) {
-            ForEach(options, id: \.0) { key, label in
+            ForEach(choices, id: \.0) { key, label in
                 let choice = emoji ? key : "icon:" + key
                 Button {
                     value = choice
                     dismiss()
                 } label: {
-                    Circle().fill(value == choice ? appearance.controlSelected.opacity(0.55) : .clear)
+                    Circle().fill(value == choice ? selectionFill : .clear)
                         .aspectRatio(1, contentMode: .fit)
                         .overlay { TagFormGlyph(value: choice, group: group, color: color) }
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel(label)
+                    .accessibilityIdentifier(emoji ? "emoji-" + key : label)
                     .accessibilityAddTraits(value == choice ? .isSelected : [])
             }
         }

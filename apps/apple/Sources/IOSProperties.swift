@@ -9,6 +9,28 @@ extension ContentType {
         case .image: "图片"
         }
     }
+    var defaultIcon: String { self == .image ? "image" : "note" }
+
+    init?(label: String) {
+        guard let match = Self.allCases.first(where: { $0.label == label }) else { return nil }
+        self = match
+    }
+}
+
+extension NativeHost {
+    func contentTypeIcon(_ type: ContentType) -> Binding<String> {
+        let vaultID = status?.vaultId
+        let key = vaultID.map { "memocard:content-type-icon:" + $0 + ":" + type.rawValue }
+        let fallback = "icon:" + type.defaultIcon
+        return Binding(get: {
+            key.flatMap { UserDefaults.standard.string(forKey: $0) } ?? fallback
+        }, set: { glyph in
+            guard let key, self.status?.vaultId == vaultID else { return }
+            self.objectWillChange.send()
+            if glyph.isEmpty || glyph == fallback { UserDefaults.standard.removeObject(forKey: key) }
+            else { UserDefaults.standard.set(glyph, forKey: key) }
+        })
+    }
 }
 
 struct PropertyEntry: Identifiable {
@@ -19,13 +41,21 @@ struct PropertyEntry: Identifiable {
     var contentTypeOverride: String?
     var isContentType: Bool { key == "system:contentType" }
 
-    static let contentTypes = ContentType.allCases.map { (value: $0.rawValue, label: $0.label) }
     static func contentType(override: String? = nil, inferred: String = "text") -> Self {
-        let label = contentTypes.first { $0.value == (override ?? inferred) }?.label ?? ContentType.text.label
+        let label = ContentType(rawValue: override ?? inferred)?.label ?? ContentType.text.label
         return Self(id: "system:contentType", type: "select", raw: [
-            "value": label, "options": contentTypes.map { ["name": $0.label, "color": "default"] },
+            "value": label, "options": ContentType.allCases.map { ["name": $0.label, "color": "default"] },
             "editable": true,
         ], system: true, contentTypeOverride: override)
+    }
+
+    @MainActor func optionAction(for value: String, host: NativeHost) -> NativeAction {
+        if key == "system:tags" { return host.tagAction(value) }
+        if isContentType, let type = ContentType(label: value) {
+            return NativeAction(id: type.rawValue, title: value, glyph: host.contentTypeIcon(type).wrappedValue, defaultIcon: type.defaultIcon)
+        }
+        let icon = type == "list" ? "tag" : IOSFilterProperty.choiceIcon(for: type)
+        return NativeAction(id: value, title: value, icon: icon)
     }
 
     var key: String { system ? id : id == "tags" ? "system:tags" : "property:" + id }
@@ -128,12 +158,15 @@ struct IOSProperties: View {
         return values.filter { seen.insert($0).inserted }
     }
     private func displayValue(_ field: PropertyEntry) -> String {
+        if field.key == "system:createdAt", let date = noteDate(field.text) {
+            return date.formatted(.dateTime.locale(Locale(identifier: "zh_CN")).year().month().day().hour().minute())
+        }
         if field.type == "checkbox" { return field.text == "true" ? "已勾选" : "未勾选" }
         if ["list", "multiSelect", "select"].contains(field.type) { return pills(for: field).joined(separator: "、") }
         return field.text
     }
     var body: some View {
-        NavigationStack {
+        IOSSheetNavigationStack {
             IOSList {
                 let fields = ordered.filter { configuring || expanded || shown($0) }
                 ForEach(fields, id: \.key) { field in
@@ -146,23 +179,26 @@ struct IOSProperties: View {
                     move(fields, indices: indices, to: offset)
                 }
                 if !configuring {
-                    if ordered.contains(where: { !shown($0) }) {
-                        Button(expanded ? "收起" : "更多属性") { expanded.toggle() }
+                    VStack(alignment: .leading, spacing: 0) {
+                        if ordered.contains(where: { !shown($0) }) {
+                            Button { expanded.toggle() } label: {
+                                actionLabel(expanded ? "收起" : "更多属性") {
+                                    NativeSidebarIcon(symbol: "down", size: 16)
+                                        .rotationEffect(.degrees(expanded ? 180 : 0))
+                                }
+                            }
+                        }
+                        IOSDivider().padding(.vertical, 12)
+                        Button {
+                            editing = PropertyEntry(id: "", type: "text", raw: [:])
+                        } label: {
+                            actionLabel("添加属性") { Image(systemName: "plus") }
+                        }
+                        .disabled(!writable)
                     }
-                    Button {
-                        editing = PropertyEntry(id: "", type: "text", raw: [:])
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "plus").frame(width: 16).accessibilityHidden(true)
-                            Text("添加属性")
-                        }.foregroundStyle(host.appearance.secondaryText)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).disabled(!writable)
+                    .buttonStyle(.plain)
                     .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                    .listRowSeparator(.visible, edges: .top)
-                    .listRowSeparator(.hidden, edges: .bottom)
-                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                    .listRowSeparator(.hidden)
                 }
                 if let error {
                     Text(error).foregroundStyle(host.appearance.errorText)
@@ -175,7 +211,7 @@ struct IOSProperties: View {
             .environment(\.editMode, .constant(configuring ? .active : .inactive))
             .disabled(changing || savingLayout)
             .navigationTitle("属性").navigationBarTitleDisplayMode(.inline).toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .topBarLeading) {
                     Button { configuring.toggle() } label: {
                         Image(configuring ? "Sidebar-tag-check" : "Property-sort")
                             .renderingMode(.template).resizable().scaledToFit()
@@ -226,11 +262,9 @@ struct IOSProperties: View {
                     .disabled(!writable)
                 } else {
                     PropertyForm(field: field, title: title, save: update)
-                        .presentationCornerRadius(host.appearance.corners.page)
                 }
             }
         }
-        .presentationCornerRadius(host.appearance.corners.page)
         .presentationDragIndicator(.visible)
         .photosPicker(isPresented: $choosingPhoto, selection: $selectedPhoto, matching: .images, preferredItemEncoding: .current)
         .onChange(of: selectedPhoto) { _, item in
@@ -250,15 +284,23 @@ struct IOSProperties: View {
             if configuring { configuring = false } else { dismiss() }
         }
     }
+    private func actionLabel(_ title: String, @ViewBuilder icon: () -> some View) -> some View {
+        HStack(spacing: 6) {
+            icon().frame(width: 16).foregroundStyle(host.appearance.secondaryIcon).accessibilityHidden(true)
+            Text(title).foregroundStyle(host.appearance.secondaryText)
+        }
+        .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
     private func row(_ field: PropertyEntry) -> some View {
         let title = labels[field.key] ?? field.title
         let value = displayValue(field)
-        let choices = field.raw["options"] as? [[String: String]] ?? []
         let pills = pills(for: field)
         let editable = writable && field.raw["editable"] as? Bool == true
         let alignThumbnail = !configuring && field.type == "image" && !value.isEmpty
         let alignText = !configuring && field.type != "checkbox" && !alignThumbnail
-            && (pills.isEmpty || !editable)
+            && pills.isEmpty
         return HStack(alignment: alignText ? .firstTextBaseline : .top, spacing: 8) {
             HStack(alignment: alignThumbnail ? .top : .center, spacing: 6) {
                 let icon = icons[field.key].flatMap { $0.hasPrefix("icon:") ? "tag-" + $0.dropFirst(5) : nil }
@@ -315,26 +357,32 @@ struct IOSProperties: View {
                         editing = field
                     }
                 } label: {
-                    Group {
-                        if pills.isEmpty || !editable {
-                            plainValue(value, type: field.type, readOnly: !editable)
-                        } else {
-                            NativeTagFlow(spacing: IOSTypography.tagHorizontalSpacing, verticalSpacing: tagVerticalSpacing) {
-                                ForEach(pills, id: \.self) { name in
-                                    PropertyPill(value: name, color: field.key == "system:tags" ? host.tagColors[name] : choices.first { $0["name"] == name }?["color"])
-                                }
-                            }
-                        }
-                    }.frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading).contentShape(Rectangle())
+                    fieldValue(field, value: value, pills: pills, readOnly: !editable)
+                        .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(!editable)
                     .accessibilityLabel(field.isContentType ? "编辑" + title : title)
                     .accessibilityValue(field.type == "image" && !value.isEmpty ? "图片" : value)
                     .accessibilityHint(field.type == "image" ? "打开相册选择图片" : "")
                     .accessibilityIdentifier("property-value-" + field.key)
             } else {
-                plainValue(value, type: field.type, readOnly: true)
+                fieldValue(field, value: value, pills: pills, readOnly: true)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
+            }
+        }
+    }
+
+    @ViewBuilder private func fieldValue(_ field: PropertyEntry, value: String, pills: [String], readOnly: Bool) -> some View {
+        if pills.isEmpty {
+            plainValue(value, type: field.type, readOnly: readOnly)
+        } else {
+            let choices = field.raw["options"] as? [[String: String]] ?? []
+            let tagColors = field.key == "system:tags" ? host.tagColors : [:]
+            NativeTagFlow(spacing: IOSTypography.tagHorizontalSpacing, verticalSpacing: tagVerticalSpacing) {
+                ForEach(pills, id: \.self) { name in
+                    PropertyPill(action: field.optionAction(for: name, host: host),
+                                 color: tagColors[name] ?? choices.first { $0["name"] == name }?["color"])
+                }
             }
         }
     }
@@ -426,7 +474,8 @@ struct IOSProperties: View {
         request["id"] = session.id
         request["baseHash"] = hash
         request["definitionHash"] = definitionHash
-        let note: IOSNote = try await session.vault.read("updateNoteProperty", request)
+        let operation = parameters["createdAt"] == nil ? "updateNoteProperty" : "setNoteCreatedAt"
+        let note: IOSNote = try await session.vault.read(operation, request)
         session.hash = note.contentHash
         session.path = note.relativePath
         await load()
@@ -463,7 +512,8 @@ struct IOSProperties: View {
                     PropertyEntry(id: "system:" + name, type: "text", raw: ["value": value], system: true)
                 }
                 entries = [.contentType(override: note.contentTypeOverride, inferred: inferredType)] + entries.filter { $0.key == "system:tags" }
-                    + [system("updatedAt", libraryDate(note.updatedAt)), system("createdAt", libraryDate(note.createdAt)),
+                    + [system("updatedAt", libraryDate(note.updatedAt)), PropertyEntry(id: "system:createdAt", type: "timestamp",
+                                raw: ["value": note.createdAt, "editable": true], system: true),
                        system("filename", (note.relativePath as NSString).lastPathComponent)]
                     + entries.filter { $0.key != "system:tags" }
             } else {
@@ -500,7 +550,7 @@ private struct PropertyForm: View {
         ("multiSelect", "多选"),
     ]
     var body: some View {
-        NavigationStack {
+        IOSSheetNavigationStack {
             IOSForm {
                 if field.id.isEmpty {
                     IOSFormSection {
@@ -519,7 +569,8 @@ private struct PropertyForm: View {
                         }.iosFormRow(verticalPadding: 0)
                     case "select", "multiSelect":
                         ForEach(options + selected.filter { !options.contains($0) }, id: \.self) { option in
-                            PropertyChoiceRow(name: option, color: originalOptions.first { $0["name"] == option }?["color"],
+                            PropertyChoiceRow(action: NativeAction(id: option, title: option, icon: IOSFilterProperty.choiceIcon(for: type)),
+                                              color: originalOptions.first { $0["name"] == option }?["color"],
                                               selected: selected.contains(option)) {
                                 if selected.contains(option) { selected.removeAll { $0 == option } }
                                 else if type == "select" { selected = [option] }
@@ -531,6 +582,13 @@ private struct PropertyForm: View {
                             TextField("新选项", text: $newOption).onSubmit(addOption)
                             Button("添加", action: addOption).disabled(!canAddOption)
                         }.iosFormRow()
+                    case "timestamp":
+                        DatePicker("创建时间", selection: Binding(
+                            get: { noteDate(value) ?? Date() },
+                            set: { value = $0.ISO8601Format() }
+                        ), displayedComponents: [.date, .hourAndMinute])
+                        .datePickerStyle(.graphical)
+                        .padding(.horizontal, 8)
                     case "date":
                         if value.isEmpty {
                             Button("选择日期") { value = Self.day.string(from: Date()) }
@@ -551,13 +609,14 @@ private struct PropertyForm: View {
                             .iosFormRow()
                     }
                 }
-                if !field.id.isEmpty && field.id != "tags" {
+                if !field.system && !field.id.isEmpty && field.id != "tags" {
                     IOSFormSection {
                         Button("删除属性", role: .destructive) { removing = true }.buttonStyle(IOSFormActionStyle())
                     }
                 }
                 if let error { Text(error).foregroundStyle(theme.errorText) }
             }.disabled(saving).navigationTitle(field.id.isEmpty ? "添加属性" : title)
+                .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(saving) }
                     ToolbarItem(placement: .confirmationAction) { Button("保存") { commit() }.disabled(saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !newOption.isEmpty && isChoice) }
@@ -602,7 +661,9 @@ private struct PropertyForm: View {
             }.filter { !$0.isEmpty }
         }
         var params: [String: Any] = ["name": name]
-        if remove {
+        if field.key == "system:createdAt" {
+            params = ["createdAt": value]
+        } else if remove {
             params["remove"] = true
         } else {
             params["type"] = type
@@ -690,7 +751,7 @@ struct IOSRecoveryList: View {
         .contentMargins(.horizontal, IOSLibraryView.pageMargin, for: .scrollContent)
         .task(id: "\(trash)-\(host.revision)") { await load() }
         .sheet(item: $preview) { note in
-            NavigationStack {
+            IOSSheetNavigationStack {
                 ScrollView {
                     IOSMarkdown(host: host, source: note.body, path: note.relativePath)
                         .padding(.vertical).padding(.horizontal, host.appearance.bodyMargin)

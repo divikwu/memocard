@@ -1,9 +1,10 @@
-import { contentTypePropertyKey } from '@memocard/contracts';
+import { contentTypePropertyKey, creationTimePropertyKey } from '@memocard/contracts';
 import type { Coverage, Note, NoteProperty, PropertyChange, PropertyDefinition } from '@memocard/contracts';
 import type { BrowserDirectoryHandle, ParsedBrowserNote } from './browser-files';
 import type { BrowserVaultStorage } from './browser-storage';
-import { BrowserVaultError, canonicalId, fileAt, readBytes, sha256, parseObsidianNote, parseBrowserNote } from './browser-files';
-import { readProperties, patchProperty } from './note-properties';
+import { BrowserVaultError, canonicalId, fileAt, readBytes, sha256, parseObsidianNote, parseBrowserNote, parseDate } from './browser-files';
+import { readProperties } from './note-properties';
+import { patchProperty } from './patch-note-property';
 import { inheritedProperties, groupProperties, convertedProperty, losslessPropertyConversion, mergedPropertyOptions, newPropertyDefinition, parsePropertyDefinitions, propertyDefinitionPath, validPropertyDefinition, resolvedPropertyDefinition } from './property-definitions';
 import { listAsMultiSelect } from './property-type-change';
 import { commitRename, commitSource, renameSource } from './browser-rename';
@@ -32,7 +33,7 @@ export async function propertyOperation(operation:string, params:Record<string,u
   const parsed = snapshot.parsed.find(item => item.note.id === id);
   const existing = parsed?.note;
   if (!existing || existing.deletedAt) throw new BrowserVaultError('NOTE_NOT_FOUND', '找不到可编辑的笔记。');
-  if (operation === 'updateNoteProperty' && !snapshot.coverage.complete) throw new BrowserVaultError('SCAN_INCOMPLETE', '笔记库尚未完整读取，无法安全修改属性。');
+  if (operation !== 'getNoteProperties' && !snapshot.coverage.complete) throw new BrowserVaultError('SCAN_INCOMPLETE', '笔记库尚未完整读取，无法安全修改属性。');
   const path = existing.relativePath;
   const file = await fileAt(root, path, compatible ? 'vault' : 'notes');
   const before = await readBytes(file), hash = await sha256(before);
@@ -66,7 +67,10 @@ export async function propertyOperation(operation:string, params:Record<string,u
   }
   if (hash !== params.baseHash) throw new BrowserVaultError('HASH_CONFLICT','文件已在其他位置修改，属性未被覆盖，请重新加载。');
   if (params.definitionHash !== undefined && params.definitionHash !== definitionHash) throw new BrowserVaultError('HASH_CONFLICT','属性定义已在其他位置修改，请重新打开后重试。');
-  let change = { ...params, name: typeof params.name === 'string' ? params.name : '' } as PropertyChange;
+  const editingCreationTime = operation === 'setNoteCreatedAt';
+  let change:PropertyChange = editingCreationTime
+    ? {name:compatible ? creationTimePropertyKey : 'createdAt',type:'text',value:new Date(parseDate(params.createdAt)).toISOString()}
+    : { ...params, name: typeof params.name === 'string' ? params.name : '' } as PropertyChange;
   const raw = readProperties(source,hash);
   const current = effectiveData(raw).properties.find(property => property.name === change.name);
   if (change.name !== contentTypePropertyKey && (change.definition || change.remove)) {
@@ -101,7 +105,7 @@ export async function propertyOperation(operation:string, params:Record<string,u
       const retainedValues = change.optionRename && Array.isArray(property.value) ? property.value.map(value => value === change.optionRename!.from ? change.optionRename!.to : value) : undefined;
       const after = patchProperty(original,removing ? {name:change.name,remove:true} : {name:change.name,...definition,value,...(!stored ? {create:true} : {})},compatible ? undefined : new Date().toISOString(),retainedValues);
       if (bytes(after).length > 8 * 1024 * 1024) throw new BrowserVaultError('NOTE_TOO_LARGE','单条 Markdown 最大支持 8 MiB。');
-      const identity = {id:item.note.id,path:item.note.relativePath,hash:await sha256(bytes(after)),createdAt:item.note.createdAt};
+      const identity = {id:item.note.id,path:item.note.relativePath,hash:await sha256(bytes(after)),createdAt:item.identityCreatedAt};
       const parsed = compatible ? await parseObsidianNote(bytes(after),identity.path,vaultId,identity,Date.now()) : await parseBrowserNote(bytes(after),identity.path,vaultId);
       changes.push({path:identity.path,before:original,after});
       if (item.note.id === id) { saved = parsed.note; savedSource = after; }
@@ -115,7 +119,7 @@ export async function propertyOperation(operation:string, params:Record<string,u
     await commitRename(root,compatible,storage,scope,{changes,identities:await storage.identities(scope)},active,false);
     return {...saved,vaultBinding,propertyData};
   }
-  const definition = change.name === contentTypePropertyKey ? undefined : definitions[change.name];
+  const definition = editingCreationTime || change.name === contentTypePropertyKey ? undefined : definitions[change.name];
   if (definition && !change.remove && !change.renameTo) {
     if (change.type !== definition.type) return invalid('属性类型已变化，请重新打开后编辑。');
     if (change.options && !(change.create && change.options.length === 0) && JSON.stringify(change.options) !== JSON.stringify(definition.options)) return invalid('选项已变化，请重新打开后编辑。');
@@ -129,9 +133,9 @@ export async function propertyOperation(operation:string, params:Record<string,u
     if (change.type !== current.type) return invalid('属性类型已变化，请重新打开后编辑。');
     change = {...change,create:true,options:current.options};
   }
-  const data = bytes(patchProperty(source,change,compatible ? undefined : new Date().toISOString()));
+  const data = bytes(patchProperty(source,change,compatible ? undefined : new Date().toISOString(),undefined,editingCreationTime));
   if (data.length > 8 * 1024 * 1024) throw new BrowserVaultError('NOTE_TOO_LARGE','单条 Markdown 最大支持 8 MiB。');
-  const identity = {id,path,hash:await sha256(data),createdAt:existing.createdAt};
+  const identity = {id,path,hash:await sha256(data),createdAt:parsed.identityCreatedAt};
   const saved = compatible ? await parseObsidianNote(data,path,vaultId,identity,Date.now()) : await parseBrowserNote(data,path,vaultId);
   const updated = readProperties(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(data),identity.hash);
   const library = [...propertiesByPath].flatMap(([notePath,properties]) => notePath === path ? updated.properties.map(listAsMultiSelect) : properties);

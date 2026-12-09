@@ -10,7 +10,7 @@ export { isBrowserVault, isLocalWeb } from "./client-mode";
 type Transport = (request: BridgeRequest) => Promise<unknown>;
 const pickerOperations = new Set(["selectVault", "reauthorizeVault", "pickImage"]);
 // These writes can still commit after a UI timeout. Keep the queue waiting for the actual reply.
-const commitOperations = new Set(["saveDraft", "saveNote", "updateNoteProperty", "renamePropertyLabel", "setPropertyLayout", "setPropertyIcon", "deleteNote", "restoreNote", "permanentlyDeleteNote"]);
+const commitOperations = new Set(["saveDraft", "saveNote", "updateNoteProperty", "setNoteCreatedAt", "renamePropertyLabel", "setPropertyLayout", "setPropertyIcon", "deleteNote", "restoreNote", "permanentlyDeleteNote"]);
 
 export class BridgeFailure extends Error {
   constructor(public code: string, message: string, public retryable = false) {

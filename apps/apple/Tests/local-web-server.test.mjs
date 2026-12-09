@@ -219,6 +219,8 @@ test('authenticates one-use launch token and cookies before any bridge or asset 
   const host = await webHost(t);
   assert.equal((await call(host.config)).status, 401);
   assert.equal((await call(host.config, { method: 'GET', path: '/api/assets/assets/image.png', body: null })).status, 401);
+  const cover = { method: 'GET', path: '/api/cover-previews/assets/photo%25test.jpg', body: null };
+  assert.equal((await call(host.config, cover)).status, 401);
   assert.equal((await call(host.config, { path: '/api/session', body: { token: 'invalid' } })).status, 401);
   const cookie = await authenticate(host);
   assert.equal((await call(host.config, { path: '/api/session', body: { token: token(host.config) } })).status, 401);
@@ -230,7 +232,19 @@ test('authenticates one-use launch token and cookies before any bridge or asset 
   assert.equal(image.headers['content-type'], 'image/png');
   assert.deepEqual(image.body, Buffer.from([137, 80, 78, 71]));
   assert.equal((await call(host.config, { method: 'GET', path: '/api/assets/assets/photo%25test.png', body: null, headers: { Cookie: cookie } })).status, 200);
-  for (const path of ['/api/assets/assets/file.svg', '/api/assets/notes/note.md']) {
+  const preview = await call(host.config, { ...cover, headers: { Cookie: cookie, 'Sec-Fetch-Site': 'same-origin' } });
+  assert.equal(preview.status, 200);
+  assert.equal(preview.headers['content-type'], 'image/png');
+  assert.equal(preview.headers['cache-control'], 'no-store, private');
+  assert.deepEqual(preview.body, image.body);
+  assert.equal((await call(host.config, { ...cover, headers: { Cookie: cookie, 'Sec-Fetch-Site': 'cross-site' } })).status, 401);
+  assert.equal((await call(host.config, { ...cover, path: '/api/cover-previews/assets/test.livephoto/motion.mp4', headers: { Cookie: cookie } })).status, 404);
+  const movie = await call(host.config, { method: 'GET', path: '/api/assets/assets/test.livephoto/motion.mp4', body: null, headers: { Cookie: cookie } });
+  assert.equal(movie.status, 200);
+  assert.equal(movie.headers['content-type'], 'video/mp4');
+  assert.deepEqual(movie.body, Buffer.from('movie'));
+  assert.match(movie.headers['content-security-policy'], /media-src blob:/);
+  for (const path of ['/api/assets/assets/motion.mp4', '/api/assets/assets/file.svg', '/api/assets/notes/note.md']) {
     assert.equal((await call(host.config, { method: 'GET', path, body: null, headers: { Cookie: cookie } })).status, 404);
   }
 });
@@ -265,7 +279,7 @@ test('waits for property and trash writes past the HTTP read deadline', { timeou
   const delayed = operation => exchange(host.config, [requestBytes(host.config, {
     body: envelope({delayMilliseconds:31_000}, {operation}), headers: {Cookie:cookie},
   })], {timeoutMs:40_000});
-  const operations = ['updateNoteProperty', 'deleteNote', 'restoreNote', 'permanentlyDeleteNote'];
+  const operations = ['updateNoteProperty', 'setNoteCreatedAt', 'deleteNote', 'restoreNote', 'permanentlyDeleteNote'];
   const [read, ...writes] = await Promise.all([delayed('getNoteProperties'), ...operations.map(delayed)]);
   assert.equal(read, null);
   for (const [index, write] of writes.entries()) {

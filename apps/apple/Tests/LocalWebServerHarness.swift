@@ -21,7 +21,11 @@ struct LocalWebServerHarness {
             if let delay = params["delayMilliseconds"] as? Int { try? await Task.sleep(for: .milliseconds(delay)) }
             return ["ok": true, "data": ["operation": message["operation"] ?? "", "echo": params["echo"] ?? "", "count": await counter.next()]]
         }, assetHandler: { path in
+            if path == "assets/test.livephoto/motion.mp4" { return Data("movie".utf8) }
             guard ["assets/image.png", "assets/photo%test.png"].contains(path) else { throw NSError(domain: "NOT_FOUND", code: 1) }
+            return Data([137, 80, 78, 71])
+        }, coverPreviewHandler: { path in
+            guard path == "assets/photo%test.jpg" else { throw CocoaError(.fileNoSuchFile) }
             return Data([137, 80, 78, 71])
         })
         func publish() async throws {

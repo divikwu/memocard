@@ -1,4 +1,5 @@
 export type CardPreviewProperties = {images:string[]; text?:string};
+export const creationTimePropertyKey = "memocard:createdAt";
 export const contentTypePropertyKey = "memocard:contentTypeOverride";
 export type ContentType = "text" | "image";
 export type Note = {id:string; title?:string; body:string; tags:string[]; createdAt:string; updatedAt:string; deletedAt?:string; contentHash:string; relativePath:string; sourceUrl:string; contentTypeOverride?:ContentType; cardPreview?:CardPreviewProperties};

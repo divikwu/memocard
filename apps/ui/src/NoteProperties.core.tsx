@@ -143,6 +143,23 @@ const noteTime = (value?: string) => {
   const date = value ? new Date(value) : null;
   return date && Number.isFinite(date.getTime()) ? date.toLocaleString('en-US', { year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23' }).replace(',', '') : null;
 };
+function CreationTimeEditor({value,busy,onSave}:{value:string; busy:boolean; onSave:(value:string)=>Promise<void>}) {
+  const [open,setOpen] = useState(false);
+  return <Popover open={open} onOpenChange={(next,details) => {
+    if (busy) details.cancel();
+    else setOpen(next);
+  }}>
+    <PopoverTrigger render={<Button variant="ghost" className={propertyEditClass} disabled={busy} aria-label="编辑创建时间" />}>
+      <time dateTime={value}>{noteTime(value)}</time>
+    </PopoverTrigger>
+    <PopoverContent align="start" className="note-property-popup" aria-label="编辑创建时间">
+      {open && <Suspense fallback={<Skeleton className="h-9 w-full" />}><DatePropertyPicker createdAt={value} busy={busy} onCancel={() => setOpen(false)} onSave={async timestamp => {
+        await onSave(timestamp);
+        setOpen(false);
+      }} /></Suspense>}
+    </PopoverContent>
+  </Popover>;
+}
 const display = (value: NoteProperty['value']) => Array.isArray(value) ? value.join('、') : typeof value === 'boolean' ? value ? '已勾选' : '未勾选' : value || '空';
 const editableTypes = ['text','number','select','multiSelect','date','checkbox','image'] as const;
 const systemNames = {'system:contentType':CircleChevronDown,'system:tags':Tag,'system:updatedAt':Clock,'system:createdAt':CalendarDays,'system:filename':FileText};
@@ -256,7 +273,7 @@ function applyPendingChange(current:Properties | undefined, change:PropertyChang
   return {...current,properties:change.remove ? current.properties.filter(property => property.name !== change.name) : existing ? current.properties.map(property => property.name === change.name ? updated : property) : [...current.properties,updated]};
 }
 
-function NoteProperties({ note, recentNote, scopeKey = note?.id ?? 'new', savedProperties, saveError, renderHeader, children, pendingChanges = [], tags: bodyValues, inheritedTags = [], relativePath, vaultBinding, layoutConnection, iconAccess = false, reserveBodySpace = false, waitForPropertyLayout = false, canEdit, canRead = canEdit, busy, onApply, onApplyValue, onLocateTag, onChangeTag }: { note?:Note; recentNote?:RecentNote; scopeKey?:string; savedProperties?:Properties; saveError?:string; renderHeader?:(notice:ReactNode, ownsSaveError:boolean)=>ReactNode; children?:ReactNode; pendingChanges?:PropertyChange[]; tags:string[]; inheritedTags?:string[]; relativePath?:string; vaultBinding?:string; layoutConnection?:PropertyLayoutConnection; iconAccess?:boolean; reserveBodySpace?:boolean; waitForPropertyLayout?:boolean; canEdit:boolean; canRead?:boolean; busy:boolean; onApply:(change:PropertyChange)=>Promise<void>; onApplyValue?:(change:PropertyChange, previous:PropertyChange)=>Promise<void>; onLocateTag?:(tag:string)=>void; onChangeTag?:(from:string,to:string | null)=>Promise<void> }) {
+function NoteProperties({ note, recentNote, scopeKey = note?.id ?? 'new', savedProperties, saveError, renderHeader, children, pendingChanges = [], tags: bodyValues, inheritedTags = [], relativePath, vaultBinding, layoutConnection, iconAccess = false, reserveBodySpace = false, waitForPropertyLayout = false, canEdit, canRead = canEdit, busy, onApply, onApplyValue, onSetCreatedAt, onLocateTag, onChangeTag }: { note?:Note; recentNote?:RecentNote; scopeKey?:string; savedProperties?:Properties; saveError?:string; renderHeader?:(notice:ReactNode, ownsSaveError:boolean)=>ReactNode; children?:ReactNode; pendingChanges?:PropertyChange[]; tags:string[]; inheritedTags?:string[]; relativePath?:string; vaultBinding?:string; layoutConnection?:PropertyLayoutConnection; iconAccess?:boolean; reserveBodySpace?:boolean; waitForPropertyLayout?:boolean; canEdit:boolean; canRead?:boolean; busy:boolean; onApply:(change:PropertyChange)=>Promise<void>; onApplyValue?:(change:PropertyChange, previous:PropertyChange)=>Promise<void>; onSetCreatedAt?:(value:string)=>Promise<void>; onLocateTag?:(tag:string)=>void; onChangeTag?:(from:string,to:string | null)=>Promise<void> }) {
   const tags = [...new Set(bodyValues.map(tagKey))];
   const inheritedKey = JSON.stringify(inheritedTags);
   const tooltipId = useId();
@@ -763,7 +780,9 @@ function NoteProperties({ note, recentNote, scopeKey = note?.id ?? 'new', savedP
     </PopoverContent>
   </Popover> : <div className="note-property-value note-property-tags">{tagBadges}{data?.tagProperty?.type === 'unsupported' && <span className="text-secondary">属性标签 {display(data.tagProperty.value)} · 只读</span>}</div>}</dd></>);
   rowNodes.set('system:updatedAt', <>{systemName('system:updatedAt')}<dd className="note-property-value tabular-nums">{updated ? <time dateTime={note?.updatedAt}>{updated}</time> : note ? '未提供' : '尚未保存'}</dd></>);
-  rowNodes.set('system:createdAt', <>{systemName('system:createdAt')}<dd className="note-property-value tabular-nums">{noteTime(note?.createdAt) ?? '未提供'}</dd></>);
+  rowNodes.set('system:createdAt', <>{systemName('system:createdAt')}{note?.createdAt && data?.writable && onSetCreatedAt
+    ? <dd className="min-w-0 tabular-nums"><CreationTimeEditor key={note.id} value={note.createdAt} busy={busy} onSave={onSetCreatedAt} /></dd>
+    : <dd className="note-property-value tabular-nums">{noteTime(note?.createdAt) ?? '未提供'}</dd>}</>);
   rowNodes.set('system:filename', <>{systemName('system:filename')}<dd className="note-property-value tabular-nums">{note ? (relativePath ?? note.relativePath)?.split('/').pop() : '尚未保存'}</dd></>);
   const renderedKeys = new Set(rowsPending ? [] : shownKeys);
   for (const property of data?.properties ?? []) {

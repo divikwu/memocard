@@ -33,6 +33,7 @@ public final class LocalWebServer: @unchecked Sendable {
     private let resourceRoot: URL
     private let handler: Handler
     private let assetHandler: AssetHandler
+    private let coverPreviewHandler: AssetHandler?
     private let queue = DispatchQueue(label: "dev.memocard.local-web")
     private let restartFile: URL?
     private var vaultScope: VaultScope?
@@ -51,18 +52,20 @@ public final class LocalWebServer: @unchecked Sendable {
     private let maximumResponseBytes = 64 * 1024 * 1024
     private let maximumHeaderBytes = 16 * 1024
     private final class StartState: @unchecked Sendable { var resumed = false }
-    private static let operations: Set<String> = ["getEnvironment", "getStatus", "selectVault", "listVaults", "activateVault", "queryNotes", "getNote", "getNoteProperties", "updateNoteProperty", "getPropertyLabels", "renamePropertyLabel", "getPropertyLayout", "setPropertyLayout", "getPropertyIcons", "setPropertyIcon", "getNotePins", "setNotePinned", "getTagPreferences", "setTagPreferences", "listTags", "listFolders", "resolveLink", "getDrafts", "saveDraft", "dismissDraftReminder", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "saveNote", "importAttachment"]
+    private static let operations: Set<String> = ["getEnvironment", "getStatus", "selectVault", "listVaults", "activateVault", "queryNotes", "getNote", "getNoteProperties", "updateNoteProperty", "setNoteCreatedAt", "getPropertyLabels", "renamePropertyLabel", "getPropertyLayout", "setPropertyLayout", "getPropertyIcons", "setPropertyIcon", "getNotePins", "setNotePinned", "getTagPreferences", "setTagPreferences", "listTags", "listFolders", "resolveLink", "getDrafts", "saveDraft", "dismissDraftReminder", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "saveNote", "importAttachment"]
     // Once dispatched, a write can still commit even if its HTTP connection is closed.
-    private static let completionOperations: Set<String> = ["selectVault", "saveDraft", "saveNote", "updateNoteProperty", "renamePropertyLabel", "setPropertyLayout", "setPropertyIcon", "importAttachment", "deleteNote", "restoreNote", "permanentlyDeleteNote"]
+    private static let completionOperations: Set<String> = ["selectVault", "saveDraft", "saveNote", "updateNoteProperty", "setNoteCreatedAt", "renamePropertyLabel", "setPropertyLayout", "setPropertyIcon", "importAttachment", "deleteNote", "restoreNote", "permanentlyDeleteNote"]
 
     public init(resourceRoot: URL, authorizationEpoch: Int = 0, restartFile: URL? = nil,
-                vaultScope: VaultScope? = nil, handler: @escaping Handler, assetHandler: @escaping AssetHandler) {
+                vaultScope: VaultScope? = nil, handler: @escaping Handler, assetHandler: @escaping AssetHandler,
+                coverPreviewHandler: AssetHandler? = nil) {
         self.resourceRoot = resourceRoot.standardizedFileURL.resolvingSymlinksInPath()
         self.authorizationEpoch = authorizationEpoch
         self.restartFile = restartFile
         self.vaultScope = vaultScope
         self.handler = handler
         self.assetHandler = assetHandler
+        self.coverPreviewHandler = coverPreviewHandler
     }
 
     public func start() async throws -> URL {
@@ -345,13 +348,21 @@ public final class LocalWebServer: @unchecked Sendable {
                 dispatch(message, operation: operation, requestID: requestID, id: id)
                 return
             }
-            if request.method == "GET", request.path.hasPrefix("/api/assets/") {
-                let path = String(request.path.dropFirst("/api/assets/".count))
-                guard let mime = Self.imageMIME(URL(fileURLWithPath: path).pathExtension) else { reply(id, status: 404); return }
+            let previewPrefix = "/api/cover-previews/"
+            let preview = request.path.hasPrefix(previewPrefix)
+            let assetPrefix = preview ? previewPrefix : "/api/assets/"
+            if request.method == "GET", request.path.hasPrefix(assetPrefix) {
+                let path = String(request.path.dropFirst(assetPrefix.count))
+                let imageMIME = Self.imageMIME(URL(fileURLWithPath: path).pathExtension)
+                let mime = preview ? imageMIME.map { _ in "image/png" }
+                    : path.hasSuffix(".livephoto/motion.mp4") ? "video/mp4" : imageMIME
+                guard let mime, let load = preview ? coverPreviewHandler : assetHandler else { reply(id, status: 404); return }
+                let epoch = authorizationEpoch
                 Task { [self] in
                     do {
-                        let bytes = try await assetHandler(path)
+                        let bytes = try await load(path)
                         queue.async { [self] in
+                            guard epoch == authorizationEpoch else { reply(id, status: 401); return }
                             guard bytes.count <= maximumResponseBytes else { reply(id, status: 413); return }
                             reply(id, status: 200, body: bytes, mime: mime)
                         }
@@ -472,7 +483,7 @@ public final class LocalWebServer: @unchecked Sendable {
         var fields = [
             "Content-Type": mime, "Content-Length": String(body.count), "Connection": "close",
             "Cache-Control": "no-store, private", "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin", "Referrer-Policy": "no-referrer",
-            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; connect-src 'self'; media-src blob:; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
         ]
         fields.merge(headers) { _, new in new }
         let head = "HTTP/1.1 \(status) \(reason)\r\n" + fields.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)\r\n" }.joined() + "\r\n"

@@ -9,6 +9,8 @@
 
 iPhone 和 iPad 使用 SwiftUI、UIKit / TextKit 与共享 Swift 文件核心。iPhone 底栏提供主页、所有笔记、搜索、目的地切换和独立的「＋」快速记录入口。iPad 使用推移侧栏。卡片、列表、标签、筛选、设置、Markdown 编辑与预览、草稿和回收站均由原生界面呈现。最低部署版本为 iOS 17。各端功能差异、保存语义及模拟器验证见 [iOS 原生客户端](docs/IOS_NATIVE_CHROME.md)。
 
+iOS 从相册添加实况照片后，在正文中长按可播放，双指张开可临时放大。轻点照片可进入全屏，在全屏中可双指缩放、拖动查看细节，也可在放大后长按播放。Web 打开同一笔记后，点击带「实况」标记的照片即可播放。Markdown 引用 JPEG 封面，原始照片、配对 MOV 和网页用的 MP4 一起保存在 `assets/*.livephoto/` 目录中。迁移笔记时请复制整个附件目录。
+
 Web 与 H5 界面使用 **shadcn Luma / UI SDK + Tailwind CSS 4**，保留 Sidebar-10 页面骨架。`apps/ui/src/main.tsx` 是唯一生产入口，`ui` 保存当前视图与控件，`src` 保存共享业务、文件/宿主桥接和编辑器内核；Web、H5 与本机服务消费 `apps/ui/dist`。默认浅色、黑白强调色、Neutral、Noto Sans 与 8px 圆角；设置支持明暗/系统、8 种强调色、2 种中性色、字体与圆角、独立的正文风格。已有旧字体/圆角偏好兼容保留，常规新选项以当前设置页为准。迁移范围和验证限制见 [旧 UI 清理记录](design/ui-retirement-2026-10-25.md)。
 
 唯一执行依据：[PROJECT_PLAN.md](PROJECT_PLAN.md)。当前证据与限制：[实施状态](docs/IMPLEMENTATION_STATUS.md)。

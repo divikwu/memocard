@@ -29,7 +29,7 @@ export default defineConfig({
       tag: "meta",
       attrs: {
         "http-equiv": "Content-Security-Policy",
-        content: "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'",
+        content: "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; connect-src 'self'; media-src blob:; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'",
       },
       injectTo: "head-prepend",
     }],

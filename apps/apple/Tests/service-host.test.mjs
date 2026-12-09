@@ -120,6 +120,28 @@ async function webSession(launchUrl) {
   return (operation, params = {}) => post('/api/bridge', { version: 1, requestId: randomUUID(), operation, params }, cookie);
 }
 
+test('local Web saves creation time through the shared native store', async t => {
+  const f = await fixture(t);
+  const request = await webSession((await f.host.command('web-launch')).data.url);
+  const status = await (await request('getStatus')).json();
+  assert.ok(status.data.capabilities.includes('setNoteCreatedAt'));
+  const id = randomUUID().toLowerCase();
+  const note = await (await request('saveNote',{id,title:'Web date',body:'Keep this note',tags:[],baseHash:null})).json();
+  assert.ok(note.ok,JSON.stringify(note.error));
+  const params = {id,baseHash:note.data.contentHash,createdAt:'2024-02-29T01:30:00+08:00'};
+  const updated = await (await request('setNoteCreatedAt',params)).json();
+  assert.ok(updated.ok,JSON.stringify(updated.error));
+  assert.equal(updated.data.createdAt,'2024-02-28T17:30:00.000Z');
+  assert.equal(updated.data.propertyData.contentHash,updated.data.contentHash);
+  const stale = await (await request('setNoteCreatedAt',params)).json();
+  assert.equal(stale.error.code,'HASH_CONFLICT');
+  await f.restart();
+  const reopened = await webSession((await f.host.command('web-launch')).data.url);
+  const read = await (await reopened('getNote',{id})).json();
+  assert.equal(read.data.createdAt,updated.data.createdAt);
+  assert.equal(read.data.body,'Keep this note');
+});
+
 test('note links open through the active vault session and expire when that vault changes', async t => {
   const f = await fixture(t);
   const status = await f.call('getStatus');

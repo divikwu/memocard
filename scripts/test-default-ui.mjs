@@ -31,6 +31,47 @@ before(async () => {
 });
 after(async () => { if (server) await new Promise(resolve => server.httpServer.close(resolve)); });
 
+test('edits creation time in local time and persists it across reopening a Web note', {timeout:45_000}, async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({timezoneId:'Asia/Shanghai'});
+    await page.addInitScript(() => { window.showDirectoryPicker = () => navigator.storage.getDirectory(); });
+    await page.goto(baseURL);
+    await page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      const file = await (await root.getFileHandle('Example.md',{create:true})).createWritable();
+      await file.write('---\ncreatedAt: personal field\n---\nExample body');
+      await file.close();
+    });
+    await page.getByRole('button',{name:'打开已有笔记库',exact:true}).click();
+    await openNotes(page);
+    await page.getByRole('button',{name:'打开 Example',exact:true}).click();
+    const edit = page.getByRole('button',{name:'编辑创建时间',exact:true});
+    const more = page.getByRole('button',{name:'更多属性',exact:true});
+    if (!(await edit.isVisible())) await more.click();
+    await edit.click();
+    const picker = page.getByLabel('创建日期和时间');
+    const original = await picker.inputValue();
+    await picker.fill('2024-02-29T01:30');
+    await page.getByRole('button',{name:'取消',exact:true}).click();
+    await edit.click();
+    assert.equal(await picker.inputValue(),original);
+    await picker.fill('2024-02-29T01:30');
+    await page.getByRole('button',{name:'保存',exact:true}).click();
+    await picker.waitFor({state:'hidden'});
+    const instant = '2024-02-28T17:30:00.000Z';
+    assert.equal(await edit.locator('time').getAttribute('datetime'),instant);
+    const stored = await page.evaluate(async () => (await (await (await navigator.storage.getDirectory()).getFileHandle('Example.md')).getFile()).text());
+    const {parse} = require('yaml');
+    assert.deepEqual(parse(stored.split('---')[1]),{createdAt:'personal field','memocard:createdAt':instant});
+    await page.reload();
+    await page.getByRole('textbox',{name:'笔记内容',exact:true}).waitFor();
+    if (!(await edit.isVisible())) await more.click();
+    await edit.click();
+    assert.equal(await picker.inputValue(),'2024-02-29T01:30');
+  } finally { await browser.close(); }
+});
+
 test('quick capture keeps successful images in order when one file in a mixed DNG selection fails', { timeout: 45_000 }, async () => {
   const browser = await chromium.launch();
   try {
@@ -79,6 +120,49 @@ test('quick capture keeps successful images in order when one file in a mixed DN
     assert.equal(saved.names.length, 2);
     assert.match(saved.markdown, /!\[[^\]]*\]\(assets\/[^)]+\.png\)[\s\S]*!\[[^\]]*\]\(assets\/[^)]+\.dng\)/);
     assert.deepEqual(Buffer.from(saved.digest), createHash('sha256').update(original).digest());
+  } finally { await browser.close(); }
+});
+
+test('a note imported on iOS plays its Live Photo and keeps the cover when motion is missing', { timeout: 30_000 }, async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.addInitScript(() => { window.showDirectoryPicker = () => navigator.storage.getDirectory(); });
+    await page.goto(baseURL + '/#/notes');
+    // This synthetic photo and its H.264 rendition came through the iOS Photos picker.
+    const fixture = new URL('../tests/fixtures/images/sample.livephoto/', import.meta.url);
+    const cover = await readFile(new URL('cover.jpg', fixture));
+    const motion = await readFile(new URL('motion.mp4', fixture));
+    const directory = await page.evaluateHandle(async bytes => {
+      const root = await navigator.storage.getDirectory();
+      const assets = await root.getDirectoryHandle('assets', { create: true });
+      const pair = await assets.getDirectoryHandle('sample.livephoto', { create: true });
+      const poster = await (await pair.getFileHandle('cover.jpg', { create: true })).createWritable();
+      await poster.write(new Uint8Array(bytes));
+      await poster.close();
+      const note = await (await root.getFileHandle('Live Photo.md', { create: true })).createWritable();
+      await note.write('![](assets/sample.livephoto/cover.jpg)');
+      await note.close();
+      return pair;
+    }, Array.from(cover));
+    await page.getByRole('button', { name: '打开已有笔记库', exact: true }).click();
+    await page.getByRole('button', { name: '打开 Live Photo', exact: true }).click();
+    await page.getByRole('button', { name: /播放实况照片/ }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('alert').filter({ hasText: '实况视频暂时无法播放' }).waitFor();
+    assert.ok(await dialog.getByRole('img').isVisible());
+    await directory.evaluate(async (pair, bytes) => {
+      const file = await (await pair.getFileHandle('motion.mp4', { create: true })).createWritable();
+      await file.write(new Uint8Array(bytes));
+      await file.close();
+    }, Array.from(motion));
+    await dialog.getByRole('button', { name: '重试', exact: true }).click();
+    await page.waitForFunction(() => {
+      const player = document.querySelector('[role="dialog"] video');
+      return player?.videoWidth === 320 && player.currentTime > 0.15;
+    });
+    await dialog.getByRole('button', { name: '关闭图片' }).click();
+    assert.equal(await page.locator('video').count(), 0);
   } finally { await browser.close(); }
 });
 
@@ -973,11 +1057,11 @@ test('home and all-notes galleries start at the first readable cover and fall ba
       has: page.getByRole('button', { name: '打开 ' + title, exact: true }),
     }).locator('.ui-note-preview, .ui-note-cover-slot:not(:empty)');
     const color = async (card, single = false) => {
-      const img = card.locator(single ? '[data-text-cover][data-image-state="loaded"] img' : '[data-slot=carousel-item]:first-child [data-image-state="loaded"] img');
+      const img = card.locator(single ? '[data-text-cover][data-image-state="loaded"] img:not([data-cover-preview])' : '[data-slot=carousel-item]:first-child [data-image-state="loaded"] img:not([data-cover-preview])');
       await card.scrollIntoViewIfNeeded();
       await img.waitFor();
       if (single) {
-        assert.equal(await card.locator('img').count(), 1);
+        assert.equal(await card.locator('img:not([data-cover-preview])').count(), 1);
         assert.equal(await card.getByRole('group', { name: '选择图片' }).count(), 0);
       } else await card.getByRole('group', { name: '选择图片' }).waitFor();
       assert.equal(await card.locator('.ui-note-preview').count(), 0);
@@ -1005,7 +1089,16 @@ test('home and all-notes galleries start at the first readable cover and fall ba
           assert.equal((await slot.boundingBox()).height, (await button.boundingBox()).height);
         }
       };
-      if (route === 'home') await assertCoverLayout();
+      if (route === 'home') {
+        await assertCoverLayout();
+        const surface = await preview('Property cover').locator('.ui-note-card-cover').evaluate(cover => ({
+          color: getComputedStyle(cover).backgroundColor,
+          card: getComputedStyle(cover.closest('.ui-note-card')).backgroundColor,
+          animation: getComputedStyle(cover).animationName,
+        }));
+        assert.equal(surface.color, surface.card);
+        assert.equal(surface.animation, 'none');
+      }
       gate.resolve();
       assert.deepEqual(await color(preview('Property cover')), [0, 255, 0, 255]);
       assert.deepEqual(await color(preview('Body cover')), [0, 0, 255, 255]);
@@ -1046,6 +1139,7 @@ test('home and all-notes galleries start at the first readable cover and fall ba
       return viewport.scrollLeft;
     }), 0);
     await carousel.getByText('1 / 2', {exact:true}).waitFor();
+    await indicator.waitFor();
     assert.equal(await dots.count(), 2);
     assert.equal(await dots.first().getAttribute('aria-current'), 'true');
     await page.mouse.move(0, 0);

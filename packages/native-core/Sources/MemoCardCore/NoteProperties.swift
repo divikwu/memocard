@@ -66,7 +66,8 @@ struct PropertyUpdateResult: Encodable {
         try values.encode(propertyData, forKey: .propertyData)
     }
 }
-private let reservedProperties: Set<String> = ["id", "createdAt", "updatedAt", "deletedAt", "tags", ContentType.propertyKey]
+let creationTimePropertyKey = "memocard:createdAt"
+private let reservedProperties: Set<String> = ["id", "createdAt", "updatedAt", "deletedAt", "tags", ContentType.propertyKey, creationTimePropertyKey]
 private func propertyError(_ message: String) -> VaultError { VaultError(code: "INVALID_PROPERTY", message: message) }
 func validPropertyImage(_ value: String) -> Bool {
     if value.isEmpty { return true }
@@ -202,12 +203,13 @@ func readNoteProperties(_ data: Data) throws -> NoteProperties {
     let parsed = try propertySource(source)
     return NoteProperties(properties: parsed.entries.filter { !reservedProperties.contains($0.property.name) }.map(\.property), tagProperty: tagProperty(parsed), contentHash: sha256(data), writable: parsed.writable)
 }
-func patchNoteProperty(_ data: Data, change: PropertyChange, updatedAt: String? = nil, retainedValues: [String]? = nil) throws -> Data {
+func patchNoteProperty(_ data: Data, change: PropertyChange, updatedAt: String? = nil, retainedValues: [String]? = nil, editingCreationTime: Bool = false) throws -> Data {
     guard String(data: data, encoding: .utf8) != nil else { throw propertyError("笔记必须为 UTF-8。") }
     let source = String(decoding: data, as: UTF8.self)
     var parsed = try propertySource(source)
     let name = change.name.trimmingCharacters(in: .whitespacesAndNewlines)
     let contentType = name == ContentType.propertyKey
+    let systemValue = contentType || editingCreationTime
     if contentType {
         guard change.create != true, change.definition != true, change.renameTo == nil, change.copyFrom == nil, change.options == nil else { throw propertyError("内容类型无效。") }
         if change.remove == true {
@@ -216,17 +218,22 @@ func patchNoteProperty(_ data: Data, change: PropertyChange, updatedAt: String? 
             guard change.type == "text", case .text(let value)? = change.value, ContentType(rawValue: value) != nil else { throw propertyError("内容类型无效。") }
         }
     }
-    guard !name.isEmpty, name.count <= 100, !name.unicodeScalars.contains(where: { $0.value < 32 }), !reservedProperties.contains(name) || name == "tags" || contentType else { throw propertyError("属性名为空、过长或属于系统保留字段。") }
+    guard !name.isEmpty, name.count <= 100, !name.unicodeScalars.contains(where: { $0.value < 32 }), !reservedProperties.contains(name) || name == "tags" || systemValue else { throw propertyError("属性名为空、过长或属于系统保留字段。") }
     guard parsed.writable else { throw propertyError("此 YAML 使用高级语法，请在源文件中编辑。") }
     let existing = parsed.entries.first { $0.property.name == name }
+    if editingCreationTime, let field = existing?.property {
+        guard case .text(let value) = field.value, (try? parseDate(value)) != nil else {
+            throw propertyError("已有创建时间字段格式无效，请检查源文件。")
+        }
+    }
     if contentType, let field = existing?.property {
         guard field.type == "text", case .text(let value) = field.value, ["memocard:text", "memocard:image"].contains(value) else {
             throw propertyError("内容类型字段与现有 YAML 属性冲突。")
         }
     }
     if change.create == true && existing != nil { throw propertyError("属性已存在。") }
-    if change.create != true && existing == nil && name != "tags" && !contentType { throw propertyError("属性已被移除，请重新加载。") }
-    if name == "tags" ? !tagProperty(parsed).editable : !contentType && existing?.property.editable == false { throw propertyError("此属性只能在源文件中编辑。") }
+    if change.create != true && existing == nil && name != "tags" && !systemValue { throw propertyError("属性已被移除，请重新加载。") }
+    if name == "tags" ? !tagProperty(parsed).editable : !systemValue && existing?.property.editable == false { throw propertyError("此属性只能在源文件中编辑。") }
     let copied = parsed.entries.first { $0.property.name == change.copyFrom }
     if let copyFrom = change.copyFrom {
         guard change.create == true, change.remove != true, change.renameTo == nil, change.definition != true, !reservedProperties.contains(name), !reservedProperties.contains(copyFrom), copied?.property.editable == true else { throw propertyError("只能复制当前笔记中可编辑的自定义属性。") }
@@ -286,6 +293,8 @@ func patchNoteProperty(_ data: Data, change: PropertyChange, updatedAt: String? 
             suffix = " # memocard:choice=" + String(data: metadata, encoding: .utf8)!
         } else if change.type == "image" {
             suffix = " # memocard:type=image"
+        } else if editingCreationTime {
+            if let existing, let comment = propertyComment(parsed.lines[existing.start]) { suffix = " # " + comment }
         } else if change.type == "text", case .text(let text) = value, propertyDate(text) {
             suffix = " # memocard:type=text"
         }

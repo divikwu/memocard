@@ -182,6 +182,7 @@ struct ParsedNote {
     let note: Note
     var frontmatter: Node
     let createdDate: Date
+    let identityCreatedAt: String
     var originalHeader: String? = nil
 }
 
@@ -228,6 +229,7 @@ func parseDate(_ value: String) throws -> Date {
     }
     let parts = value.prefix(10).split(separator: "-").compactMap { Int($0) }
     let clock = value.dropFirst(11).prefix(8).split(separator: ":").compactMap { Int($0) }
+    guard parts.count == 3, clock.count == 3 else { throw VaultError(code: "INVALID_DATE", message: "日期无效。") }
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(secondsFromGMT: 0)!
     let first = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: 1))
@@ -299,7 +301,7 @@ func parseNote(_ data: Data, relativePath: String, vaultID: String) throws -> Pa
         deletedAt: deleted, contentHash: sha256(data), relativePath: relativePath,
         sourceUrl: "memocard://note/\(id)?vault=\(vaultID)",
         contentTypeOverride: ContentType.read(from: root)
-    ), frontmatter: root, createdDate: createdDate, originalHeader: header)
+    ), frontmatter: root, createdDate: createdDate, identityCreatedAt: created, originalHeader: header)
 }
 
 func encodedNote(frontmatter: Node, body: String, originalHeader: String?, displayTitle: String?) throws -> Data {

@@ -9,6 +9,8 @@ struct IOSLibraryTransitionSource: Hashable {
 
 @MainActor @Observable
 final class IOSLibraryCardState {
+    static let photoViewTag = 0x4D4350
+    var photoView: IOSCardPhotoView? { displayedCell?.viewWithTag(Self.photoViewTag) as? IOSCardPhotoView }
     static let minimumCoverHeightRatio: CGFloat = 9.0 / 16
     var slide = 0
     private(set) weak var displayedCell: UICollectionViewCell?
@@ -17,7 +19,7 @@ final class IOSLibraryCardState {
     private(set) var coverHeightRatio: CGFloat?
     @ObservationIgnored private var coverSizeRevision: Int?
     @ObservationIgnored private var coverSizeTask: Task<Void, Never>?
-    @ObservationIgnored private var images: [String] = []
+    @ObservationIgnored private(set) var images: [String] = []
     @ObservationIgnored private(set) var path: String?
     @ObservationIgnored private(set) var contentHash: String?
 
@@ -545,9 +547,9 @@ struct IOSLibraryCollection<Header: View, Footer: View>: UIViewRepresentable {
             view.hideScrollIndicators()
             view.backgroundColor = .clear
             view.contentInsetAdjustmentBehavior = .never
-            if #available(iOS 26.0, *), UIDevice.current.userInterfaceIdiom == .phone {
+            if #available(iOS 26.0, *) {
                 view.topEdgeEffect.style = .soft
-                view.bottomEdgeEffect.isHidden = true
+                if UIDevice.current.userInterfaceIdiom == .phone { view.bottomEdgeEffect.isHidden = true }
             }
             view.alwaysBounceVertical = true
             view.accessibilityIdentifier = "library-collection"

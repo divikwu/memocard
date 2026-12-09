@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { parseDocument } from 'yaml';
-import { patchProperty, readProperties } from './note-properties';
+import { readProperties } from './note-properties';
+import { patchProperty } from './patch-note-property';
 import { encodeBrowserNote } from './browser-files';
 
 it('round trips numbers without rounding on body saves, and retains the type when cleared',()=>{

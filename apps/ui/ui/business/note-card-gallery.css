@@ -1,11 +1,14 @@
 .ui-note-card-cover img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
-.ui-note-card-cover:not([data-image-state="loaded"]) img { visibility: hidden; }
+.ui-note-card-cover:not([data-image-state="loaded"]) img:not([data-cover-preview]) { visibility: hidden; opacity: 0; }
+.ui-note-card-cover [data-cover-preview] { visibility: hidden; filter: blur(4px); transform: scale(1.04); }
+.ui-note-card-cover[data-image-state="loading"] [data-cover-preview][data-ready] { visibility: visible; }
 .ui-card-gallery { position: relative; z-index: 1; min-width: 0; overflow: hidden; border-radius: var(--radius-card); pointer-events: auto; }
 .ui-card-gallery [data-slot="carousel-content"], .ui-gallery-slide { width: 100%; height: 100%; }
 .ui-card-gallery [data-slot="carousel-content"] { touch-action: pan-y pinch-zoom; }
 .ui-note-cover-slot > [role="alert"] { position: relative; z-index: 1; pointer-events: auto; }
 .ui-gallery-slide { display: block; padding: 0; border: 0; }
 .ui-gallery-slide .ui-note-card-cover { height: 100%; }
+.ui-card-gallery:not(:has([data-slot="carousel-item"]:is(:first-child, :not([inert])) [data-image-state="loaded"])) .ui-gallery-dots:not(:focus-within) { visibility: hidden; }
 .ui-gallery-dots {
   --gallery-glass-opacity: 30%;
   border-radius: var(--radius-full);
@@ -61,6 +64,8 @@
   .ui-gallery-dots:is(:hover, :has(:focus-visible)) button { width: calc(var(--spacing-1) * 5.5); }
 }
 @media (prefers-reduced-motion: no-preference) {
+  .ui-note-card-cover img:not([data-cover-preview]) { transition: opacity var(--duration-fast) var(--ease-standard); }
+  .ui-note-card-cover[data-image-state="loaded"] [data-cover-preview] { transition: visibility 0s var(--duration-fast); }
   .ui-gallery-dots { transition: background-color var(--duration-fast) var(--ease-standard), height var(--duration-fast) var(--ease-standard); }
   .ui-gallery-dots button { transition: width var(--duration-fast) var(--ease-standard); }
 }

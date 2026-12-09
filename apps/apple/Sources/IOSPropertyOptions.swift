@@ -3,16 +3,17 @@ import SwiftUI
 
 struct PropertyPill: View {
     @ScaledMetric(relativeTo: .body) private var fontSize = IOSTypography.fontSize
-    let value: String
+    let action: NativeAction
     let color: String?
     var removable = false
     var body: some View {
         let lineHeight = IOSTypography.height(forFontSize: fontSize)
         let tint = IOSAppearance.tagColor(color)
-        let label = NSAttributedString(string: value, attributes: [.font: UIFont.systemFont(ofSize: fontSize)])
+        let label = NSAttributedString(string: action.title, attributes: [.font: UIFont.systemFont(ofSize: fontSize)])
         HStack(spacing: 6) {
+            IOSTagIcon(action: action, color: tint, size: fontSize).accessibilityHidden(true)
             IOSGlyphCenteredLine(height: lineHeight, inkCenter: IOSTypography.glyphInkCenter(label)) {
-                Text(value).lineLimit(1)
+                Text(action.title).lineLimit(1)
             }
             if removable { Image(systemName: "xmark").font(.caption).accessibilityHidden(true) }
         }
@@ -26,7 +27,7 @@ struct PropertyPill: View {
 
 struct PropertyChoiceRow: View {
     @Environment(\.iosAppearance) private var theme
-    let name: String
+    let action: NativeAction
     let color: String?
     let selected: Bool
     var bodyOnly = false
@@ -35,14 +36,14 @@ struct PropertyChoiceRow: View {
     var body: some View {
         Button(action: choose) {
             HStack {
-                PropertyPill(value: name, color: color)
+                PropertyPill(action: action, color: color)
                 Spacer()
                 if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
                 if bodyOnly { Text("正文").foregroundStyle(theme.secondaryText) }
             }.frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(name).accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityLabel(action.title).accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -65,6 +66,7 @@ struct IOSPropertyOptions: View {
     @ScaledMetric(relativeTo: .body) private var tagVerticalSpacing = IOSTypography.tagVerticalSpacing
     @State private var query = ""
     @State private var composing = false
+    @State private var editingTag: TagSheet?
     @State private var editing: PropertyOption?
     @State private var busy = false
     @State private var failure: String?
@@ -107,22 +109,22 @@ struct IOSPropertyOptions: View {
             needle.isEmpty || (isTags ? IOSTag(name: option.name, count: 0).matches(needle) : option.name.localizedCaseInsensitiveContains(needle))
         }
         let canCreate = !field.isContentType && validNewName && colors[needle] == nil
-        NavigationStack {
+        IOSSheetNavigationStack {
             IOSForm {
                 IOSFormSection {
                     NativeTagFlow(spacing: IOSTypography.tagHorizontalSpacing, verticalSpacing: tagVerticalSpacing) {
                         ForEach(selected, id: \.self) { name in
                             if field.isContentType {
-                                PropertyPill(value: name, color: colors[name])
+                                PropertyPill(action: field.optionAction(for: name, host: host), color: colors[name])
                             } else {
                                 Button { pick(name, remove: true) } label: {
-                                    PropertyPill(value: name, color: colors[name], removable: true)
+                                    PropertyPill(action: field.optionAction(for: name, host: host), color: colors[name], removable: true)
                                 }.buttonStyle(.plain).accessibilityLabel("移除 " + name)
                             }
                         }
                         ForEach(bodyOnly, id: \.self) { name in
                             Button { locateBodyTag(name) } label: {
-                                PropertyPill(value: name, color: colors[name])
+                                PropertyPill(action: field.optionAction(for: name, host: host), color: colors[name])
                             }.buttonStyle(.plain).accessibilityLabel("定位正文标签 " + name)
                                 .accessibilityHint("选中正文中首次出现的标签名称")
                         }
@@ -142,21 +144,36 @@ struct IOSPropertyOptions: View {
                 IOSFormSection(heading: field.isContentType ? "选择一个选项" : "选择或创建一个选项") {
                     if canCreate && !composing {
                         Button { pick(needle, create: true) } label: {
-                            HStack { Text("创建"); PropertyPill(value: needle, color: nil) }
+                            HStack {
+                                Text("创建")
+                                PropertyPill(action: field.optionAction(for: needle, host: host), color: nil)
+                            }
                         }.buttonStyle(IOSFormActionStyle()).accessibilityLabel("创建 " + needle)
                     }
                     ForEach(rows) { option in
                         HStack(spacing: 8) {
-                            PropertyChoiceRow(name: option.name, color: option.color, selected: selected.contains(option.name),
+                            PropertyChoiceRow(action: field.optionAction(for: option.name, host: host), color: option.color,
+                                              selected: selected.contains(option.name),
                                               bodyOnly: bodyOnly.contains(option.name)) {
                                 if bodyOnly.contains(option.name) { locateBodyTag(option.name) } else { pick(option.name) }
                             }
-                            if !field.isContentType {
+                            if field.isContentType, let type = ContentType(label: option.name) {
+                                let glyph = host.contentTypeIcon(type)
+                                NavigationLink {
+                                    TagGlyphPicker(appearance: host.appearance, value: glyph, group: false, color: "default")
+                                } label: {
+                                    optionEditIcon
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("编辑" + type.label + "图标")
+                                .accessibilityValue(TagGlyphPicker.name(for: glyph.wrappedValue))
+                            } else {
                                 Button {
                                     searching = false
-                                    editing = option
+                                    if isTags { editingTag = TagSheet(group: false, key: option.name) }
+                                    else { editing = option }
                                 } label: {
-                                    Image(systemName: "ellipsis").foregroundStyle(host.appearance.secondaryIcon).frame(width: 44, height: 44)
+                                    optionEditIcon
                                 }.buttonStyle(.plain).accessibilityLabel("编辑 " + option.name)
                             }
                         }.iosFormRow(verticalPadding: 0)
@@ -190,7 +207,7 @@ struct IOSPropertyOptions: View {
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidChangeNotification)) { notification in
-                if searching, editing == nil, let field = notification.object as? UITextField, field.isFirstResponder {
+                if searching, editing == nil, editingTag == nil, let field = notification.object as? UITextField, field.isFirstResponder {
                     composing = field.markedTextRange != nil
                 }
             }
@@ -204,29 +221,29 @@ struct IOSPropertyOptions: View {
             .alert("无法保存", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
                 Button("好") {}
             } message: { Text(failure ?? "") }
+            .tagFormSheet(host: host, item: $editingTag) { from, to in
+                try await changeTag(from, to)
+                if !query.isEmpty { query = to ?? "" }
+            }
             .sheet(item: $editing) { option in
-                PropertyOptionSettings(option: option, names: Set(all.map(\.name)), isTag: isTags) { replacement in
-                    if isTags {
-                        if replacement?.name != option.name {
-                            try await changeTag(option.name, replacement?.name)
-                            if !query.isEmpty { query = replacement?.name ?? "" }
-                        }
-                        if let replacement { host.setTagColor(replacement.color, for: replacement.name) }
-                    } else {
-                        let next = all.compactMap { $0.name == option.name ? replacement : $0 }
-                        let selection = selected.compactMap { $0 == option.name ? replacement?.name : $0 }
-                        var change = parameters(selection, options: next)
-                        change["definition"] = true
-                        if let replacement, replacement.name != option.name {
-                            change["optionRename"] = ["from": option.name, "to": replacement.name]
-                        }
-                        try await save(change)
+                PropertyOptionSettings(option: option, action: field.optionAction(for: option.name, host: host), names: Set(all.map(\.name))) { replacement in
+                    let next = all.compactMap { $0.name == option.name ? replacement : $0 }
+                    let selection = selected.compactMap { $0 == option.name ? replacement?.name : $0 }
+                    var change = parameters(selection, options: next)
+                    change["definition"] = true
+                    if let replacement, replacement.name != option.name {
+                        change["optionRename"] = ["from": option.name, "to": replacement.name]
                     }
+                    try await save(change)
                 }
             }
         }
-        .presentationCornerRadius(host.appearance.corners.page)
         .presentationDragIndicator(.visible)
+    }
+
+    private var optionEditIcon: some View {
+        Image(systemName: "ellipsis").foregroundStyle(host.appearance.secondaryIcon)
+            .frame(width: 44, height: 44).contentShape(Rectangle())
     }
 
     private func parameters(_ selected: [String], options: [PropertyOption]) -> [String: Any] {
@@ -247,9 +264,9 @@ struct IOSPropertyOptions: View {
 
         perform {
             if field.isContentType {
-                guard let type = PropertyEntry.contentTypes.first(where: { $0.label == name }) else { return }
-                if type.value != field.contentTypeOverride {
-                    try await save(["name": "memocard:contentTypeOverride", "type": "text", "value": type.value])
+                guard let type = ContentType(label: name) else { return }
+                if type.rawValue != field.contentTypeOverride {
+                    try await save(["name": "memocard:contentTypeOverride", "type": "text", "value": type.rawValue])
                 }
             } else if next != selected || create {
                 let choices = create ? options + [PropertyOption(name: name, color: "default")] : options
@@ -273,11 +290,39 @@ struct IOSPropertyOptions: View {
     }
 }
 
+struct TagColorList: View {
+    @Environment(\.iosAppearance) private var theme
+    @Binding var color: String
+    static let colors = [("default", "默认"), ("brown", "棕色"), ("orange", "橙色"), ("yellow", "黄色"),
+                         ("green", "绿色"), ("blue", "蓝色"), ("purple", "紫色"), ("pink", "粉色"), ("red", "红色")]
+        .map { NativeAction(id: $0, title: $1, color: $0) }
+
+    var body: some View {
+        IOSFormSection(heading: "颜色") {
+            ForEach(Self.colors) { choice in
+                Button { color = choice.id } label: {
+                    HStack(spacing: 10) {
+                        RoundedRectangle(cornerRadius: theme.corners.inner)
+                            .fill(IOSAppearance.tagFill(choice.id))
+                            .frame(width: 24, height: 24)
+                        Text(choice.title)
+                        Spacer()
+                        if color == choice.id { Image(systemName: "checkmark") }
+                    }.contentShape(Rectangle())
+                }
+                .buttonStyle(IOSFormActionStyle())
+                .overlay(alignment: .top) { if choice.id != Self.colors.first?.id { IOSGroupedDivider() } }
+                .accessibilityLabel(choice.title).accessibilityAddTraits(color == choice.id ? .isSelected : [])
+            }
+        }
+    }
+}
+
 private struct PropertyOptionSettings: View {
     @Environment(\.iosAppearance) private var theme
     let option: PropertyOption
+    let action: NativeAction
     let names: Set<String>
-    let isTag: Bool
     let save: (PropertyOption?) async throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
@@ -286,30 +331,31 @@ private struct PropertyOptionSettings: View {
     @State private var info = false
     @State private var busy = false
     @State private var failure: String?
-    private let palette = [("default", "默认"), ("brown", "棕色"), ("orange", "橙色"), ("yellow", "黄色"),
-                           ("green", "绿色"), ("blue", "蓝色"), ("purple", "紫色"), ("pink", "粉色"), ("red", "红色")]
 
-    init(option: PropertyOption, names: Set<String>, isTag: Bool, save: @escaping (PropertyOption?) async throws -> Void) {
+    init(option: PropertyOption, action: NativeAction, names: Set<String>, save: @escaping (PropertyOption?) async throws -> Void) {
         self.option = option
+        self.action = action
         self.names = names
-        self.isTag = isTag
         self.save = save
         _name = State(initialValue: option.name)
         _color = State(initialValue: option.color)
     }
     private var cleaned: String {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return isTag ? trimmed.lowercased() : trimmed
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    private var previewAction: NativeAction {
+        var preview = action
+        preview.title = cleaned.isEmpty ? option.name : cleaned
+        return preview
     }
     private var invalid: String? {
         if cleaned == option.name { return nil }
         if names.contains(cleaned) { return "这个名称已存在。" }
-        if isTag && (cleaned.contains("/") || inlineTags("#" + cleaned) != [cleaned]) { return "请输入有效的标签名称。" }
-        if cleaned.isEmpty || (!isTag && cleaned.count > 100) { return "请输入 1 至 100 个字符。" }
+        if cleaned.isEmpty || cleaned.count > 100 { return "请输入 1 至 100 个字符。" }
         return nil
     }
     var body: some View {
-        NavigationStack {
+        IOSSheetNavigationStack {
             IOSForm {
                 VStack(alignment: .leading, spacing: 6) {
                     IOSFormSection {
@@ -320,40 +366,24 @@ private struct PropertyOptionSettings: View {
                             }.buttonStyle(.plain).accessibilityLabel("编辑范围")
                         }.iosFormRow()
                     }
-                    Group {
-                        if let invalid { Text(invalid).foregroundStyle(theme.errorText) }
-                        else if isTag { Text("重命名会更新整个笔记库中使用此标签的笔记。") }
+                    if let invalid {
+                        Text(invalid).font(.footnote).foregroundStyle(theme.errorText)
+                            .padding(.horizontal, IOSGroupedList.rowInset)
                     }
-                    .font(.footnote).foregroundStyle(theme.secondaryText)
-                    .padding(.horizontal, IOSGroupedList.rowInset)
                 }
                 IOSFormSection {
                     Button(role: .destructive) { confirming = true } label: {
                         Label("删除", systemImage: "trash")
                     }.buttonStyle(IOSFormActionStyle())
                 }
-                IOSFormSection(heading: "颜色") {
-                    ForEach(palette, id: \.0) { key, label in
-                        Button { color = key } label: {
-                            HStack(spacing: 10) {
-                                RoundedRectangle(cornerRadius: theme.corners.inner)
-                                    .fill(IOSAppearance.tagFill(key))
-                                    .frame(width: 24, height: 24)
-                                Text(label)
-                                Spacer()
-                                if color == key { Image(systemName: "checkmark") }
-                            }.contentShape(Rectangle())
-                        }
-                        .buttonStyle(IOSFormActionStyle())
-                        .overlay(alignment: .top) { if key != palette.first?.0 { IOSGroupedDivider() } }
-                        .accessibilityLabel(label).accessibilityAddTraits(color == key ? .isSelected : [])
-                    }
-                }
+                TagColorList(color: $color)
                 if let failure { Text(failure).foregroundStyle(theme.errorText) }
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .principal) { PropertyPill(value: cleaned.isEmpty ? option.name : cleaned, color: color) }
+                ToolbarItem(placement: .principal) {
+                    PropertyPill(action: previewAction, color: color)
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") {
                         if cleaned == option.name && color == option.color { dismiss() }
@@ -366,9 +396,9 @@ private struct PropertyOptionSettings: View {
                 Button("删除", role: .destructive) { commit(nil) }
             }
             .alert("编辑范围", isPresented: $info) { Button("好") {} } message: {
-                Text(isTag ? "重命名和删除会更新笔记库中的标签。颜色保存在此设备。" : "名称与颜色会应用到笔记库中使用此选项的所有笔记。")
+                Text("名称与颜色会应用到笔记库中使用此选项的所有笔记。")
             }
-        }.presentationCornerRadius(theme.corners.page).presentationDragIndicator(.visible)
+        }.presentationDragIndicator(.visible)
     }
     private func commit(_ replacement: PropertyOption?) {
         guard !busy else { return }

@@ -131,6 +131,12 @@
 			"path" = "IOSMarkdown.swift";
 			"sourceTree" = "<group>";
 		};
+		"FAC3C37812B315824A19B023" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "IOSLivePhoto.swift";
+			"sourceTree" = "<group>";
+		};
 		"A9FEFFF9B1F34B07237883FA" = {
 			"isa" = "PBXFileReference";
 			"lastKnownFileType" = "sourcecode.swift";
@@ -191,6 +197,18 @@
 			"path" = "IOSTags.swift";
 			"sourceTree" = "<group>";
 		};
+		"52CFBD9D16D35BD4F004F25D" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "IOSPropertyIconCatalog.generated.swift";
+			"sourceTree" = "<group>";
+		};
+		"F3F4125DA54CF3BBEBC007A9" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "IOSEmojiCatalog.swift";
+			"sourceTree" = "<group>";
+		};
 		"5F7E143B3662F03AEA487414" = {
 			"isa" = "PBXFileReference";
 			"lastKnownFileType" = "sourcecode.swift";
@@ -235,6 +253,7 @@
 				"0336FACA2E03489E3D68FC2D",
 				"AC654891D111FE9D7424BCAE",
 				"F359414058ADE7C75FCFE625",
+				"FAC3C37812B315824A19B023",
 				"A9FEFFF9B1F34B07237883FA",
 				"596D0AE39299DB405AFAC122",
 				"0F89F7DF6750C8D0C3FE10E1",
@@ -245,6 +264,8 @@
 				"8A9247500DD3F423C37BC011",
 				"21F964A5DD88010900C83DCC",
 				"8344567CD2C42C2FC398C5C8",
+				"52CFBD9D16D35BD4F004F25D",
+				"F3F4125DA54CF3BBEBC007A9",
 				"5F7E143B3662F03AEA487414",
 				"344D9DA5ACE44E43D04D08A0",
 				"9FDC083AE2E22F27E810E3E2",
@@ -311,6 +332,18 @@
 			"isa" = "PBXFileReference";
 			"lastKnownFileType" = "folder";
 			"path" = "Resources/NoteFonts";
+			"sourceTree" = "<group>";
+		};
+		"1467769677D4B212335C8A14" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "text.json";
+			"path" = "../ui/src/lib/emoji-zh.json";
+			"sourceTree" = "<group>";
+		};
+		"85B4BBF1FD52157DD6E64522" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "text";
+			"path" = "../../docs/ui-reference/emoji-data-LICENSE";
 			"sourceTree" = "<group>";
 		};
 		"BD12731D7BC9B843D8523E65" = {
@@ -433,6 +466,10 @@
 			"isa" = "PBXBuildFile";
 			"fileRef" = "F359414058ADE7C75FCFE625";
 		};
+		"8AB043CA4AB6F4962C83EF63" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "FAC3C37812B315824A19B023";
+		};
 		"A6774882D0C9C27AF7C51809" = {
 			"isa" = "PBXBuildFile";
 			"fileRef" = "A9FEFFF9B1F34B07237883FA";
@@ -472,6 +509,14 @@
 		"31D733B5D8B65F0351674515" = {
 			"isa" = "PBXBuildFile";
 			"fileRef" = "8344567CD2C42C2FC398C5C8";
+		};
+		"4CFE100AA7E2C4EF14B52D90" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "52CFBD9D16D35BD4F004F25D";
+		};
+		"4CD697EB6AF9F941AF33D27E" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F3F4125DA54CF3BBEBC007A9";
 		};
 		"91D4ADA41A3ED29E5D502A17" = {
 			"isa" = "PBXBuildFile";
@@ -529,6 +574,7 @@
 				"306E4C16B7BC1816721BC62B",
 				"324B741F5562561F1366C7EC",
 				"6F932122353F0609AE7372FC",
+				"8AB043CA4AB6F4962C83EF63",
 				"A6774882D0C9C27AF7C51809",
 				"BAE442C7629FECC858EF25C8",
 				"B9620E2D0AAC85202949261E",
@@ -539,6 +585,8 @@
 				"6E6369EE7EA7FE313FA11528",
 				"27DD9987372DCF234170E8DD",
 				"31D733B5D8B65F0351674515",
+				"4CFE100AA7E2C4EF14B52D90",
+				"4CD697EB6AF9F941AF33D27E",
 				"91D4ADA41A3ED29E5D502A17",
 			);
 			"runOnlyForDeploymentPostprocessing" = "0";
@@ -561,12 +609,22 @@
 			"isa" = "PBXBuildFile";
 			"fileRef" = "BD12731D7BC9B843D8523E65";
 		};
+		"DE4AE12CAA9DCA4D4EA63632" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "1467769677D4B212335C8A14";
+		};
+		"6A83D738825C061E3DAFF890" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "85B4BBF1FD52157DD6E64522";
+		};
 		"7825C6DB9F37C51029EF6E26" = {
 			"isa" = "PBXResourcesBuildPhase";
 			"buildActionMask" = "2147483647";
 			"files" = (
 				"35B40E78CC23D793D4D0C320",
 				"243DE09FDD89A225B9B87F52",
+				"DE4AE12CAA9DCA4D4EA63632",
+				"6A83D738825C061E3DAFF890",
 			);
 			"runOnlyForDeploymentPostprocessing" = "0";
 		};
@@ -989,6 +1047,8 @@
 				"2975104784A401E3880E2215",
 				"BD12731D7BC9B843D8523E65",
 				"F8BCDD320F23ACA2587A50A8",
+				"1467769677D4B212335C8A14",
+				"85B4BBF1FD52157DD6E64522",
 				"4EDC8BFAFC6BD936B849F38C",
 			);
 		};

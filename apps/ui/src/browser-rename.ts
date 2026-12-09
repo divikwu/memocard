@@ -84,7 +84,7 @@ export async function renameNote(root: BrowserDirectoryHandle, compatible: boole
   const caseOnly = old.toLowerCase() === path.toLowerCase();
   if (await renameSource(root, path, compatible, caseOnly) !== null) throw new BrowserVaultError('HASH_CONFLICT', '目标文件已存在。');
   const sourceFile = await fileAt(root, old, compatible ? 'vault' : 'notes');
-  const original = compatible ? await parseObsidianNote(textBytes(before), old, vaultId, { id: save.id, path: old, hash: save.baseHash!, createdAt: existing.note.createdAt }, (await sourceFile.getFile()).lastModified) : await parseBrowserNote(textBytes(before), old, vaultId);
+  const original = compatible ? await parseObsidianNote(textBytes(before), old, vaultId, { id: save.id, path: old, hash: save.baseHash!, createdAt: existing.identityCreatedAt }, (await sourceFile.getFile()).lastModified) : await parseBrowserNote(textBytes(before), old, vaultId);
   if (!compatible) original.frontmatter.set('updatedAt', now());
   const title = noteTitleOverride(save.title, original, path);
   const encoded = compatible ? encodeObsidianNote(original, save.body, title) : encodeBrowserNote(original.frontmatter, save.body, title);
@@ -115,6 +115,6 @@ export async function renameNote(root: BrowserDirectoryHandle, compatible: boole
   if (caseOnly) changes.unshift(removal);
   else changes.push(removal);
   await commitRename(root, compatible, storage, scope, { changes, identities: await storage.identities(scope) }, active);
-  const saved = compatible ? await parseObsidianNote(textBytes(after), path, vaultId, { id: save.id, path, hash: await sha256(textBytes(after)), createdAt: existing.note.createdAt }, Date.now()) : await parseBrowserNote(textBytes(after), path, vaultId);
+  const saved = compatible ? await parseObsidianNote(textBytes(after), path, vaultId, { id: save.id, path, hash: await sha256(textBytes(after)), createdAt: existing.identityCreatedAt }, Date.now()) : await parseBrowserNote(textBytes(after), path, vaultId);
   return saved.note;
 }

@@ -118,10 +118,7 @@ extension NativeHost {
         for surface in surfaces { nativeSurfaceStore.update(surface) }
     }
     func tagAction(_ name: String) -> NativeAction {
-        let glyph = preferences.icons[name]
-        return NativeAction(
-            id: "tag:" + name, title: name, icon: glyph?.hasPrefix("icon:") == true ? String(glyph!.dropFirst(5)) : "hash",
-            emoji: glyph?.hasPrefix("icon:") == false ? glyph : nil)
+        NativeAction(id: "tag:" + name, title: name, glyph: preferences.icons[name] ?? "", defaultIcon: "hash")
     }
     private var noteFilterFeatures: [NativeAction] {
         let types = [
