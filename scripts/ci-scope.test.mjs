@@ -22,10 +22,10 @@ const service = { ...nativeTests, platforms: ['service'] };
 for (const path of ['README.md', 'docs/LOCAL_WEB.md', 'docs/example image.png', 'design/component-inventory.md', 'design/token-consumption.md']) {
   test(`documentation-only: ${path}`, () => assert.deepEqual(classifyDiff(entry(path)), docsOnly));
 }
-for (const path of ['apps/ui/.storybook/preview.tsx', 'apps/ui/.storybook/preview.css', 'apps/ui/ui/stories/button-docs.tsx', 'apps/ui/ui/stories/button.stories.tsx']) {
+for (const path of ['apps/ui/vite.storybook.config.ts', 'apps/ui/.storybook/preview.tsx', 'apps/ui/.storybook/preview.css', 'apps/ui/ui/stories/button-docs.tsx', 'apps/ui/ui/stories/button.stories.tsx']) {
   test(`storybook: ${path}`, () => assert.deepEqual(classifyDiff(entry(path) + entry('README.md')), { ...docsOnly, design: 'ui' }));
 }
-for (const path of ['apps/apple/Sources/NativeChrome.swift', 'design/tokens/sidebar.tokens.json', 'design/TOKENS.generated.md', 'apps/ui/src/generated/tokens.css', 'package.json', 'pnpm-lock.yaml', 'apps/ui/package.json', 'scripts/build-apple.sh', 'apps/ui/vite.storybook.config.ts', '.github/workflows/verify.yml', 'docs/ui-reference/button.json', 'apps/ui/public/logo.png', 'new-unknown-file.md', 'apps/ui/ui/stories/../src/app.tsx']) {
+for (const path of ['apps/apple/Sources/NativeChrome.swift', 'design/tokens/sidebar.tokens.json', 'design/TOKENS.generated.md', 'apps/ui/src/generated/tokens.css', 'package.json', 'pnpm-lock.yaml', 'apps/ui/package.json', 'scripts/build-apple.sh', 'apps/ui/vitest.storybook.config.ts', '.github/workflows/verify.yml', 'docs/ui-reference/button.json', 'apps/ui/public/logo.png', 'new-unknown-file.md', 'apps/ui/ui/stories/../src/app.tsx']) {
   test(`full validation: ${path}`, () => assert.deepEqual(classifyDiff(entry('README.md') + entry(path)), full));
 }
 test('schedule source consumers and combine both sides of a rename or mixed change', () => {
@@ -36,7 +36,7 @@ test('schedule source consumers and combine both sides of a rename or mixed chan
     ['apps/ui/src/components/ui/button.tsx', ui], ['apps/ui/src/App.test.tsx', unit],
     ['apps/ui/ui/web/WebApp.test.tsx', unit], ['apps/ui/ui/business/NoteSearchDialog.tsx', ui],
     ['apps/ui/ui/web/layouts/rail.css', ui], ['scripts/test-default-ui.mjs', smoke],
-    ['apps/ui/test-support/ui-quality.browser.tsx', { ...unit, design: 'ui' }],
+    ['apps/ui/test-support/dom-platform.ts', { ...unit, design: 'ui' }],
     ['apps/ui/ui-state-fixtures/mock.test.ts', unit], ['apps/ui/ui/web/workspace-fixture.ts', { ...unit, design: 'ui' }],
   ]) assert.deepEqual(classifyDiff(entry(path)), expected, path);
   for (const pair of [['scripts/test-default-ui.mjs', 'apps/ui/ui/web/WebApp.test.tsx'],
@@ -47,6 +47,31 @@ test('schedule source consumers and combine both sides of a rename or mixed chan
   assert.deepEqual(classifyDiff(entry('README.md') + entry('apps/apple/Service/ServiceHost.swift')), { ...service, design: 'docs' });
   assert.deepEqual(classifyDiff(entry('packages/native-core/Sources/Core.swift', 'D', '100644', '000000')
     + entry('apps/ui/src/app.tsx', 'A', '000000')), full);
+});
+const typography = 'test-support/note-typography.browser.tsx';
+const quality = 'test-support/ui-quality.browser.tsx';
+const browserPlan = { ...docsOnly, design: 'browser', browserFiles: [typography] };
+const tokens = { ...docsOnly, design: 'tokens' };
+test('only modifications to registered browser suites use filtered tests', () => {
+  const path = 'apps/ui/' + typography;
+  assert.deepEqual(classifyDiff(entry(path)), browserPlan);
+  assert.deepEqual(classifyDiff(entry(path) + entry('apps/ui/' + quality)), { ...browserPlan, browserFiles: [typography, quality] });
+  for (const raw of [entry(path, 'D', '100644', '000000'), entry(path, 'A', '000000'),
+    entry(path, 'D', '100644', '000000') + entry('apps/ui/test-support/new.browser.tsx', 'A', '000000'),
+    entry(path) + entry('apps/ui/test-support/bridge.ts'), entry('README.md') + entry(path)]) {
+    assert.deepEqual(classifyDiff(raw), { ...unit, design: 'ui' });
+  }
+  assert.deepEqual(classifyDiff(entry(path) + entry('pnpm-lock.yaml')), full);
+});
+test('coverage report selects generator checks and combines with other consumers', () => {
+  const report = entry('design/token-coverage.generated.md');
+  assert.deepEqual(classifyDiff(report), tokens);
+  for (const raw of [entry('README.md') + report, report + entry('README.md')]) assert.deepEqual(classifyDiff(raw), tokens);
+  for (const raw of [entry('apps/ui/vite.storybook.config.ts') + report, report + entry('apps/ui/vite.storybook.config.ts')]) {
+    assert.deepEqual(classifyDiff(raw), { ...docsOnly, design: 'ui' });
+  }
+  assert.deepEqual(classifyDiff(report + entry('apps/ui/src/editor-core.tsx')), ui);
+  assert.deepEqual(classifyDiff(report + entry('design/tokens/registry.json')), full);
 });
 test('empty, malformed, truncated, symlink and unsupported status fail closed', () => {
   for (const raw of ['', 'broken\0', entry('README.md').slice(0, -1), entry('README.md', 'T'), entry('README.md', 'M', '120000', '120000')]) assert.deepEqual(classifyDiff(raw), full);
@@ -65,7 +90,7 @@ function jobResults(plan, successful) {
 
 test('gate requires successes and skips for exactly the jobs selected', () => {
   for (const [plan, jobs] of [
-    [docsOnly, ['design']], [unit, ['release-web']], [smoke, ['release-web']], [ui, ['design', 'release-web', 'native-build']],
+    [docsOnly, ['design']], [browserPlan, ['design']], [tokens, ['design']], [unit, ['release-web']], [smoke, ['release-web']], [ui, ['design', 'release-web', 'native-build']],
     [nativeTests, ['release-native']], [service, ['release-native', 'release-web', 'native-build']],
     [core, ['release-native', 'release-web', 'native-build', 'native-surfaces']],
     [full, ['design', 'release-web', 'release-native', 'native-surfaces', 'native-build']],
@@ -82,7 +107,7 @@ test('gate requires successes and skips for exactly the jobs selected', () => {
     }
   }
   const needs = jobResults(docsOnly, ['design']);
-  for (const plan of [null, {}, { ...docsOnly, web: 'false' }, { ...docsOnly, platforms: ['unknown'] }]) {
+  for (const plan of [null, {}, { ...browserPlan, browserFiles: [] }, { ...browserPlan, browserFiles: ['--passWithNoTests'] }, { ...docsOnly, web: 'false' }, { ...docsOnly, platforms: ['unknown'] }]) {
     needs.changes.outputs.plan = JSON.stringify(plan);
     assert.equal(gatePasses(needs), false);
   }

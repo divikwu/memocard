@@ -26,7 +26,9 @@ PR 使用从合并基点到当前分支的累计差异。推送到 `main` 时，
 | 改动 | 验证任务 | 原生构建 |
 | --- | --- | --- |
 | 允许列表中的文档、图片 | 文档和设计清单检查及对应单测 | 无 |
-| Storybook 配置或故事 | 设计与 UI，含浏览器交互 | 无 |
+| 仅修改已登记的浏览器测试文件（排版、主题、UI 质量） | Storybook 类型检查、对应文件 lint，并逐文件执行已有浏览器矩阵（CI 含 Firefox，UI 质量含触屏）；CI 执行生产依赖审计 | 无 |
+| `design/token-coverage.generated.md` | 设计清单及对应单测、token 生成结果一致性 | 无 |
+| Storybook 配置（含 `vite.storybook.config.ts`）或故事 | 设计与 UI，含浏览器交互 | 无 |
 | Web 生产代码（`apps/ui/src`、`apps/ui/ui/business`、`apps/ui/ui/web` 的 TS、TSX、CSS） | 设计与 Web | 服务 |
 | 上述目录的 `.test.ts`、`.test.tsx` | UI 包类型、lint 和单测 | 无 |
 | `apps/ui/test-support`、`apps/ui/ui-state-fixtures` 及 Storybook 用的 `web/workspace-fixture.ts` | 夹具实现跑设计与 Storybook 交互、预览构建和 UI 包单测；仅改夹具单测时跑 UI 包类型、lint 和单测 | 无 |
@@ -36,7 +38,7 @@ PR 使用从合并基点到当前分支的累计差异。推送到 `main` 时，
 | 两个 Swift 包的 XCTest，或已登记的服务测试及其宿主夹具 | 原生测试 | 无 |
 | 共享配置、生成的 token、工作流、其他路径、无法解析的差异 | 全量 | 全部 |
 
-混合改动取所需任务和平台的并集。重命名同时检查旧路径和新路径。具体允许列表见 [ci-scope.mjs](../scripts/ci-scope.mjs)。菜单栏服务需要构建时，Web 任务构建该提交的 UI 并检查包体预算，服务打包使用经过哈希校验的 Web 产物。`release` 核对每项任务的成功或跳过状态，缺失、取消或意外跳过都会失败。
+仅修改已登记浏览器测试的内容时才按文件筛选。新增、删除、重命名测试，或同时修改其他文件时，按常规范围验证。混合改动取所需任务和平台的并集。重命名同时检查旧路径和新路径。具体允许列表见 [ci-scope.mjs](../scripts/ci-scope.mjs)。菜单栏服务需要构建时，Web 任务构建该提交的 UI 并检查包体预算，服务打包使用经过哈希校验的 Web 产物。`release` 核对每项任务的成功或跳过状态，缺失、取消或意外跳过都会失败。
 
 ## 提交前在本地验证
 

@@ -31,6 +31,18 @@ test('production includes its consumers; fixture-only changes keep their browser
     'verify:native:all', 'check:apple-project', 'test:native-surfaces', 'build:ios', 'build:service']);
 });
 
+test('browser suites use their existing Vitest matrix and fail separately for missing files', () => {
+  const files = ['test-support/ui-quality.browser.tsx', 'test-support/interface-themes.browser.tsx'];
+  const checks = localChecks(planFor(...files.map(file => 'apps/ui/' + file)));
+  assert.deepEqual(checks, ['--filter @memocard/ui typecheck:storybook',
+    '--filter @memocard/ui exec eslint ' + files.join(' '),
+    ...files.map(file => '--filter @memocard/ui test:storybook ' + file)]);
+});
+test('report checks include generator drift and Storybook config checks include UI consumers', () => {
+  assert.deepEqual(localChecks(planFor('design/token-coverage.generated.md')), ['check:design-inventory', 'test:design-inventory', 'tokens:check']);
+  assert.deepEqual(localChecks(planFor('apps/ui/vite.storybook.config.ts')), ['verify:design', 'verify:ui:preview', '--filter @memocard/ui test:ui']);
+});
+
 test('CLI selects staged paths, previews without execution, and propagates the first failed check', t => {
   const cwd = mkdtempSync(join(tmpdir(), 'memocard-staged-checks-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
