@@ -3,17 +3,17 @@
 完整验证按依赖拆分；`release` 仍是最终门禁，任一适用任务失败、取消或意外跳过都不能通过。
 
 ```text
-changes ─┬─ release-web (Ubuntu) ── native-build [ios | service]
-         ├─ release-native (macOS: Swift / 协议 / 服务 / 索引)
-         └─ native-surfaces (独立 macOS: 工程漂移 / Simulator)
+changes ─┬─ release-web (Ubuntu) ── build-service (macOS)
+         ├─ release-native (macOS: Swift / 协议 / 服务 / 索引 / iOS 构建)
+         └─ native-surfaces (独立 macOS: Simulator)
 changes ─── design (Ubuntu: Storybook / UI)
          └─ release 等待上述所有适用任务
 ```
 
 - `verify:web`：清单、token、UI primitive、CI/构建脚本回归、Web/MCP 类型/lint/单测/构建与 bundle 预算；依赖审计在 Web CI job 执行。
-- `verify:native`：Swift 核心、真实 TCP 和 HTTP 契约；原生 CI job 另执行服务与侧栏索引；工程漂移和真实 Simulator 探针在独立 runner 执行，避免运行中的模拟器与 TCP/HTTP 边界测试争用同一机器资源。
+- `verify:native`：Swift 核心、真实 TCP 和 HTTP 契约；原生 CI job 另执行服务与侧栏索引；工程漂移在 Ubuntu 的 changes 任务检查，真实 Simulator 探针在独立 macOS runner 执行，避免运行中的模拟器与 TCP/HTTP 边界测试争用同一机器资源。
 - `pnpm verify` 组合 Web 与原生核心；`pnpm verify:release` 本地始终保留完整检查与 iOS、菜单栏服务构建。
-- iOS Simulator 和 Release Service/CLI 各用独立 runner。服务构建验证并恢复当前提交的 Web 产物及签名，iOS 使用原生源代码和独立 DerivedData。
+- 需要构建 iOS 时，release-native 在同一台 Mac 上完成原生测试和 iOS 构建。Service 在 Web 产物就绪后申请 runner，校验提交、资源哈希和签名。完整流程共申请三台 Mac。
 - Web job 成功后发布当前 run 和提交 SHA 专属产物，包含完整文件列表及 SHA256。服务构建在恢复资源前验证 checkout、提交和全部文件；缺失、增加、损坏、符号链接或错提交均失败，不能回退到未经验证的本机旧 bundle。
 - 产物名称不包含 run attempt，以支持仅重跑失败的原生任务；重跑全部任务会覆盖同一 run 的产物。Web 产物保留 1 天，过期后需要重新运行 Web job，不能跳过校验。
 - 独立探针 job 在工程漂移检查后立即运行探针，不安装 Node 依赖或执行其他单测，尽早暴露冷启动失败。不再单独启动、关闭预检设备；探针内部在编译前检查 runtime 并启动一次，持续使用同一设备至安装和断言结束。独立 `--prepare-only` 仍保留本地清理；命令期限、失败诊断、60 秒断言预算和探针卸载/自建设备清理不变。
@@ -35,6 +35,8 @@ PR 使用从合并基点到当前分支的累计差异。推送到 `main` 时，
 | `scripts/test-default-ui.mjs` | 当次生产 Web 构建、包体检查和 Chromium / WebKit 冒烟测试 | 无 |
 | macOS 服务、隧道、`local-service/Sources` | 原生核心、网络、服务及侧栏测试 | 服务 |
 | `native-core/Sources` 的 Swift 源码 | 原生测试和 iOS 模拟器 | iOS、服务 |
+| 仅修改已登记的模拟器控制器 Python 单测 | Ubuntu 的 changes 任务运行控制器测试 | 无 |
+| 仅修改原生界面探针的 Swift 入口或 Python 控制器 | Ubuntu 验证路由、控制器与工程漂移，macOS 运行真实模拟器探针 | 无单独打包任务 |
 | 两个 Swift 包的 XCTest，或已登记的服务测试及其宿主夹具 | 原生测试 | 无 |
 | 共享配置、生成的 token、工作流、其他路径、无法解析的差异 | 全量 | 全部 |
 

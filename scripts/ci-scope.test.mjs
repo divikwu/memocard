@@ -14,6 +14,8 @@ const docsOnly = { design: 'docs', web: false, unit: false, smoke: false, native
 const full = { design: 'ui', web: true, unit: false, smoke: false, native: true, surfaces: true, platforms };
 const core = { ...full, design: 'none', web: false };
 const ui = { ...docsOnly, design: 'ui', web: true, platforms: ['service'] };
+const probe = { ...docsOnly, design: 'none', surfaces: true };
+const controller = { ...docsOnly, design: 'none', controller: true };
 const nativeTests = { ...docsOnly, design: 'none', native: true };
 const unit = { ...docsOnly, design: 'none', unit: true };
 const smoke = { ...docsOnly, design: 'none', smoke: true };
@@ -30,6 +32,7 @@ for (const path of ['apps/apple/Sources/NativeChrome.swift', 'design/tokens/side
 }
 test('schedule source consumers and combine both sides of a rename or mixed change', () => {
   for (const [path, expected] of [
+    ['apps/apple/Tests/NativeSurfaceSubscriptionHarness.swift', probe], ['apps/apple/Tests/run-surface-subscriptions.py', probe],
     ['apps/apple/Service/ServiceHost.swift', service], ['packages/local-service/Sources/memocard/main.swift', service],
     ['apps/apple/Tunnel/run-tunnel.sh', service], ['apps/apple/Tests/ServiceHostHarness.swift', nativeTests],
     ['packages/native-core/Tests/VaultStoreTests.swift', nativeTests], ['packages/native-core/Sources/MemoCardCore/VaultStore.swift', core],
@@ -73,6 +76,12 @@ test('coverage report selects generator checks and combines with other consumers
   assert.deepEqual(classifyDiff(report + entry('apps/ui/src/editor-core.tsx')), ui);
   assert.deepEqual(classifyDiff(report + entry('design/tokens/registry.json')), full);
 });
+test('controller unit tests run in changes and combine with probe or unknown paths', () => {
+  const raw = entry('apps/apple/Tests/test_surface_probe_environment.py') + entry('apps/apple/Tests/test_surface_probe_launch.py');
+  assert.deepEqual(classifyDiff(raw), controller);
+  assert.deepEqual(classifyDiff(raw + entry('apps/apple/Tests/run-surface-subscriptions.py')), { ...probe, controller: true });
+  assert.deepEqual(classifyDiff(raw + entry('apps/apple/Tests/unregistered.py')), full);
+});
 test('empty, malformed, truncated, symlink and unsupported status fail closed', () => {
   for (const raw of ['', 'broken\0', entry('README.md').slice(0, -1), entry('README.md', 'T'), entry('README.md', 'M', '120000', '120000')]) assert.deepEqual(classifyDiff(raw), full);
 });
@@ -82,7 +91,7 @@ test('additions and deletions support NUL-delimited paths', () => {
 
 function jobResults(plan, successful) {
   const needs = { changes: { result: 'success', outputs: { plan: JSON.stringify(plan) } } };
-  for (const name of ['design', 'release-web', 'release-native', 'native-surfaces', 'native-build']) {
+  for (const name of ['design', 'release-web', 'release-native', 'native-surfaces', 'build-service']) {
     needs[name] = { result: successful.includes(name) ? 'success' : 'skipped' };
   }
   return needs;
@@ -90,10 +99,11 @@ function jobResults(plan, successful) {
 
 test('gate requires successes and skips for exactly the jobs selected', () => {
   for (const [plan, jobs] of [
-    [docsOnly, ['design']], [browserPlan, ['design']], [tokens, ['design']], [unit, ['release-web']], [smoke, ['release-web']], [ui, ['design', 'release-web', 'native-build']],
-    [nativeTests, ['release-native']], [service, ['release-native', 'release-web', 'native-build']],
-    [core, ['release-native', 'release-web', 'native-build', 'native-surfaces']],
-    [full, ['design', 'release-web', 'release-native', 'native-surfaces', 'native-build']],
+    [docsOnly, ['design']], [browserPlan, ['design']], [tokens, ['design']], [unit, ['release-web']], [smoke, ['release-web']], [ui, ['design', 'release-web', 'build-service']],
+    [controller, []], [probe, ['native-surfaces']], [{ ...probe, platforms: ['ios'] }, ['native-surfaces', 'release-native']],
+    [nativeTests, ['release-native']], [service, ['release-native', 'release-web', 'build-service']],
+    [core, ['release-native', 'release-web', 'build-service', 'native-surfaces']],
+    [full, ['design', 'release-web', 'release-native', 'native-surfaces', 'build-service']],
   ]) {
     const needs = jobResults(plan, jobs);
     assert.ok(gatePasses(needs));
@@ -107,7 +117,7 @@ test('gate requires successes and skips for exactly the jobs selected', () => {
     }
   }
   const needs = jobResults(docsOnly, ['design']);
-  for (const plan of [null, {}, { ...browserPlan, browserFiles: [] }, { ...browserPlan, browserFiles: ['--passWithNoTests'] }, { ...docsOnly, web: 'false' }, { ...docsOnly, platforms: ['unknown'] }]) {
+  for (const plan of [null, {}, { ...controller, controller: false }, { ...controller, controller: 'true' }, { ...browserPlan, browserFiles: [] }, { ...browserPlan, browserFiles: ['--passWithNoTests'] }, { ...docsOnly, web: 'false' }, { ...docsOnly, platforms: ['unknown'] }]) {
     needs.changes.outputs.plan = JSON.stringify(plan);
     assert.equal(gatePasses(needs), false);
   }

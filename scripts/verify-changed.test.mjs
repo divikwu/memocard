@@ -43,6 +43,16 @@ test('report checks include generator drift and Storybook config checks include 
   assert.deepEqual(localChecks(planFor('apps/ui/vite.storybook.config.ts')), ['verify:design', 'verify:ui:preview', '--filter @memocard/ui test:ui']);
 });
 
+test('simulator probe changes need only the project check and real simulator', () => {
+  const controller = 'apps/apple/Tests/test_surface_probe_launch.py';
+  const harness = 'apps/apple/Tests/NativeSurfaceSubscriptionHarness.swift';
+  assert.deepEqual(localChecks(planFor(controller)), ['test:surface-controller']);
+  assert.deepEqual(localChecks(planFor(controller, harness)), ['check:apple-project', 'test:native-surfaces']);
+  const plan = planFor(harness);
+  assert.deepEqual(localChecks(plan), ['check:apple-project', 'test:native-surfaces']);
+  assert.deepEqual(localChecks({ ...plan, platforms: ['ios'] }), ['check:apple-project', 'test:native-surfaces', 'build:ios']);
+});
+
 test('CLI selects staged paths, previews without execution, and propagates the first failed check', t => {
   const cwd = mkdtempSync(join(tmpdir(), 'memocard-staged-checks-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
