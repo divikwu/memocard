@@ -24,9 +24,20 @@ struct LocalWebServerHarness {
             if path == "assets/test.livephoto/motion.mp4" { return Data("movie".utf8) }
             guard ["assets/image.png", "assets/photo%test.png"].contains(path) else { throw NSError(domain: "NOT_FOUND", code: 1) }
             return Data([137, 80, 78, 71])
-        }, coverPreviewHandler: { path in
+        }, coverHandler: { path, resource in
+            if path == "assets/pending.jpg" { throw LocalWebServer.AssetError.pendingDownload }
             guard path == "assets/photo%test.jpg" else { throw CocoaError(.fileNoSuchFile) }
-            return Data([137, 80, 78, 71])
+            switch resource {
+            case .viewerVersion: return (Data("1".utf8), "application/json")
+            case .viewerPreview: return (Data("2560".utf8), "image/jpeg")
+            case .bodyInfo: return (Data(#"{"width":1800,"height":1200,"maxWidth":1800}"#.utf8), "application/json")
+            case let .body(width): return (Data(String(width).utf8), "image/jpeg")
+            case .original, .viewerOriginal, .bodyAnimation: return (Data([0xff, 0xd8]), "image/jpeg")
+            case .dimensions: return (Data(#"{"width":1800,"height":1200}"#.utf8), "application/json")
+            case .thumbnail(40): return (Data([137, 80, 78, 71]), "image/png")
+            case let .thumbnail(edge): return (Data(String(edge).utf8), "image/jpeg")
+            case let .crop(width, height): return (Data("\(width)x\(height)".utf8), "image/jpeg")
+            }
         })
         func publish() async throws {
             let launch = try await server.makeLaunchURL()

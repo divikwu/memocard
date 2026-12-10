@@ -13,7 +13,11 @@ beforeEach(() => vi.stubGlobal("IntersectionObserver", class {
   }
   disconnect() {}
 }));
-afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
+beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ width: 600, height: 400, maxWidth: 600 })));
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 80, 40));
+});
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
 it("renders a wiki alias, resolves its target and dispatches the existing protected opening flow", async () => {
   vi.mocked(request).mockResolvedValue({ kind: "note", id: "11111111-1111-4111-8111-111111111111", path: "Projects/Target.md" });
   const opened = vi.fn(); window.addEventListener("memocard:open-note", opened);
@@ -28,13 +32,13 @@ it("renders a wiki alias, resolves its target and dispatches the existing protec
 it("resolves wiki images without rewriting their source or loading a remote URL", async () => {
   vi.mocked(request).mockResolvedValue({ kind: "image", path: "Images/pic.png" });
   render(<Markdown body="![[pic.png]]" notePath="Home.md" />);
-  await waitFor(() => expect(screen.getByRole("img").getAttribute("src")).toBe("/api/assets/Images/pic.png"));
+  await waitFor(() => expect(screen.getByRole("img").getAttribute("src")).toBe("/api/cover-images/body-320/Images/pic.png"));
 });
 it("keeps a resolved wiki image mounted when unchanged notes are refreshed", async () => {
   vi.mocked(request).mockResolvedValue({ kind: "image", path: "Images/pic.png" });
   const { rerender } = render(<Markdown body="![[pic.png]]" notePath="Home.md" onError={() => {}} />);
   const image = screen.getByRole("img");
-  await waitFor(() => expect(image.getAttribute("src")).toBe("/api/assets/Images/pic.png"));
+  await waitFor(() => expect(image.getAttribute("src")).toBe("/api/cover-images/body-320/Images/pic.png"));
   rerender(<Markdown body="![[pic.png]]" notePath="Home.md" onError={() => {}} />);
   expect(screen.getByRole("img")).toBe(image);
   expect(request).toHaveBeenCalledTimes(1);
@@ -44,9 +48,9 @@ it("resolves the new image when its source changes without remounting the image"
     .mockResolvedValueOnce({ kind: "image", path: "Images/second.png" });
   const { rerender } = render(<Markdown body="![[first.png]]" notePath="Home.md" />);
   const image = screen.getByRole("img");
-  await waitFor(() => expect(image.getAttribute("src")).toBe("/api/assets/Images/first.png"));
+  await waitFor(() => expect(image.getAttribute("src")).toBe("/api/cover-images/body-320/Images/first.png"));
   rerender(<Markdown body="![[second.png]]" notePath="Home.md" />);
-  await waitFor(() => expect(image.getAttribute("src")).toBe("/api/assets/Images/second.png"));
+  await waitFor(() => expect(image.getAttribute("src")).toBe("/api/cover-images/body-320/Images/second.png"));
   expect(screen.getByRole("img")).toBe(image);
   expect(request).toHaveBeenCalledTimes(2);
 });

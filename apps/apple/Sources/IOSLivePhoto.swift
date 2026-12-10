@@ -38,7 +38,9 @@ enum IOSLivePhotoImport {
             options.isNetworkAccessAllowed = true
             let manager = PHAssetResourceManager.default()
             try await manager.writeData(for: pair.0, toFile: photo, options: options)
+            try Task.checkCancellation()
             try await manager.writeData(for: pair.1, toFile: movie, options: options)
+            try Task.checkCancellation()
             if photo != cover {
                 let settings: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                     kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 3072]
@@ -56,7 +58,10 @@ enum IOSLivePhotoImport {
             export.outputURL = directory.appendingPathComponent("motion.mp4")
             export.outputFileType = .mp4
             export.shouldOptimizeForNetworkUse = true
-            await export.export()
+            try Task.checkCancellation()
+            await withTaskCancellationHandler {
+                await export.export()
+            } onCancel: { export.cancelExport() }
             guard export.status == .completed else { throw export.error ?? IOSLivePhotoError.unavailable }
             return directory
         } catch {

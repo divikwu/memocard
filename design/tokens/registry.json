@@ -527,6 +527,7 @@
         "apps/ui/ui/business/QuickCapture.css",
         "apps/ui/ui/business/QuickCaptureLayout.css",
         "apps/ui/ui/business/note-content.css",
+        "apps/ui/ui/business/note-viewer.css",
         "apps/ui/ui/business/note-typography.css",
         "apps/ui/ui/business/note-properties.css",
         "apps/ui/ui/business/note-search.css",

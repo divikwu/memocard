@@ -1,6 +1,7 @@
 import Foundation
 import Darwin
 import ImageIO
+import CoreImage
 import UniformTypeIdentifiers
 import Yams
 
@@ -55,6 +56,8 @@ public actor VaultStore {
         let path: String
         let stamp: SourceStamp
         let pixels: Int
+        var crop: CGSize? = nil
+        var fitWidth = false
     }
     private final class CardThumbnailCacheKey: NSObject {
         let request: CardThumbnailRequest
@@ -196,10 +199,10 @@ public actor VaultStore {
         try requireBinding(expectedBinding)
         let (root, _) = try active()
         guard let path = try imageAttachmentPath(target, sourcePath: sourcePath, wiki: wiki, root: root) else { return nil }
-        let ratio = try await readImageAspectRatio(at: attachmentURL(path, root: root), inside: root)
+        let info = try await readImageGeometry(at: attachmentURL(path, root: root), inside: root)
         try Task.checkCancellation()
         try requireBinding(expectedBinding)
-        return ratio
+        return info.map { Double($0.width) / Double($0.height) }
     }
 
     public func noteImagePath(target: String, sourcePath: String, wiki: Bool, expectedBinding: UUID) throws -> String? {
@@ -208,17 +211,45 @@ public actor VaultStore {
     }
 
     // A file provider can hold a coordinated header read while the user opens another note or collection.
-    private nonisolated func readImageAspectRatio(at url: URL, inside root: URL) async throws -> Double? {
-        try coordinateRead(url, inside: root) { url in
+    private nonisolated func readImageGeometry(at url: URL, inside root: URL, withVersion: Bool = false) async throws -> (width: Int, height: Int, animated: Bool, highDepth: Bool, version: Int)? {
+        try requireReadableAttachment(url)
+        return try coordinateRead(url, inside: root) { url in
             try Task.checkCancellation()
             try requireReadableAttachment(url)
             let options = [kCGImageSourceShouldCache: false] as CFDictionary
             guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
                   let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
-                  let width = properties[kCGImagePropertyPixelWidth] as? Double,
-                  let height = properties[kCGImagePropertyPixelHeight] as? Double, width > 0, height > 0 else { return nil }
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int, width > 0, height > 0 else { return nil }
             let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
-            return (5...8).contains(orientation) ? height / width : width / height
+            let animated = ["png", "gif", "webp", "heic", "heif"].contains(url.pathExtension.lowercased()) && CGImageSourceGetCount(source) > 1
+            let highDepth = (properties[kCGImagePropertyDepth] as? Int ?? 8) > 8 || url.pathExtension.lowercased() == "dng"
+            let version = withVersion ? try Self.imageVersion(at: url, root: root) : 0
+            return (5...8).contains(orientation) ? (height, width, animated, highDepth, version) : (width, height, animated, highDepth, version)
+        }
+    }
+
+    private static func imageVersion(at file: URL, root: URL) throws -> Int {
+        let generation = try file.resourceValues(forKeys: [.generationIdentifierKey]).generationIdentifier as? Data
+        let value: Int
+        if let stamp = try SourceStamp(file, localAPFS: SourceStamp.supports(root)) {
+            var hash = Hasher()
+            hash.combine(stamp)
+            hash.combine(generation)
+            value = hash.finalize()
+        } else if let generation { value = generation.hashValue }
+        else { value = sha256(try Data(contentsOf: file, options: .mappedIfSafe)).hashValue }
+        return (value & 0x000F_FFFF_FFFF_FFFF) + 1
+    }
+
+    public func webImageVersion(relativePath: String, expectedBinding: UUID) throws -> Int {
+        try requireBinding(expectedBinding)
+        let (root, _) = try active()
+        let url = try attachmentURL(relativePath, root: root)
+        try requireReadableAttachment(url)
+        return try coordinateRead(url, inside: root) { file in
+            try self.requireReadableAttachment(file)
+            return try Self.imageVersion(at: file, root: root)
         }
     }
 
@@ -232,26 +263,107 @@ public actor VaultStore {
                                    priority: priority, showPreview: showPreview)
     }
 
-    public func webCardPreview(relativePath: String, expectedBinding: UUID) async throws -> Data? {
+    public func webCoverDimensions(relativePath: String, crops: [CGSize] = [], forBody: Bool = false, expectedBinding: UUID) async throws -> [String: Int] {
         try requireBinding(expectedBinding)
         let (root, _) = try active()
-        guard let image = try await thumbnail(relativePath: relativePath, root: root, maxPixels: 40,
-                                              expectedBinding: expectedBinding, priority: .userInitiated, showPreview: nil) else { return nil }
-        let bytes = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(bytes, UTType.png.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(destination, image, nil)
-        return CGImageDestinationFinalize(destination) ? bytes as Data : nil
+        let url = try attachmentURL(relativePath, root: root)
+        let info = try await readImageGeometry(at: url, inside: root, withVersion: forBody)
+        try requireBinding(expectedBinding)
+        guard let info else { return [:] }
+        var result = ["width": info.width, "height": info.height]
+        if info.animated { result["animated"] = 1 }
+        if forBody {
+            result["version"] = info.version
+            result["maxWidth"] = Int(Self.bodySize(width: CGFloat(info.width), height: CGFloat(info.height),
+                                                    requested: 1920, highDepth: info.highDepth).width)
+        }
+        guard !crops.isEmpty else { return result }
+        let local = try SourceStamp.supports(root) && url.resourceValues(forKeys: [.isUbiquitousItemKey]).isUbiquitousItem != true
+        guard let stamp = try SourceStamp(url, localAPFS: local) else {
+            // A provider can require a full content hash. Go straight to its coordinated, versioned thumbnail lookup.
+            result["skipPreview"] = 1
+            return result
+        }
+        var mask = 0
+        for (i, crop) in crops.prefix(5).enumerated() {
+            let edge = Int(max(crop.width, crop.height))
+            let request = CardThumbnailRequest(binding: expectedBinding, path: relativePath, stamp: stamp, pixels: edge, crop: crop)
+            let disk = thumbnailCacheURL(path: relativePath, stamp: stamp, pixels: edge, crop: crop)
+            if cardThumbnails.object(forKey: CardThumbnailCacheKey(request)) != nil || disk.map({ fm.fileExists(atPath: $0.path) }) == true {
+                mask |= 1 << i
+            }
+        }
+        result["cachedMask"] = mask
+        return result
     }
 
-    private func thumbnail(relativePath path: String, root: URL, maxPixels: Int, expectedBinding: UUID,
-                           priority: TaskPriority, showPreview: (@MainActor @Sendable (CGImage) -> Void)?) async throws -> CGImage? {
+    // Check the same bytes we send: a file can be replaced after the dimensions request.
+    public func webCoverOriginal(relativePath: String, forBodyAnimation: Bool = false, forViewer: Bool = false, expectedBinding: UUID) throws -> (Data, String) {
+        try requireBinding(expectedBinding)
+        let (root, _) = try active()
+        let url = try attachmentURL(relativePath, root: root)
+        try requireReadableAttachment(url)
+        return try coordinateRead(url, inside: root) { url in
+            try self.requireReadableAttachment(url)
+            let error = VaultError(code: "INVALID_ATTACHMENT", message: "无法在封面预算内显示这张原图。")
+            let limit = 20 * 1024 * 1024
+            guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= limit else { throw error }
+            let bytes = try Data(contentsOf: url)
+            guard bytes.count <= limit, let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+                  let type = CGImageSourceGetType(source), let mime = UTType(type as String)?.preferredMIMEType,
+                  ["image/png", "image/jpeg", "image/gif", "image/webp", "image/heic", "image/heif"].contains(mime),
+                  let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = props[kCGImagePropertyPixelWidth] as? Double,
+                  let height = props[kCGImagePropertyPixelHeight] as? Double,
+                  width > 0, height > 0 else { throw error }
+            if forBodyAnimation {
+                guard CGImageSourceGetCount(source) > 1,
+                      24 * width * height + Double(bytes.count) <= 224 * 1024 * 1024 else { throw error }
+            } else if forViewer {
+                let cost = (props[kCGImagePropertyDepth] as? Int ?? 8) > 8 ? 16.0 : 8.0
+                guard CGImageSourceGetCount(source) == 1, max(width, height) <= 16384,
+                      cost * width * height + Double(bytes.count) + 32_000_000 <= 224 * 1024 * 1024 else { throw error }
+            } else if width * height > 4_000_000 { throw error }
+            return (bytes, mime)
+        }
+    }
+
+    public func webCardPreview(relativePath: String, expectedBinding: UUID) async throws -> Data? {
+        try await webCardThumbnail(relativePath: relativePath, maxPixels: 40, expectedBinding: expectedBinding)?.data
+    }
+
+    public func webCardThumbnail(relativePath: String, maxPixels: Int, crop: CGSize? = nil, fitWidth: Bool = false, expectedBinding: UUID) async throws -> (data: Data, mime: String)? {
+        try requireBinding(expectedBinding)
+        if fitWidth && (crop != nil || ![320, 640, 960, 1280, 1920].contains(maxPixels)) { return nil }
+        if let crop {
+            guard crop.width >= 1, crop.height >= 1, max(crop.width, crop.height) == CGFloat(maxPixels),
+                  maxPixels <= 1920, crop.width.rounded() == crop.width, crop.height.rounded() == crop.height else { return nil }
+        }
+        let (root, _) = try active()
+        guard let image = try await thumbnail(relativePath: relativePath, root: root, maxPixels: maxPixels, crop: crop,
+                                              expectedBinding: expectedBinding, priority: .userInitiated, showPreview: nil, cacheProviderCover: true, fitWidth: fitWidth) else { return nil }
+        let bytes = NSMutableData()
+        let opaque = [CGImageAlphaInfo.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
+        let jpeg = maxPixels > 40 && opaque && !((fitWidth || maxPixels == 2560) && relativePath.lowercased().hasSuffix(".png"))
+        let type: UTType = jpeg ? .jpeg : .png
+        guard let destination = CGImageDestinationCreateWithData(bytes, type.identifier as CFString, 1, nil) else { return nil }
+        let options = jpeg ? [kCGImageDestinationLossyCompressionQuality: 0.84] as CFDictionary : nil
+        CGImageDestinationAddImage(destination, image, options)
+        return CGImageDestinationFinalize(destination) ? (bytes as Data, jpeg ? "image/jpeg" : "image/png") : nil
+    }
+
+    private func thumbnail(relativePath path: String, root: URL, maxPixels: Int, crop: CGSize? = nil, expectedBinding: UUID,
+                           priority: TaskPriority, showPreview: (@MainActor @Sendable (CGImage) -> Void)?,
+                           cacheProviderCover: Bool = false, fitWidth: Bool = false) async throws -> CGImage? {
         try Task.checkCancellation()
         let url = try attachmentURL(path, root: root)
         try validate(url, inside: root)
+        // Coordinating a dataless iCloud file may download it before the read accessor runs.
+        if cacheProviderCover { try requireReadableAttachment(url) }
         // Coordinated reads remain authoritative for file providers without reliable local change stamps.
         let local = try SourceStamp.supports(root) && url.resourceValues(forKeys: [.isUbiquitousItemKey]).isUbiquitousItem != true
         let stamp = try SourceStamp(url, localAPFS: local)
-        let request = stamp.map { CardThumbnailRequest(binding: expectedBinding, path: path, stamp: $0, pixels: maxPixels) }
+        let request = stamp.map { CardThumbnailRequest(binding: expectedBinding, path: path, stamp: $0, pixels: maxPixels, crop: crop, fitWidth: fitWidth) }
         if let request, let cached = cardThumbnails.object(forKey: CardThumbnailCacheKey(request)) {
             return cached
         }
@@ -261,10 +373,12 @@ public actor VaultStore {
             return result.image
         }
         try Task.checkCancellation()
-        let diskURL = stamp.flatMap { thumbnailCacheURL(path: path, stamp: $0, pixels: maxPixels) }
+        let diskURL = stamp.flatMap { thumbnailCacheURL(path: path, stamp: $0, pixels: maxPixels, crop: crop, fitWidth: fitWidth) }
+        let providerCache = cacheProviderCover && stamp == nil ? cardThumbnailCacheURL : nil
+        let scope = localScope.map { fitWidth ? $0 + ":body-width-v1" : $0 }
         let task = Task.detached(priority: priority) { () async throws -> (image: CGImage?, generated: Bool) in
             if let diskURL, let stamp,
-               let image = CardThumbnailDiskCache.image(at: diskURL, maxPixels: maxPixels),
+               let image = CardThumbnailDiskCache.image(at: diskURL, maxPixels: fitWidth ? 16384 : maxPixels, maxArea: fitWidth ? 8_000_000 : .max),
                (try? SourceStamp(url, localAPFS: true)) == stamp {
                 return (image, false)
             }
@@ -274,13 +388,31 @@ public actor VaultStore {
                 await showPreview(preview)
             }
             try await self.requireBinding(expectedBinding)
-            let image = try self.coordinateRead(url, inside: root) { file -> CGImage? in
-                try self.requireReadableAttachment(file)
-                guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
-                return CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: maxPixels,
-                    kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+            let generate: @Sendable () throws -> CGImage? = {
+                try self.coordinateRead(url, inside: root) { file -> CGImage? in
+                    try self.requireReadableAttachment(file)
+                    let render = { () -> CGImage? in
+                        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
+                        if cacheProviderCover {
+                            return Self.webThumbnail(source, edge: maxPixels, crop: crop, fitWidth: fitWidth)
+                        }
+                        return CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                            kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+                            kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+                    }
+                    if let providerCache, let scope {
+                        return try CardThumbnailDiskCache.providerCover(file: file, directory: providerCache,
+                            scope: scope, path: path, pixels: maxPixels, crop: crop, fitWidth: fitWidth, render: render)
+                    }
+                    return render()
+                }
             }
+            let image: CGImage?
+            if cacheProviderCover {
+                image = try await withCheckedThrowingContinuation { continuation in
+                    Self.webDecodeQueue.async { continuation.resume(with: Result { try generate() }) }
+                }
+            } else { image = try generate() }
             return (image, true)
         }
         if let request { cardThumbnailLoads[request] = task }
@@ -289,16 +421,84 @@ public actor VaultStore {
         }
         let result = try await task.value
         try requireBinding(expectedBinding)
-        if let request, let image = result.image, (try? SourceStamp(url, localAPFS: true)) == request.stamp {
+        if let request, let image = result.image {
+            guard (try? SourceStamp(url, localAPFS: true)) == request.stamp else {
+                throw VaultError(code: "FILE_CHANGED", message: "附件已更新，请重新读取。", retryable: true)
+            }
             cardThumbnails.setObject(image, forKey: CardThumbnailCacheKey(request), cost: image.bytesPerRow * image.height)
-            if result.generated, let diskURL { CardThumbnailDiskCache.save(image, at: diskURL) }
+            if result.generated, let diskURL { CardThumbnailDiskCache.save(image, at: diskURL, lossless: (fitWidth || (cacheProviderCover && maxPixels == 2560)) && path.lowercased().hasSuffix(".png")) }
         }
         return result.image
     }
 
-    private func thumbnailCacheURL(path: String, stamp: SourceStamp, pixels: Int) -> URL? {
+    private static let coverRenderer = CIContext(options: [.cacheIntermediates: false])
+
+    private static let webDecodeQueue = DispatchQueue(label: "MemoCard.webCoverDecode", qos: .userInitiated)
+
+    private static func bodySize(width: CGFloat, height: CGFloat, requested: Int, highDepth: Bool) -> CGSize {
+        let pixels = width * height
+        let available = (224 * 1024 * 1024 - (highDepth ? 12 : 6) * pixels) / 8
+        guard available >= 1 else { return .zero }
+        let scale = min(1, CGFloat(requested) / width, sqrt(min(8_000_000, available) / pixels), 16384 / max(width, height))
+        return CGSize(width: max(1, floor(width * scale)), height: max(1, floor(height * scale)))
+    }
+
+    private static func webThumbnail(_ source: CGImageSource, edge: Int, crop target: CGSize?, fitWidth: Bool) -> CGImage? {
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
+              let w = properties[kCGImagePropertyPixelWidth] as? CGFloat,
+              let h = properties[kCGImagePropertyPixelHeight] as? CGFloat, w > 0, h > 0 else { return nil }
+        let rotated = (5...8).contains(properties[kCGImagePropertyOrientation] as? Int ?? 1)
+        let width = rotated ? h : w, height = rotated ? w : h
+        let long = max(width, height), pixels = width * height
+        let desired = target.map { max($0.width / width, $0.height / height) } ?? CGFloat(edge) / long
+        let highDepth = (properties[kCGImagePropertyDepth] as? Int ?? 8) > 8 || CGImageSourceGetType(source) as String? == "com.adobe.raw-image"
+        if fitWidth {
+            let size = bodySize(width: width, height: height, requested: edge, highDepth: highDepth)
+            guard size.width > 0, let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: Int(max(size.width, size.height)),
+                kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
+                  image.width * image.height <= 8_000_000 else { return nil }
+            return image
+        }
+        let outputBytes = 8 * CGFloat(edge) * CGFloat(edge)
+        let sourceBytes = (highDepth ? 12 : 6) * pixels
+        guard sourceBytes + outputBytes <= 224 * 1024 * 1024 else { return nil }
+        guard let target else {
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: edge, kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+        }
+        // Keep enough pixels on the short axis for the crop. In particular a panorama need not
+        // allocate a fully rendered, screen-width intermediate stretching across its long axis.
+        let factor = [8, 4, 2].first { CGFloat($0) * desired <= 1 } ?? 1
+        var decode: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        if factor > 1 { decode[kCGImageSourceSubsampleFactor] = factor }
+        guard let original = CGImageSourceCreateImageAtIndex(source, 0, decode as CFDictionary) else { return nil }
+        let orientation = properties[kCGImagePropertyOrientation] as? Int32 ?? 1
+        let image = CIImage(cgImage: original).oriented(forExifOrientation: orientation)
+        let bounds = image.extent
+        let sourceScale = min(bounds.width / target.width, bounds.height / target.height)
+        let crop = CGRect(x: bounds.midX - target.width * sourceScale / 2,
+                          y: bounds.midY - target.height * sourceScale / 2,
+                          width: target.width * sourceScale, height: target.height * sourceScale)
+        // Small attachments keep their available pixels. Translate before scaling so the output starts at zero.
+        let output = CGSize(width: max(1, (target.width * min(1, sourceScale)).rounded()),
+                            height: max(1, (target.height * min(1, sourceScale)).rounded()))
+        let centered = image.cropped(to: crop).transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY))
+        let resize = CGAffineTransform(scaleX: output.width / crop.width, y: output.height / crop.height)
+        let scaled = centered.clampedToExtent().transformed(by: resize, highQualityDownsample: true)
+        let opaque = [CGImageAlphaInfo.none, .noneSkipFirst, .noneSkipLast].contains(original.alphaInfo)
+        let colorSpace = original.colorSpace?.model == .rgb ? original.colorSpace : CGColorSpace(name: CGColorSpace.sRGB)
+        return coverRenderer.createCGImage(scaled, from: CGRect(origin: .zero, size: output), format: opaque ? .RGBX8 : .RGBA8,
+                                           colorSpace: colorSpace, deferred: false)
+    }
+
+    private func thumbnailCacheURL(path: String, stamp: SourceStamp, pixels: Int, crop: CGSize? = nil, fitWidth: Bool = false) -> URL? {
         guard let cardThumbnailCacheURL, let localScope else { return nil }
-        return cardThumbnailCacheURL.appendingPathComponent(stamp.thumbnailKey(scope: localScope, path: path, pixels: pixels))
+        let scope = crop.map { "\(localScope):cover-\(Int($0.width))x\(Int($0.height))" } ?? (fitWidth ? localScope + ":body-width-v1" : localScope)
+        return cardThumbnailCacheURL.appendingPathComponent(stamp.thumbnailKey(scope: scope, path: path, pixels: pixels))
             .appendingPathExtension("thumbnail")
     }
 
@@ -2186,7 +2386,8 @@ public actor VaultStore {
         let key = try validatedDraftKey(request.draftKey, id: id)
         let target = directory.appendingPathComponent("\(key).json")
         let draft = Draft(title: request.title, id: id, body: request.body, tags: tags, inheritedTags: inheritedTags.isEmpty ? nil : inheritedTags, baseHash: request.baseHash,
-                          relativePath: request.relativePath, updatedAt: timestamp(), pendingProperties: request.pendingProperties, draftKey: key, revision: UUID().uuidString.lowercased())
+                          relativePath: request.relativePath, updatedAt: timestamp(), pendingProperties: request.pendingProperties, draftKey: key,
+                          revision: UUID().uuidString.lowercased(), captureSource: request.captureSource)
         try coordinateWrite(target, inside: localDataURL) { try encode(draft).write(to: $0, options: .atomic) }
         if request.baseHash == nil && request.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false && request.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (request.pendingProperties ?? []).isEmpty {
             try? removeRecoveredDraft(request, id: id)
@@ -2465,8 +2666,7 @@ public actor VaultStore {
         let target = root.appendingPathComponent(path)
         try validate(target, inside: root)
         try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try coordinateWrite(target, inside: root) { url in
-            guard !self.fm.fileExists(atPath: url.path) else { throw VaultError(code: "FILE_EXISTS", message: "附件文件已存在。") }
+        try await writeNewAttachment(target, inside: root, expectedBinding: expectedBinding) { url in
             try data.write(to: url, options: .atomic)
         }
         return importedAttachment(path: path, notePath: notePath)
@@ -2479,13 +2679,14 @@ public actor VaultStore {
         let target = root.appendingPathComponent(path)
         try validate(target, inside: root)
         try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try coordinateWrite(target, inside: root) { url in
+        try await writeNewAttachment(target, inside: root, expectedBinding: expectedBinding) { url in
             let staging = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).tmp")
             defer { try? self.fm.removeItem(at: staging) }
             try self.fm.createDirectory(at: staging, withIntermediateDirectories: false)
             let names = try self.fm.contentsOfDirectory(atPath: directory.path)
             let originals = ["original.heic", "original.heif"].filter(names.contains)
             for name in ["cover.jpg", "paired.mov", "motion.mp4"] + originals {
+                try Task.checkCancellation()
                 let file = directory.appendingPathComponent(name)
                 guard names.contains(name), try self.fileType(file) == .typeRegular,
                       (try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) > 0 else {
@@ -2496,6 +2697,28 @@ public actor VaultStore {
             try self.fm.moveItem(at: staging, to: url)
         }
         return importedAttachment(path: path + "/cover.jpg", notePath: notePath)
+    }
+
+    private func writeNewAttachment(_ target: URL, inside root: URL, expectedBinding: UUID, _ write: (URL) throws -> Void) async throws {
+        let coordinator = NSFileCoordinator()
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            try requireBinding(expectedBinding)
+            try coordinateWrite(target, inside: root, coordinator: coordinator) { url in
+                try Task.checkCancellation()
+                guard !self.fm.fileExists(atPath: url.path) else { throw VaultError(code: "FILE_EXISTS", message: "附件文件已存在。") }
+                try write(url)
+            }
+        } onCancel: { coordinator.cancel() }
+    }
+
+    /// Roll back a newly created attachment when its picker request was cancelled before inserting the link.
+    public func discardUnattachedImport(_ imported: ImportedAttachment, expectedBinding: UUID) throws {
+        try requireBinding(expectedBinding)
+        let (root, _) = try active()
+        let url = try attachmentURL(imported.relativePath, root: root)
+        let target = Self.isLivePhotoCover(imported.relativePath) ? url.deletingLastPathComponent() : url
+        try coordinateWrite(target, inside: root, options: .forDeleting) { try self.fm.removeItem(at: $0) }
     }
 
     public static func isLivePhotoCover(_ path: String) -> Bool { path.hasSuffix(".livephoto/cover.jpg") }
@@ -2521,7 +2744,7 @@ public actor VaultStore {
 
     private func attachmentDestination(noteID: String?, requestedPath: String?, expectedBinding: UUID) async throws -> (URL, String) {
         try requireBinding(expectedBinding)
-        if let task = sourceIndexTask {
+        if noteID != nil, let task = sourceIndexTask {
             await indexingCheckpoint?("waiting")
             await task.value
             try requireBinding(expectedBinding)
@@ -2676,11 +2899,12 @@ public actor VaultStore {
         return try result.get()
     }
 
-    private func coordinateWrite<T>(_ url: URL, inside root: URL, options: NSFileCoordinator.WritingOptions = .forReplacing, _ body: (URL) throws -> T) throws -> T {
+    private func coordinateWrite<T>(_ url: URL, inside root: URL, options: NSFileCoordinator.WritingOptions = .forReplacing,
+                                    coordinator: NSFileCoordinator = NSFileCoordinator(), _ body: (URL) throws -> T) throws -> T {
         try validate(url, inside: root)
         var coordinationError: NSError?
         var result: Result<T, Error>?
-        NSFileCoordinator().coordinate(writingItemAt: url, options: options, error: &coordinationError) { coordinated in
+        coordinator.coordinate(writingItemAt: url, options: options, error: &coordinationError) { coordinated in
             result = Result { try self.validate(coordinated, inside: root); return try body(coordinated) }
         }
         if let coordinationError { throw coordinationError }

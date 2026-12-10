@@ -184,10 +184,16 @@ test('DNG with no embedded preview renders from the original file', { timeout: 3
     }, Array.from(original));
     await page.getByRole('button', { name: '打开已有笔记库', exact: true }).click();
     const note = page.getByRole('button', { name: '打开 Gradient', exact: true });
-    await page.waitForFunction(() => [...document.images].some(img => img.naturalWidth === 64 && img.naturalHeight === 48));
+    const cover = page.locator('.ui-note-card [data-image-state=loaded] img:not([data-cover-preview])').first();
+    const geometry = await cover.evaluate(img => [img.naturalWidth, img.naturalHeight, img.clientWidth / img.clientHeight]);
+    assert.equal(geometry[0], 64);
+    assert.equal(geometry[1], Math.round(64 / geometry[2]));
     await note.click();
     await page.getByRole('button', { name: '查看大图', exact: true }).click();
-    await page.waitForFunction(() => document.querySelector('[role="dialog"] img')?.naturalWidth === 64);
+    await page.waitForFunction(() => {
+      const img = document.querySelector('[role="dialog"] img');
+      return img?.naturalWidth === 64 && img.naturalHeight === 48;
+    });
     const saved = await page.evaluate(async () => {
       const assets = await (await navigator.storage.getDirectory()).getDirectoryHandle('assets');
       const file = await (await assets.getFileHandle('gradient.DNG')).getFile();
@@ -614,6 +620,403 @@ async function serveLinkedNote(page, authentication = Promise.resolve(), saveNot
 }
 
 for (const engine of [chromium, webkit]) {
+  test(`responsive local covers select a card-sized resource in ${engine.name()}`, { timeout: 90_000 }, async () => {
+    const browser = await engine.launch();
+    try {
+      for (const [width, dpr, portrait] of [[390, 1, false], [390, 2, true], [1200, 2, false]]) {
+        const page = await browser.newPage({ viewport: { width, height: 900 }, deviceScaleFactor: dpr });
+        const { note } = await serveLinkedNote(page);
+        note.body = '![](./assets/cover.jpg)';
+        const originals = [];
+        page.on('request', request => { if (request.url().endsWith('/api/assets/assets/cover.jpg')) originals.push(request.url()); });
+        await page.route('**/api/cover-images/dimensions/assets/cover.jpg', route => route.fulfill({ json: portrait ? { width: 1500, height: 3000 } : { width: 3000, height: 1500 } }));
+        await page.route(/\/api\/cover-images\/\d+x\d+\/assets\/cover.jpg$/, route => route.fulfill({
+          path: fileURLToPath(new URL('../tests/fixtures/images/sample.livephoto/cover.jpg', import.meta.url)), contentType: 'image/jpeg',
+        }));
+        await page.goto(baseURL + '/#/notes');
+        const image = page.locator('.ui-note-card [data-image-state=loaded] img:not([data-cover-preview])').first();
+        await image.evaluate(img => Object.assign(img.parentElement.style, { width: '299px', height: '299px' }));
+        const expected = dpr === 2 ? '640x640' : '320x320';
+        await page.waitForFunction(size => document.querySelector('.ui-note-card img[srcset]')?.currentSrc.includes('/' + size + '/'), expected);
+        const selection = await image.evaluate(img => ({
+          slot: img.getBoundingClientRect().width, sizes: parseFloat(img.sizes), url: new URL(img.currentSrc).pathname,
+        }));
+        assert.ok(Math.abs(selection.slot - selection.sizes) <= 1);
+        const edge = [320, 640, 960, 1280, 1920].find(size => size >= selection.sizes * dpr) ?? 1920;
+        assert.equal(selection.url, `/api/cover-images/${edge}x${edge}/assets/cover.jpg`);
+        if (width === 390 && dpr === 1) {
+          await image.evaluate(img => { Object.assign(img.parentElement.style, { width: '299px', height: '149.5px' }); });
+          await page.waitForFunction(() => document.querySelector('.ui-note-card img[srcset]')?.currentSrc.includes('/320x160/'));
+        }
+        assert.equal(originals.length, 0);
+        await page.close();
+      }
+    } finally { await browser.close(); }
+  });
+}
+
+test('local body images reserve the full composition, select each column independently and wait for far images', async () => {
+  const browser = await chromium.launch();
+  const hold = Promise.withResolvers();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 1000 }, deviceScaleFactor: 2 });
+    const { note, url } = await serveLinkedNote(page);
+    note.body = ['![single](./single.png)', '<figure data-image-columns="30,70"><img src="./left.png" alt="left"><img src="./right.png" alt="right"></figure>',
+      ...Array.from({ length: 50 }, (_, i) => 'Paragraph ' + i), '![far](./far.png)'].join('\n\n');
+    const requests = [];
+    page.on('request', req => requests.push(new URL(req.url()).pathname));
+    await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
+      const style = document.createElement('style');
+      style.textContent = '.ui-note-markdown:not([data-compact]){width:616px;max-width:100%}';
+      document.head.append(style);
+    }));
+    const pixel = await page.evaluate(() => {
+      const c = document.createElement('canvas'); c.width = 4; c.height = 3;
+      return c.toDataURL().split(',')[1];
+    });
+    await page.route('**/api/cover-images/body-info/*', r => r.fulfill({ json: { width: 2400, height: 1800, maxWidth: 1920 } }));
+    await page.route(/\/api\/cover-images\/body-\d+\//, async r => {
+      if (r.request().url().endsWith('/single.png')) await hold.promise;
+      await r.fulfill({ contentType: 'image/png', body: Buffer.from(pixel, 'base64') });
+    });
+    await page.goto(url);
+    const body = page.locator('.ui-note-markdown:not([data-compact])').filter({ has: page.locator('img[alt=single]') }).last();
+    const single = body.locator('img[alt=single][srcset]');
+    const reserved = await single.boundingBox();
+    assert.equal(reserved.width, 600);
+    assert.equal(reserved.height, 450);
+    hold.resolve();
+    await body.locator('[data-image-state=loaded] img[alt=single]').waitFor();
+    assert.deepEqual(await single.boundingBox(), reserved);
+    for (const [alt, width] of [['single', 1280], ['left', 640], ['right', 960]]) {
+      const image = body.locator('img[alt=' + alt + ']');
+      assert.ok((await image.evaluate(img => img.currentSrc)).includes('/body-' + width + '/'));
+    }
+    assert.ok(!requests.some(path => path.includes('body-') && path.endsWith('/far.png')));
+    await body.locator('img[alt=far]').scrollIntoViewIfNeeded();
+    await body.locator('[data-image-state=loaded] img[alt=far]').waitFor();
+    assert.ok(!requests.some(path => path.startsWith('/api/assets/')));
+  } finally { hold.resolve(); await browser.close(); }
+});
+
+for (const engine of [chromium, webkit]) {
+  test(`viewer keeps the body photo through zoom, failed upgrades and close in ${engine.name()}`, { timeout: 45_000 }, async () => {
+    const browser = await engine.launch();
+    const hold = Promise.withResolvers();
+    try {
+      const page = await browser.newPage({viewport: {width: 1280, height: 1000}, deviceScaleFactor: 2});
+      const {note, url} = await serveLinkedNote(page);
+      note.body = '![Photo](./photo.jpg)';
+      await page.route('**/api/cover-images/body-info/photo.jpg', r => r.fulfill({json:{width:4200,height:2800,maxWidth:1920,version:1}}));
+      await page.route('**/api/cover-images/viewer-version/photo.jpg', r => r.fulfill({json:1}));
+      const files = await page.evaluate(() => [1920, 4200].map(width => {
+        const canvas = document.createElement('canvas');
+        canvas.width = width; canvas.height = width * 2 / 3;
+        return canvas.toDataURL('image/jpeg').split(',')[1];
+      }));
+      await page.route(/\/api\/cover-images\/body-\d+\/photo.jpg/, r => r.fulfill({contentType:'image/jpeg',body:Buffer.from(files[0], 'base64')}));
+      let attempts = 0;
+      await page.route('**/api/cover-images/viewer-original/photo.jpg*', async r => {
+        attempts++;
+        if (attempts === 1) return r.fulfill({status:404});
+        if (attempts === 2) await hold.promise;
+        await r.fulfill({contentType:'image/jpeg',body:Buffer.from(files[1], 'base64')});
+      });
+      await page.goto(url);
+      const body = page.locator('.rich-image [data-image-state=loaded] img');
+      const initial = await body.evaluate(i => i.currentSrc);
+      const open = page.getByRole('button',{name:'查看大图 Photo'});
+      const photo = page.getByRole('dialog').locator('img');
+      await open.click();
+      assert.equal(await photo.evaluate(i => i.currentSrc),initial);
+      await page.waitForTimeout(200);
+      assert.equal(attempts,0);
+      const zoom = page.getByRole('button',{name:'放大图片'});
+      await zoom.click();
+      const retry = page.getByRole('button',{name:'重试高清图'});
+      await retry.waitFor();
+      assert.equal(await photo.evaluate(i=>i.currentSrc),initial);
+      await retry.click();
+      await page.waitForRequest('**/api/cover-images/viewer-original/photo.jpg*');
+      await page.keyboard.press('Escape');
+      await photo.waitFor({state:'detached'});
+      hold.resolve();
+      assert.equal(await body.evaluate(i=>i.currentSrc),initial);
+      await open.click();
+      await zoom.click();
+      await zoom.click();
+      await page.waitForFunction(()=>document.querySelector('[role=dialog] img')?.naturalWidth===4200);
+      assert.ok(attempts >= 2 && attempts <= 3, 'A completed response can be reused on reopen');
+      await page.getByRole('button',{name:'重置图片缩放'}).click();
+      assert.equal(await photo.evaluate(i=>i.naturalWidth),4200);
+      await page.keyboard.press('Escape');
+      assert.equal(await body.evaluate(i=>i.currentSrc),initial);
+    } finally { hold.resolve(); await browser.close(); }
+  });
+}
+
+test('responsive folder covers and proportional body images reuse separate thumbnails', { timeout: 90_000 }, async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const [dpr, portrait] of [[1, false], [2, false], [2, true]]) {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: dpr });
+      let page = await context.newPage();
+      await context.addInitScript(() => {
+        window.showDirectoryPicker = () => navigator.storage.getDirectory();
+        window.coverReads = 0;
+        window.coverDecodes = 0;
+        const decode = window.createImageBitmap;
+        window.createImageBitmap = (...args) => { window.coverDecodes++; return decode(...args); };
+        // Exercise two different originals with exactly the same metadata.
+        Object.defineProperty(File.prototype, 'lastModified', { get: () => 1700000000000 });
+        const read = File.prototype.arrayBuffer;
+        File.prototype.arrayBuffer = function () {
+          if (this.name === 'Cover.jpg') window.coverReads++;
+          return read.call(this);
+        };
+      });
+      await page.goto(baseURL);
+      await page.addStyleTag({ content: '.ui-note-card-cover { width: 299px; height: 299px; }' });
+      await page.evaluate(async portrait => {
+        const root = await navigator.storage.getDirectory();
+        const canvas = document.createElement('canvas');
+        canvas.width = portrait ? 1500 : 3000;
+        canvas.height = portrait ? 3000 : 1500;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = 'red';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = 'lime';
+        ctx.fillRect((canvas.width - 1500) / 2, (canvas.height - 1500) / 2, 1500, 1500);
+        const jpg = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg'));
+        for (const [name, data] of [['Cover.jpg', jpg], ['Responsive.md', '![](./Cover.jpg)']]) {
+          const file = await (await root.getFileHandle(name, { create: true })).createWritable();
+          await file.write(data);
+          await file.close();
+        }
+      }, portrait);
+      await page.getByRole('button', { name: '打开已有笔记库', exact: true }).click();
+      const loadedCover = () => page.locator('.ui-note-card [data-image-state=loaded] img:not([data-cover-preview])').first();
+      let image = loadedCover();
+      const first = await image.evaluate(img => {
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        return { slot: img.getBoundingClientRect().width, pixels: img.naturalWidth, height: img.naturalHeight,
+          corner: [...ctx.getImageData(4, 4, 1, 1).data], reads: window.coverReads };
+      });
+      assert.equal(first.slot, 299);
+      assert.equal(first.height, first.pixels);
+      assert.ok(first.corner[1] > 225 && first.corner[0] < 25, 'The red margins should be outside the crop');
+      assert.equal(first.pixels, [320, 640, 960, 1280, 1920].find(edge => edge >= first.slot * dpr));
+      assert.equal(first.reads, 1);
+      await page.evaluate(() => { location.hash = '/settings'; });
+      await image.waitFor({ state: 'detached' });
+      await page.evaluate(() => { location.hash = '/notes'; });
+      assert.equal(await image.evaluate(img => img.naturalWidth), first.pixels);
+      assert.equal(await page.evaluate(() => window.coverReads), first.reads);
+      const direct = img => !img.previousElementSibling.hasAttribute('src') && getComputedStyle(img).transitionDuration === '0s';
+      assert.ok(await image.evaluate(direct), 'A memory hit renders without a preview or fade');
+      // A new document loses all JS state and restores the folder with a new binding.
+      if (portrait) {
+        await page.close();
+        page = await context.newPage();
+        await page.goto(baseURL + '/#/notes');
+        image = loadedCover();
+      } else {
+        await page.reload();
+      }
+      await page.addStyleTag({ content: '.ui-note-card-cover { width: 299px; height: 299px; }' });
+      assert.equal(await image.evaluate(img => img.naturalWidth), first.pixels);
+      assert.equal(await page.evaluate(() => window.coverDecodes), 0);
+      assert.ok(await image.evaluate(direct), 'A verified IndexedDB hit renders without a preview or fade');
+      if (dpr === 1) {
+        await image.evaluate(img => { Object.assign(img.parentElement.style, { width: '299px', height: '149.5px' }); });
+        await page.waitForFunction(() => document.querySelector('.ui-note-card img:not([data-cover-preview])')?.naturalHeight === 160);
+      }
+      await page.getByRole('button', { name: '打开 Responsive', exact: true }).click();
+      const body = page.locator('.rich-image [data-image-state=loaded] img');
+      const geometry = await body.evaluate(img => {
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.drawImage(img, 0, 0, 100, 100);
+        return { width: img.naturalWidth, height: img.naturalHeight, slot: img.getBoundingClientRect().width,
+          corner: [...ctx.getImageData(2, 2, 1, 1).data] };
+      });
+      assert.equal(geometry.width, [320, 640, 960, 1280, 1920].find(w => w >= geometry.slot * dpr));
+      assert.equal(geometry.height, geometry.width * (portrait ? 2 : 0.5));
+      assert.ok(geometry.corner[0] > 225 && geometry.corner[1] < 25, 'Body keeps the margins of the full composition');
+      await page.reload();
+      assert.equal(await body.evaluate(img => img.naturalWidth), geometry.width);
+      assert.equal(await page.evaluate(() => window.coverDecodes), 0, 'Disk hit must skip regeneration');
+      const beforeViewer = await page.evaluate(() => [window.coverReads, window.coverDecodes]);
+      const borrowed = await body.evaluate(img => img.currentSrc);
+      await page.getByRole('button', {name:'查看大图',exact:true}).click();
+      const dialogPhoto = page.getByRole('dialog').locator('img');
+      assert.equal(await dialogPhoto.evaluate(img => img.currentSrc), borrowed);
+      await page.waitForTimeout(225);
+      assert.deepEqual(await page.evaluate(() => [window.coverReads, window.coverDecodes]), beforeViewer);
+      await page.keyboard.press('Escape');
+      await dialogPhoto.waitFor({state:'detached'});
+      await body.evaluate(img => img.decode());
+      if (dpr === 2 && portrait) {
+        await page.evaluate(async () => {
+          const root = await navigator.storage.getDirectory();
+          const handle = await root.getFileHandle('Cover.jpg');
+          const size = (await handle.getFile()).size;
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = 800;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = 'blue';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          const jpg = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg'));
+          const writer = await handle.createWritable();
+          await writer.write(new Blob([jpg, new Uint8Array(size - jpg.size)]));
+          await writer.close();
+          location.hash = '/notes';
+        });
+        await page.reload();
+        await page.addStyleTag({ content: '.ui-note-card-cover { width: 299px; height: 299px; }' });
+        const pixel = await image.evaluate(img => {
+          const ctx = document.createElement('canvas').getContext('2d');
+          ctx.drawImage(img, 0, 0);
+          return [...ctx.getImageData(4, 4, 1, 1).data];
+        });
+        assert.ok(pixel[2] > 225 && pixel[1] < 25, 'Replaced attachment must use the new blue crop');
+        assert.ok(await page.evaluate(() => window.coverDecodes > 0));
+      }
+      await context.close();
+    }
+  } finally { await browser.close(); }
+});
+
+test('folder viewer shares upgrades, releases late results and drops a replaced attachment', {timeout: 45_000}, async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:1280,height:1000}});
+    await page.addInitScript(() => {
+      window.showDirectoryPicker = () => navigator.storage.getDirectory();
+      window.zoomEncodes = [];
+      const encode = HTMLCanvasElement.prototype.toBlob;
+      HTMLCanvasElement.prototype.toBlob = function(callback, ...args) {
+        if (window.holdZoom && this.width >= 960) {
+          window.zoomEncodes.push(this.width);
+          return encode.call(this, blob => { window.finishZoom = () => callback(blob); }, ...args);
+        }
+        return encode.call(this, callback, ...args);
+      };
+      const css = document.createElement('style');
+      css.textContent = '.rich-image .ui-note-image {max-width:250px!important}';
+      document.addEventListener('DOMContentLoaded', () => document.head.append(css));
+    });
+    await page.goto(baseURL + '/#/notes');
+    await page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory(), canvas = document.createElement('canvas');
+      canvas.width = 3600; canvas.height = 2400;
+      const ctx = canvas.getContext('2d');
+      const photo = await root.getFileHandle('Photo.jpg',{create:true});
+      async function writePhoto(color) {
+        ctx.fillStyle=color; ctx.fillRect(0,0,canvas.width,canvas.height);
+        const w=await photo.createWritable(); await w.write(await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg'))); await w.close();
+      }
+      await writePhoto('green'); window.replaceZoomPhoto=()=>writePhoto('blue');
+      const w=await(await root.getFileHandle('Zoom.md',{create:true})).createWritable();
+      await w.write('![Photo](./Photo.jpg)'); await w.close();
+    });
+    await page.getByRole('button',{name:'打开已有笔记库',exact:true}).click();
+    await page.getByRole('button',{name:'打开 Zoom',exact:true}).click();
+    const body=page.locator('.rich-image [data-image-state=loaded] img');
+    const seed=await body.evaluate(img=>{window.holdZoom=true;return img.currentSrc});
+    const open=page.getByRole('button',{name:'查看大图 Photo'}), popup=page.locator('[role=dialog] .note-zoom-image');
+    await open.click();
+    assert.equal(await popup.evaluate(img=>img.src),seed);
+    await page.waitForFunction(()=>!!window.finishZoom);
+    await page.keyboard.press('Escape'); await popup.waitFor({state:'detached'});
+    await page.evaluate(()=>{window.holdZoom=false;window.finishZoom()});
+    await body.evaluate(img=>img.decode());
+    await open.click();
+    await page.waitForFunction(()=>document.querySelector('[role=dialog] .note-zoom-image')?.naturalWidth===960);
+    assert.equal(await page.evaluate(()=>window.zoomEncodes.length),1);
+    const z=page.getByRole('button',{name:'放大图片'});
+    await z.evaluate(btn=>{btn.click();btn.click()});
+    await page.waitForFunction(()=>document.querySelector('[role=dialog] .note-zoom-image')?.naturalWidth>960);
+    await page.evaluate(async()=>{await window.replaceZoomPhoto();window.dispatchEvent(new Event('focus'))});
+    await page.getByRole('alert').filter({hasText:'图片或笔记库授权已变更'}).waitFor();
+    assert.equal(await popup.count(),0);
+    await page.keyboard.press('Escape');
+  } finally {await browser.close();}
+});
+
+test('two visible folder cards sharing a RAW reuse its verification, RAW decode and crop', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
+    await page.addInitScript(() => {
+      window.showDirectoryPicker = () => navigator.storage.getDirectory();
+      window.counts = { reads: 0, raw: 0, crops: 0 };
+      const read = File.prototype.arrayBuffer;
+      File.prototype.arrayBuffer = function () {
+        if (this.name === 'Shared.dng') window.counts.reads++;
+        return read.call(this);
+      };
+      const send = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (...args) {
+        if (args[0]?.file?.name === 'Shared.dng') window.counts.raw++;
+        return send.apply(this, args);
+      };
+      const decode = window.createImageBitmap;
+      window.createImageBitmap = (...args) => { window.counts.crops++; return decode(...args); };
+    });
+    await page.goto(baseURL + '/#/notes');
+    const raw = await readFile(new URL('../tests/fixtures/images/gradient.dng', import.meta.url));
+    await page.evaluate(async bytes => {
+      const root = await navigator.storage.getDirectory();
+      for (const [name, body] of [['Shared.dng', new Uint8Array(bytes)], ['One.md', '![](./Shared.dng)'], ['Two.md', '![](./Shared.dng)']]) {
+        const writer = await (await root.getFileHandle(name, { create: true })).createWritable();
+        await writer.write(body);
+        await writer.close();
+      }
+    }, Array.from(raw));
+    await page.getByRole('button', { name: '打开已有笔记库', exact: true }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.ui-note-card-cover[data-image-state="loaded"]').length === 2);
+    assert.deepEqual(await page.evaluate(() => window.counts), { reads: 1, raw: 1, crops: 1 });
+  } finally { await browser.close(); }
+});
+
+test('an over-budget folder cover skips pixel decoding and can retry after the file changes', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.addInitScript(() => {
+      window.showDirectoryPicker = () => navigator.storage.getDirectory();
+      window.decodeCount = 0;
+      const decode = window.createImageBitmap;
+      window.createImageBitmap = (...args) => { window.decodeCount++; return decode(...args); };
+    });
+    await page.goto(baseURL + '/#/notes');
+    const large = await readFile(new URL('../tests/fixtures/images/large-monochrome.png', import.meta.url));
+    await page.evaluate(async bytes => {
+      const root = await navigator.storage.getDirectory();
+      const canvas = document.createElement('canvas');
+      const normal = await new Promise(resolve => canvas.toBlob(resolve));
+      const handle = await root.getFileHandle('Large.png', {create:true});
+      const write = async data => { const w = await handle.createWritable(); await w.write(data); await w.close(); };
+      await write(new Uint8Array(bytes));
+      window.replaceLarge = () => write(normal);
+      const note = await (await root.getFileHandle('Large.md', {create:true})).createWritable();
+      await note.write('![](./Large.png)'); await note.close();
+    }, Array.from(large));
+    await page.getByRole('button', {name:'打开已有笔记库', exact:true}).click();
+    const retry = page.getByRole('button', {name:'重试加载封面'});
+    await retry.waitFor();
+    assert.equal(await page.evaluate(() => window.decodeCount), 0);
+    assert.equal(await page.locator('.ui-note-card-cover img[src]').count(), 0);
+    await page.evaluate(() => window.replaceLarge());
+    await retry.click();
+    await page.locator('.ui-note-card-cover[data-image-state="loaded"]').waitFor();
+    assert.equal(await page.evaluate(() => window.decodeCount), 1);
+  } finally { await browser.close(); }
+});
+
+for (const engine of [chromium, webkit]) {
   test(`opening an image note from the list leaves its blocks unselected in ${engine.name()}`, {timeout: 30_000}, async () => {
     const browser = await engine.launch();
     try {
@@ -622,13 +1025,14 @@ for (const engine of [chromium, webkit]) {
         const page = await browser.newPage({viewport: {width, height: 950}});
         const {note, operations} = await serveLinkedNote(page, undefined, () => assert.fail('Opening a note must not save it'));
         note.body = body;
-        await page.route('**/api/assets/assets/cover.jpg', route => route.fulfill({
+        await page.route('**/api/cover-images/body-info/assets/cover.jpg', route => route.fulfill({json:{width:320,height:180,maxWidth:320}}));
+        await page.route('**/api/cover-images/body-320/assets/cover.jpg', route => route.fulfill({
           path: fileURLToPath(new URL('../tests/fixtures/images/sample.livephoto/cover.jpg', import.meta.url)),
           contentType: 'image/jpeg',
         }));
         await page.goto(baseURL + '/#/notes');
         await page.getByRole('button', {name: '打开 ' + note.title, exact: true}).click();
-        const photo = page.locator('.rich-image img');
+        const photo = page.locator('.rich-image img[src]');
         await photo.evaluate(img => img.decode());
         const editor = page.getByRole('textbox', {name:'笔记内容'});
         assert.equal(await editor.locator('.ProseMirror-selectednode').count(), 0, `Unexpected block selection at ${width}px in ${body}`);
@@ -660,12 +1064,13 @@ for (const engine of [chromium, webkit]) {
         return {ok: true, data: saved};
       });
       note.body = '![](./assets/sample.livephoto/cover.jpg)';
-      await page.route('**/api/assets/assets/sample.livephoto/cover.jpg', route => route.fulfill({
+      await page.route('**/api/cover-images/body-info/assets/sample.livephoto/cover.jpg', route => route.fulfill({json:{width:320,height:180,maxWidth:320}}));
+      await page.route('**/api/cover-images/body-320/assets/sample.livephoto/cover.jpg', route => route.fulfill({
         path: fileURLToPath(new URL('../tests/fixtures/images/sample.livephoto/cover.jpg', import.meta.url)),
         contentType: 'image/jpeg',
       }));
       await page.goto(url);
-      const image = page.locator('.rich-image img');
+      const image = page.locator('.rich-image img[src]');
       await image.evaluate(img => img.decode());
       const cover = await image.elementHandle();
       const title = page.getByRole('textbox', {name: '页面标题'});

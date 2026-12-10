@@ -1351,7 +1351,7 @@ private struct NativeFloatingCaptureOverlay: View {
         ZStack {
             if let panel = surface ?? retained {
                 Rectangle()
-                    .fill(.ultraThinMaterial)
+                    .fill(.regularMaterial)
                     .environment(\.colorScheme, .light)
                     .ignoresSafeArea()
                     .opacity(fading ? 0 : 1)

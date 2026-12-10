@@ -1,3 +1,5 @@
+import struct Markdown.Document
+import struct Markdown.Paragraph
 import MemoCardCore
 import PhotosUI
 import SwiftUI
@@ -9,6 +11,24 @@ private struct PickedPhoto: Transferable {
         FileRepresentation(importedContentType: .image) { file in
             PickedPhoto(bytes: try Data(contentsOf: file.file, options: .alwaysMapped))
         }
+    }
+}
+
+@MainActor @Observable
+final class PendingCapturePhoto: Identifiable {
+    let id = UUID()
+    let item: PhotosPickerItem
+    var thumbnail: UIImage?
+    @ObservationIgnored fileprivate var cancelImport: (() -> Void)?
+
+    init(_ item: PhotosPickerItem) { self.item = item }
+
+    fileprivate func read() async throws -> PickedPhoto? {
+        guard let photo = try await item.loadTransferable(type: PickedPhoto.self) else { return nil }
+        if let image = await NativeAssetImage.thumbnail(from: photo.bytes, maxPixels: 240) {
+            thumbnail = UIImage(cgImage: image)
+        }
+        return photo
     }
 }
 
@@ -40,8 +60,15 @@ final class IOSEditSession: Identifiable {
     var title: String { didSet { if oldValue != title { changed() } } }
     var body: String { didSet { if oldValue != body && !applyingTagEdit { changed() } } }
     var inheritedTags: [String] = [] { didSet { if oldValue != inheritedTags { changed() } } }
-    struct Attachment: Codable, Equatable { let path, markdown: String }
+    struct Attachment: Codable, Equatable {
+        let path, markdown: String
+        var thumbnail: UIImage?
+        enum CodingKeys: String, CodingKey { case path, markdown }
+    }
     var attachments: [Attachment] = [] { didSet { if oldValue != attachments { changed() } } }
+    var pendingPhotos: ArraySlice<PendingCapturePhoto> = []
+    var photoImportTask: Task<Bool, Never>?
+    var isImportingPhotos: Bool { photoImportTask != nil }
     var hash: String?
     let openedHash: String?
     var hasLocalEdits: Bool { dirty || version != 0 || hash != openedHash }
@@ -50,6 +77,7 @@ final class IOSEditSession: Identifiable {
     }
     var failure: String?
     var autoCommit: Bool
+    private var usesCaptureTitle: Bool
     private var dirty = false
     private var version = 0
     private var protectedVersion = -1
@@ -102,12 +130,14 @@ final class IOSEditSession: Identifiable {
         let id = note?.id ?? draft?["id"] as? String ?? UUID().uuidString.lowercased()
         self.id = id
         draftKey = (resumingCapture ? draft?["draftKey"] as? String : nil) ?? UUID().uuidString.lowercased() + ":" + id
-        title = draft?["title"] as? String ?? note?.title ?? ""
-        body = draft?["body"] as? String ?? note?.body ?? ""
+        title = resumingCapture ? "" : draft?["title"] as? String ?? note?.title ?? ""
+        let captureSource = resumingCapture ? draft?["captureSource"] as? String : nil
+        body = captureSource ?? draft?["body"] as? String ?? note?.body ?? ""
         path = draft?["relativePath"] as? String ?? note?.relativePath
         openedHash = draft?["baseHash"] as? String ?? note?.contentHash
         hash = openedHash
         self.autoCommit = autoCommit
+        usesCaptureTitle = !autoCommit
         if let draft {
             inheritedTags = draft["inheritedTags"] as? [String] ?? []
             pendingProperties = draft["pendingProperties"] as? [[String: Any]] ?? []
@@ -125,7 +155,7 @@ final class IOSEditSession: Identifiable {
                 }
             }
             dirty = true
-            protectedVersion = resumingCapture ? version : -1
+            protectedVersion = captureSource != nil ? version : -1
         }
         if autoCommit {
             document.load(body, parsed: prepared?.body)
@@ -136,7 +166,44 @@ final class IOSEditSession: Identifiable {
         }
     }
     private var markdown: String {
-        ([body] + attachments.map(\.markdown)).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        markdown(with: body)
+    }
+    private func markdown(with text: String) -> String {
+        ([text] + attachments.map(\.markdown)).filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+    private var contentForSaving: (title: String, body: String) {
+        guard usesCaptureTitle, title.isEmpty else { return (title, body) }
+        let source = body as NSString
+        var remainingTags = editableInlineTags(in: body).filter { $0.name != nil }[...]
+        // Leave structural Markdown intact when deriving a title from the first text paragraph.
+        var paragraphLines = IndexSet()
+        for case let paragraph as Paragraph in Document(parsing: body).children {
+            if let range = paragraph.range {
+                paragraphLines.insert(integersIn: range.lowerBound.line...range.upperBound.line)
+            }
+        }
+        for (index, line) in body.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
+            let range = NSRange(line.startIndex..<line.endIndex, in: body)
+            let tags = remainingTags.prefix { $0.range.location < NSMaxRange(range) }
+            remainingTags = remainingTags.dropFirst(tags.count)
+            guard paragraphLines.contains(index + 1) else { continue }
+            if line.contains("![") || line.localizedCaseInsensitiveContains("<img"),
+               ReadingBlock.parse(String(line)).contains(where: { !$0.images.isEmpty }) { continue }
+            let text = NSMutableString(string: String(line))
+            for tag in tags.reversed() {
+                text.deleteCharacters(in: NSRange(location: tag.range.location - range.location, length: tag.range.length))
+            }
+            let heading = (text as String).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            guard !heading.isEmpty else { continue }
+            if !tags.isEmpty {
+                let labels = tags.map { source.substring(with: $0.range) }.joined(separator: " ")
+                return (heading, source.replacingCharacters(in: range, with: labels))
+            }
+            let before = body[..<line.startIndex], after = body[line.endIndex...]
+            if before.allSatisfy(\.isWhitespace) { return (heading, String(after.drop(while: \.isNewline))) }
+            return (heading, String(before + after.dropFirst()))
+        }
+        return (title, body)
     }
     func prepareLeadingImage() async {
         guard imageLed, let path else { return }
@@ -174,7 +241,7 @@ final class IOSEditSession: Identifiable {
     }
     var captureTags: [String] { inlineTags(body) }
     var canRecord: Bool {
-        !attachments.isEmpty || !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !isImportingPhotos && (!attachments.isEmpty || !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
     private var applyingTagEdit = false
     func acceptTagEdit(_ note: IOSNote, previousHash: String) {
@@ -200,10 +267,13 @@ final class IOSEditSession: Identifiable {
         autoCommit = false
         try await protect()
     }
-    func integrateAttachments() {
-        guard !attachments.isEmpty else { return }
-        body = markdown
+    func continueCaptureAsPage() {
+        let content = contentForSaving
+        title = content.title
+        body = markdown(with: content.body)
         attachments = []
+        usesCaptureTitle = false
+        autoCommit = true
     }
     func changed() {
         dirty = true
@@ -240,8 +310,9 @@ final class IOSEditSession: Identifiable {
     }
     private func write(commit: Bool) async throws {
         let before = version
+        let content = contentForSaving
         var request: [String: Any] = [
-            "id": id, "title": title, "body": markdown, "tags": [] as [String], "draftKey": draftKey,
+            "id": id, "title": content.title, "body": markdown(with: content.body), "tags": [] as [String], "draftKey": draftKey,
             "inheritedTags": hash == nil ? inheritedTags : [],
         ]
         request["baseHash"] = hash
@@ -257,7 +328,9 @@ final class IOSEditSession: Identifiable {
             return
         }
         if protectedVersion != before {
-            _ = try await vault.object("saveDraft", request)
+            var draft = request
+            if content.body != body { draft["captureSource"] = markdown }
+            _ = try await vault.object("saveDraft", draft)
             if !autoCommit {
                 let storageKey = "ios.capture.images." + draftKey
                 if attachments.isEmpty {
@@ -294,24 +367,54 @@ final class IOSEditSession: Identifiable {
         protectedVersion = -1
         dirty = version != before
     }
-    func importPhoto(_ item: PhotosPickerItem) async throws -> VaultStore.ImportedAttachment {
+    func importPhoto(_ item: PhotosPickerItem, preview: PendingCapturePhoto? = nil) async throws -> VaultStore.ImportedAttachment {
+        // A new quick capture uses the vault's default note directory. There is no saved note to locate.
+        let noteID = preview != nil && path == nil && hash == nil ? nil : id
+        async let capturePhoto = preview?.read()
         if let live = try await item.loadTransferable(type: PHLivePhoto.self) {
+            try Task.checkCancellation()
             let directory = try await IOSLivePhotoImport.prepare(live)
             defer { try? FileManager.default.removeItem(at: directory) }
-            return try await vault.core.importLivePhoto(from: directory, noteID: id, requestedPath: path, expectedBinding: vault.binding)
+            try Task.checkCancellation()
+            return try await vault.core.importLivePhoto(from: directory, noteID: noteID, requestedPath: path, expectedBinding: vault.binding)
         }
-        guard let photo = try await item.loadTransferable(type: PickedPhoto.self) else {
+        let still = preview == nil ? try await item.loadTransferable(type: PickedPhoto.self) : try await capturePhoto
+        try Task.checkCancellation()
+        guard let photo = still else {
             throw VaultError(code: "INVALID_ATTACHMENT", message: "未能从相册读取这张图片，请重新选择。")
         }
-        return try await vault.core.importAttachment(photo.bytes, noteID: id, requestedPath: path, expectedBinding: vault.binding)
+        return try await vault.core.importAttachment(photo.bytes, noteID: noteID, requestedPath: path, expectedBinding: vault.binding)
     }
-    func attach(_ item: PhotosPickerItem) async throws {
-        let imported = try await importPhoto(item)
-        let link = imported.markdownPath
-        if autoCommit {
-            body += (body.isEmpty ? "" : "\n\n") + "![](" + link + ")"
-        } else {
-            attachments.append(Attachment(path: imported.relativePath, markdown: "![](" + link + ")"))
+    func cancelPhoto(_ photo: PendingCapturePhoto) {
+        pendingPhotos.removeAll { $0 === photo }
+        photo.cancelImport?()
+        photo.cancelImport = nil
+    }
+
+    fileprivate func attach(_ photo: PendingCapturePhoto) async throws {
+        // Photos can finish a transfer after cancellation. Release the queue as soon as the user removes its tile.
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+            let task = Task { @MainActor in
+                do {
+                    try Task.checkCancellation()
+                    let imported = try await importPhoto(photo.item, preview: photo)
+                    if Task.isCancelled {
+                        do { try await vault.core.discardUnattachedImport(imported, expectedBinding: vault.binding) }
+                        catch { failure = error.localizedDescription }
+                        return
+                    }
+                    attachments.append(Attachment(path: imported.relativePath, markdown: "![](" + imported.markdownPath + ")", thumbnail: photo.thumbnail))
+                    done.resume()
+                } catch {
+                    if !Task.isCancelled { done.resume(throwing: error) }
+                }
+                photo.cancelImport = nil
+                pendingPhotos.removeAll { $0 === photo }
+            }
+            photo.cancelImport = {
+                task.cancel()
+                done.resume()
+            }
         }
     }
 }
@@ -323,23 +426,32 @@ func recoverySource(_ draft: [String: Any]) -> [String: Any] {
 
 private extension NativeHost {
     func importPhotos(_ items: [PhotosPickerItem], into session: IOSEditSession) {
-        guard !items.isEmpty, !busy else { return }
-        busy = true
-        render()
-        run {
+        guard !items.isEmpty, !busy, capture === session, vault === session.vault else { return }
+        session.pendingPhotos.append(contentsOf: items.map(PendingCapturePhoto.init))
+        guard !session.isImportingPhotos else { return }
+        session.photoImportTask = Task { @MainActor in
             defer {
-                self.busy = false
+                session.pendingPhotos = []
+                session.photoImportTask = nil
                 self.render()
             }
             var errors: [String] = []
-            for (index, item) in items.enumerated() {
-                guard self.vault === session.vault else { return }
-                do { try await session.attach(item) }
-                catch { errors.append("第 \(index + 1) 张：\(error.localizedDescription)") }
-            }
-            try await session.protect()
+            var index = 0
+            repeat {
+                while let photo = session.pendingPhotos.first {
+                    guard self.vault === session.vault, self.capture === session else { return false }
+                    index += 1
+                    do { try await session.attach(photo) }
+                    catch { errors.append("第 \(index) 张：\(error.localizedDescription)") }
+                    self.render()
+                }
+                do { try await session.protect() }
+                catch { errors.append(error.localizedDescription) }
+            } while !session.pendingPhotos.isEmpty
             if !errors.isEmpty { self.problem = errors.joined(separator: "\n") }
+            return errors.isEmpty
         }
+        render()
     }
 }
 
@@ -766,7 +878,7 @@ private struct IOSEditorContent: View {
         return ScrollViewReader { proxy in
             ScrollView {
                 IOSBlockEditor(host: host, session: session, document: document,
-                               tableScrollInset: tableScrollInset, selection: $selection) { imageAboveTitle in
+                               tableScrollInset: tableScrollInset, editingContent: editingContent, selection: $selection) { imageAboveTitle in
                     header(imageAboveTitle: imageAboveTitle, appearance: appearance)
                 }
                 .environment(\.iosAppearance, appearance)

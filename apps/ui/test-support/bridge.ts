@@ -7,6 +7,7 @@ export { errorMessage } from "../src/error-messages";
 type RequestHandler = (operation: string, params: Record<string, unknown>) => unknown | Promise<unknown>;
 let requestHandler: RequestHandler | undefined;
 let browserAssets: { binding: string; values: Record<string, Blob | Promise<Blob>> } | undefined;
+const assetSession = crypto.randomUUID();
 let assetSequence = 0;
 type StorybookClientMode = "browser" | "local-web";
 let clientModes: { mode: StorybookClientMode }[] = [];
@@ -31,7 +32,7 @@ export function setStorybookRequestHandler(handler: RequestHandler): () => void 
 }
 
 export function setStorybookBrowserAssets(values: Record<string, Blob | Promise<Blob>>): () => void {
-  const fixture = { binding: `storybook-assets-${++assetSequence}`, values };
+  const fixture = { binding: `storybook-assets-${assetSession}-${++assetSequence}`, values };
   browserAssets = fixture;
   updateClientMode();
   return () => {
@@ -50,13 +51,13 @@ export function resetStorybookBridge(): void {
 }
 
 export const getBrowserVaultBinding = () => browserAssets?.binding ?? null;
-export async function readBrowserAsset(path: string, expectedBinding?: string, onCoverVersion?: (version: string) => void): Promise<Blob> {
+export async function readBrowserAsset(path: string, expectedBinding?: string, onCoverVersion?: (version: string) => Promise<Blob | undefined>): Promise<Blob> {
   if (!browserAssets || (expectedBinding !== undefined && expectedBinding !== browserAssets.binding)
     || !Object.hasOwn(browserAssets.values, path)) {
     throw new Error(`Storybook fixture has no asset: ${path}`);
   }
-  onCoverVersion?.(JSON.stringify([browserAssets.binding, path]));
-  return browserAssets.values[path];
+  const cached = await onCoverVersion?.(JSON.stringify([browserAssets.binding, path]));
+  return cached ?? browserAssets.values[path];
 }
 
 export async function request<T>(operation: string, params: Record<string, unknown> = {}): Promise<T> {

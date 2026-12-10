@@ -322,6 +322,7 @@ final class NativeHost: ObservableObject {
             refreshDeferredFileChanges()
         }
         if let editor { try await editor.flush() }
+        if let task = capture?.photoImportTask, await !task.value { return }
         if let capture { try await capture.protect() }
         let local = URL.applicationSupportDirectory.appending(path: "MemoCard", directoryHint: .isDirectory)
         let candidate = try IOSVault(url: url, local: local)
@@ -394,6 +395,7 @@ final class NativeHost: ObservableObject {
         let active = status?.vaultId == id
         if active {
             try await editor?.flush()
+            if let task = capture?.photoImportTask, await !task.value { return }
             try await capture?.protect()
         }
         let remaining = try JSONEncoder().encode(entries.filter { $0.id != id })

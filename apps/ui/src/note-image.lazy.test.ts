@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { bindResponsiveCover } from './responsive-cover';
 import { bindNoteImage } from './note-image';
 import { request } from './bridge';
 import { readBrowserAsset } from './browser-runtime';
@@ -148,23 +149,53 @@ it('keeps native lazy URL delivery in the browser loader without allocating JS a
   expect(readBrowserAsset).not.toHaveBeenCalled();
 });
 
-it('delays a local Web cover URL until it has a fetch priority', () => {
+it('sets local Web candidate widths only when visible and falls back once on a variant error', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ width: 800, height: 1600 }) }));
   state.browser = false;
   state.localWeb = true;
   const cover = document.createElement('img');
+  cover.getBoundingClientRect = () => new DOMRect(0, 0, 299, 299);
   const preview = document.createElement('img');
   document.body.append(cover, preview);
-  releases.push(bindNoteImage(cover, '/api/assets/cover%20one.jpg', undefined, { lazy: 'cover', coverPreview: preview }));
+  releases.push(bindNoteImage(cover, '/api/assets/cover%20one.jpg', undefined, { lazy: 'cover', cover: { preview, bind: bindResponsiveCover } }));
   expect(cover.getAttribute('src')).toBeNull();
   expect(preview.getAttribute('src')).toBeNull();
   observers.at(-1)!.show();
   expect(cover.getAttribute('fetchpriority')).toBe('high');
   expect(preview.getAttribute('fetchpriority')).toBe('high');
-  expect(cover.getAttribute('src')).toBe('/api/assets/cover%20one.jpg');
+  await vi.waitFor(() => expect(cover.srcset).not.toBe(''));
+  expect(cover.srcset).toBe('/api/cover-images/320x320/cover%20one.jpg 320w, /api/cover-images/640x640/cover%20one.jpg 640w, /api/cover-images/960x960/cover%20one.jpg 800w');
+  expect(cover.getAttribute('src')).toBe('/api/cover-images/320x320/cover%20one.jpg');
+  const failed = vi.fn();
+  cover.addEventListener('error', failed);
+  cover.dispatchEvent(new Event('error'));
+  expect(cover.getAttribute('srcset')).toBeNull();
+  expect(cover.getAttribute('src')).toBe('/api/cover-images/original/cover%20one.jpg');
+  expect(failed).not.toHaveBeenCalled();
+  cover.dispatchEvent(new Event('error'));
+  expect(failed).toHaveBeenCalledOnce();
   expect(preview.getAttribute('src')).toBe('/api/cover-previews/cover%20one.jpg');
   expect(readBrowserAsset).not.toHaveBeenCalled();
   releases.at(-1)!();
   expect(preview.getAttribute('src')).toBeNull();
+});
+
+it('selects a sufficient cached local crop without starting a preview and blocks large original fallback', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ width: 6000, height: 4000, cachedMask: 4 }) }));
+  state.browser = false;
+  state.localWeb = true;
+  const cover = document.createElement('img'), preview = document.createElement('img');
+  cover.getBoundingClientRect = () => new DOMRect(0, 0, 299, 299);
+  document.body.append(cover, preview);
+  const failed = vi.fn();
+  releases.push(bindNoteImage(cover, '/api/assets/photo.jpg', failed, { lazy: 'cover', cover: { preview, bind: bindResponsiveCover } }));
+  observers.at(-1)!.show();
+  await vi.waitFor(() => expect(cover.srcset).toContain('960x960'));
+  expect(cover.srcset).not.toContain('640x640');
+  expect(preview.getAttribute('src')).toBeNull();
+  cover.dispatchEvent(new Event('error'));
+  expect(failed).toHaveBeenCalledOnce();
+  expect(cover.src).not.toContain('/original/');
 });
 
 it('checks every clipping ancestor and listens to nested scrolls without IntersectionObserver', async () => {

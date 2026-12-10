@@ -646,7 +646,8 @@ test("resizing image columns keeps the note scrolled away from the existing care
     const { field, editor, scroller, findByRole } = await outlineFixture(`${paragraphs}<figure data-image-columns="50,50">${captioned}${captioned}</figure>\n\n${paragraphs}`);
     const figure = field.querySelector("figure")!;
     const handle = await findByRole("separator", { name: "调整第 1、2 列宽度" });
-    await Promise.all([...figure.querySelectorAll("img")].map(img => img.decode()));
+    figure.scrollIntoView({ block: "center" });
+    for (const image of figure.querySelectorAll("img")) await waitFor(() => expect(image.complete && image.naturalWidth > 0).toBe(true));
     await userEvent.click(field.querySelector("p")!);
     const selection = editor.state.selection;
     handle.scrollIntoView({ block: "center" });
@@ -731,7 +732,10 @@ for (const size of ["14", "16"]) for (const width of [390, 1024]) {
       await waitFor(() => expect(diagram.shadowRoot?.querySelector("svg")).toBeTruthy());
       expect(getComputedStyle(field.querySelector(".note-mermaid-source pre")!).padding).toBe("12px");
       expect(getComputedStyle(diagram.closest(".note-diagram-scroll")!).padding).toBe("12px");
-      for (const image of field.querySelectorAll<HTMLImageElement>("img")) await waitFor(() => expect(image.complete && image.naturalWidth > 0).toBe(true));
+      for (const image of field.querySelectorAll<HTMLImageElement>("img")) {
+        image.scrollIntoView({ block: "center" });
+        await waitFor(() => expect(image.complete && image.naturalWidth > 0).toBe(true));
+      }
       const original = editor.state.doc, seen = new Set<string>(), positions: number[] = [];
       original.descendants((node, pos) => {
         if (!node.isBlock || node.type.name === "paragraph" && original.resolve(pos).depth !== 0 || ["tableRow", "tableHeader", "tableCell"].includes(node.type.name)) return;

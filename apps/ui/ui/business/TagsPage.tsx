@@ -12,6 +12,7 @@ import { useTagPreferences } from "../../src/hooks/use-tag-preferences";
 import type { AppViewState } from "../../src/App";
 import type { TagGroup } from "@memocard/contracts";
 import { createId } from "../../src/uuid";
+import { errorMessage, formatErrorMessage } from "../../src/error-messages";
 import { normalizePropertyTag, tagKey } from "../../src/inline-tags";
 import { tagSearchKeys, tagSearchRank } from "../../src/tag-search";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/dialog";
@@ -51,6 +52,7 @@ type GroupSort = { column: "name" | "count"; descending: boolean };
 type TagsPageProps = {
   tags: Tag[];
   heading?: ReactNode;
+  bannerMessage?: string;
   vaultId?: string | null;
   loading: boolean;
   connected: boolean;
@@ -63,16 +65,18 @@ type TagsPageProps = {
 export function WorkspaceTags({ state, heading }: { state: AppViewState; heading?: ReactNode }) {
   const { sidebar, status, working, switchingVault, canCreate, onNavigate } = state;
   return <TagsPage key={sidebar.vaultId || "disconnected"} heading={heading} tags={sidebar.tags} vaultId={sidebar.vaultId}
+    bannerMessage={state.error && !state.detailReadFailed ? errorMessage(state.error) : undefined}
     loading={Boolean(sidebar.loadingTags)} connected={Boolean(status?.connected)} disabled={working || switchingVault}
     canRename={canCreate && !working && !switchingVault} onSelect={path => void onNavigate("notes", path)} onRename={sidebar.onRenameTag} />;
 }
 
-export function TagsPage({ tags: indexedTags, heading, vaultId, loading, connected, disabled, canRename, onSelect, onRename }: TagsPageProps) {
+export function TagsPage({ tags: indexedTags, heading, bannerMessage, vaultId, loading, connected, disabled, canRename, onSelect, onRename }: TagsPageProps) {
   const { "data-interface-theme": interfaceTheme, "data-workspace-layout": layout } = useThemeScopeProps();
   const classicTheme = interfaceTheme === "classic" && layout !== "sidebar";
   const minimalTheme = interfaceTheme === "minimal" && layout !== "sidebar";
   const hasCreateMenu = classicTheme || minimalTheme;
   const { preferences, error, saveAppearance, updatePreferences } = useTagPreferences(vaultId);
+  const preferenceError = error && formatErrorMessage(error);
   const tags = useMemo(() => {
     const known = new Set(indexedTags.map(tag => tag.name));
     const unused = Object.keys(preferences.labels ?? {}).filter(name => !known.has(name));
@@ -297,7 +301,7 @@ export function TagsPage({ tags: indexedTags, heading, vaultId, loading, connect
       {heading}
       {!minimalTheme && !docked && searchActions}
     </div>}
-    {error && <p role="alert" className="text-sm text-error">{error}</p>}
+    {preferenceError && preferenceError !== bannerMessage && <p role="alert" className="text-sm text-error">{preferenceError}</p>}
     <Tabs value={view} onValueChange={changeView} className="ui-tag-directory-tabs">
       <div className="ui-tag-directory-tab-header">
         {isIOSNative ? <IOSInlineSegments title="标签视图" value={view}

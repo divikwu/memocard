@@ -10,6 +10,44 @@ export function imageType(bytes: Uint8Array): { extension: string; mime: string 
   return null;
 }
 
+export async function readImageFile(file: File, path: string, binding: string, scope: string,
+  versions: Map<string, string>, checkBinding: () => void, onCoverVersion?: (version: string) => Promise<Blob | undefined>): Promise<Blob> {
+  const raw = /\.dng$/i.test(path);
+  if (!raw && file.size > 20 * 1024 * 1024) throw new BrowserVaultError("INVALID_ATTACHMENT", "图片超过 20 MB。");
+  let bytes: Uint8Array<ArrayBuffer> | undefined;
+  let version: string | undefined;
+  if (onCoverVersion) {
+    const snapshot = JSON.stringify([binding, path, file.lastModified, file.size]);
+    version = versions.get(snapshot);
+    if (!version) {
+      // Verify content once per page, including replacements preserving both length and timestamp.
+      const { verifyCoverFile } = await import('./browser-cover-cache');
+      const verified = await verifyCoverFile(snapshot, file, raw);
+      bytes = verified.bytes;
+      version = JSON.stringify([scope, path, verified.digest]);
+      versions.set(snapshot, version);
+      if (versions.size > 256) versions.delete(versions.keys().next().value!);
+    }
+    checkBinding();
+    const cached = await onCoverVersion(version);
+    checkBinding();
+    if (cached) return cached;
+  }
+  if (raw) {
+    const { dngPreview } = await import('./dng-preview');
+    const preview = await dngPreview(file, version);
+    checkBinding();
+    return preview;
+  }
+  // A previously verified snapshot can go straight from its File-backed Blob to the decoder.
+  // Only sniff its signature here. A concurrent edit invalidates the File snapshot.
+  const header = bytes ?? new Uint8Array(await file.slice(0, 32).arrayBuffer());
+  const type = imageType(header);
+  if (!type) throw new BrowserVaultError("INVALID_ATTACHMENT", "附件不是支持的图片。");
+  checkBinding();
+  return bytes ? new Blob([bytes], { type: type.mime }) : file.slice(0, file.size, type.mime);
+}
+
 async function verifyDecodedImage(blob: Blob) {
   const image = await createImageBitmap(blob);
   const valid = image.width > 0 && image.height > 0;

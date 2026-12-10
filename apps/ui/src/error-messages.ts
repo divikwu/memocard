@@ -13,6 +13,9 @@ const conciseMessages:Record<string,string> = {
 };
 
 export function errorMessage(error:unknown):string {
-  const message = error instanceof Error ? error.message : '操作未完成，请重试。';
+  return formatErrorMessage(error instanceof Error ? error.message : '操作未完成，请重试。');
+}
+
+export function formatErrorMessage(message:string):string {
   return conciseMessages[message] ?? message.replace('无法无损转换。笔记库未修改，请先保留或调整原值。','转换会丢失值，笔记库未修改。请先调整原值。');
 }

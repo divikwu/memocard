@@ -1,8 +1,7 @@
 import { Suspense, useEffect, useRef, useState, type DragEventHandler } from "react";
 import { recoverableLazy } from "../components/recoverable-lazy";
-import { isBrowserVault } from "../../src/client-mode";
+import { isBrowserVault, isLocalWeb } from "../../src/client-mode";
 import { useNoteImage } from "../../src/use-note-image";
-import { mermaidSVG } from "../../src/mermaid-svg";
 import { Button } from "../components/button";
 import { ActionGroup, useMobileActionGroup } from "../components/action-group";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/tabs";
@@ -12,31 +11,40 @@ import GitBranchIcon from "@hugeicons/core-free-icons/GitBranchIcon";
 import Layout2RowIcon from "@hugeicons/core-free-icons/Layout2RowIcon";
 import "./note-content.css";
 
-export type VaultImageProps = { source: string; alt: string; width?: string | number; height?: string | number; loading?: "lazy"; interactive?: boolean; onDragStart?: DragEventHandler<HTMLImageElement> };
+export type VaultImageProps = { source: string; alt: string; body?: boolean; width?: string | number; height?: string | number; loading?: "lazy"; interactive?: boolean; onDragStart?: DragEventHandler<HTMLImageElement> };
 
-export function VaultImage({ source, alt, width, height, loading, interactive = true, onDragStart }: VaultImageProps) {
-  const { ref: image, state, resolvedSource, dimensions, onLoaded, onFailed, retry } = useNoteImage(source, loading === 'lazy');
+export function VaultImage({ source, alt, body = false, width, height, loading, interactive = true, onDragStart }: VaultImageProps) {
+  const responsive = body && (isLocalWeb || isBrowserVault) && /^(?:memocard-resolve:|memocard-asset:\/\/vault\/|\/api\/assets\/)/.test(source);
+  const { ref: image, state, resolvedSource, dimensions, onLoaded, onFailed, retry } = useNoteImage(source, responsive ? 'body' : loading === 'lazy');
   const [open, setOpen] = useState(false);
   const dragged = useRef(false);
   const live = (resolvedSource ?? source).endsWith(".livephoto/cover.jpg");
   const visual = <>
-    <img ref={image} src={source.startsWith("memocard-resolve:") || isBrowserVault ? undefined : source} alt={alt} loading={dimensions ? undefined : loading} width={width ?? dimensions?.width} height={height ?? dimensions?.height} draggable={!!onDragStart} onPointerDown={() => { dragged.current = false; }} onDragStart={onDragStart ? event => { onDragStart(event); dragged.current = !event.defaultPrevented; } : undefined} onLoad={onLoaded} onError={onFailed} />
+    <img ref={image} src={responsive || source.startsWith("memocard-resolve:") || isBrowserVault ? undefined : source} alt={alt} loading={dimensions ? undefined : loading} width={width ?? dimensions?.width} height={height ?? (width && dimensions ? Math.round(Number(width) * dimensions.height / dimensions.width) || undefined : dimensions?.height)} draggable={!!onDragStart} onPointerDown={() => { dragged.current = false; }} onDragStart={onDragStart ? event => { onDragStart(event); dragged.current = !event.defaultPrevented; } : undefined} onLoad={onLoaded} onError={onFailed} />
     {live && interactive && <span className="note-live-badge" aria-hidden="true">▶ 实况</span>}
     {state === "loading" && <span className="sr-only">正在读取图片…</span>}
-    {state === "failed" && <span className="note-image-message">图片暂时无法读取</span>}
+    {state === "failed" && <span className="note-image-message">{image.current?.dataset.downloadPending ? "iCloud 图片正在下载，完成后可重试" : "图片暂时无法读取"}</span>}
   </>;
   return <>
     {interactive ? <Button variant="ghost" type="button" className="ui-note-image" data-image-state={state} data-image-width={Boolean(width) || undefined} data-image-sized={Boolean((width && height) || dimensions) || undefined} aria-label={live ? `播放实况照片 ${alt}`.trim() : alt ? `查看大图 ${alt}` : "查看大图"} aria-busy={state === "loading"} onClick={event => { event.stopPropagation(); if (!dragged.current || event.detail === 0) setOpen(true); }}>{visual}</Button>
       : <span className="ui-note-image" data-image-state={state} data-image-width={Boolean(width) || undefined} data-image-sized={Boolean((width && height) || dimensions) || undefined}>{visual}</span>}
     {interactive && state === 'failed' && <Button type="button" variant="ghost" size="sm" aria-label={`重试读取图片 ${alt}`} onClick={event => { event.stopPropagation(); retry(); }}>重试</Button>}
-    {open && <ImageViewer source={source} alt={alt || "笔记图片"} onClose={() => setOpen(false)} />}
+    {open && <ImageViewer origin={responsive ? image.current : undefined} source={resolvedSource ?? source} alt={alt || "笔记图片"} onClose={() => setOpen(false)} />}
   </>;
 }
 
 const MediaViewer = recoverableLazy(() => import("./NoteMediaViewer"), "查看器");
 
-export function ImageViewer(props: { source: string; alt: string; onClose: () => void }) {
-  return <Suspense fallback={null}><MediaViewer {...props} closeLabel="关闭图片" /></Suspense>;
+export function ImageViewer(props: { origin?: HTMLImageElement | null; source: string; alt: string; onClose: () => void }) {
+  const [Viewer, setViewer] = useState<typeof MediaViewer>();
+  useEffect(() => {
+    let active = true;
+    void import("./NoteMediaViewer").then(module => {
+      if (active) setViewer(() => module.default);
+    }, () => { if (active) setViewer(() => MediaViewer); });
+    return () => { active = false; };
+  }, []);
+  return Viewer && <Suspense fallback={null}><Viewer {...props} closeLabel="关闭图片" /></Suspense>;
 }
 
 function Diagram({ svg, enlarged = false }: { svg: string; enlarged?: boolean }) {
@@ -55,14 +63,8 @@ function MermaidDiagram({ source, interactive = true }: { source: string; intera
   useEffect(() => {
     let disposed = false;
     const timer = window.setTimeout(() => {
-      void import("beautiful-mermaid").then(({ renderMermaidSVG }) => {
-        if (disposed) return;
-        const svg = mermaidSVG(renderMermaidSVG(source, {
-          bg: "var(--color-background-surface)", fg: "var(--color-text-primary)", line: "var(--color-text-secondary)",
-          accent: "var(--color-accent)", muted: "var(--color-text-secondary)", surface: "var(--color-background-muted)", border: "var(--color-border)",
-          font: "var(--font-family-body)", transparent: true, padding: 4,
-        }));
-        setResult({ source, svg });
+      void import("../../src/render-note-diagram").then(({ renderNoteDiagram }) => {
+        if (!disposed) setResult({ source, svg: renderNoteDiagram(source) });
       }).catch(() => { if (!disposed) setResult({ source, failed: true }); });
     }, 180);
     return () => { disposed = true; window.clearTimeout(timer); };

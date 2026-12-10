@@ -97,6 +97,7 @@ struct SaveRequest: Codable {
     var pendingProperties: [PropertyChange]? = nil
     var draftKey: String? = nil
     var recoveredFrom: RecoverySource? = nil
+    var captureSource: String? = nil
 }
 
 struct RecoverySource: Codable {
@@ -121,8 +122,9 @@ struct Draft: Codable {
     var unscoped: Bool? = nil
     var recoveryScope: String? = nil
     var reminderDismissed: Bool? = nil
+    var captureSource: String? = nil
 
-    private enum CodingKeys: String, CodingKey { case title, id, body, tags, inheritedTags, pendingProperties, baseHash, relativePath, updatedAt, draftKey, revision, unscoped, recoveryScope, reminderDismissed }
+    private enum CodingKeys: String, CodingKey { case title, id, body, tags, inheritedTags, pendingProperties, baseHash, relativePath, updatedAt, draftKey, revision, unscoped, recoveryScope, reminderDismissed, captureSource }
     func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encodeIfPresent(title, forKey: .title)
@@ -139,6 +141,7 @@ struct Draft: Codable {
         try values.encodeIfPresent(unscoped, forKey: .unscoped)
         try values.encodeIfPresent(recoveryScope, forKey: .recoveryScope)
         try values.encodeIfPresent(reminderDismissed, forKey: .reminderDismissed)
+        try values.encodeIfPresent(captureSource, forKey: .captureSource)
     }
 }
 

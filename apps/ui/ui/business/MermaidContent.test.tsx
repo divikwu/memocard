@@ -34,7 +34,10 @@ it('debounces source typing and cancels stale or unmounted diagram work', async 
   view.rerender(<MermaidContent source="B"><pre>B</pre></MermaidContent>);
   await act(() => vi.advanceTimersByTimeAsync(179));
   expect(renderMermaidSVG).not.toHaveBeenCalled();
-  await act(() => vi.advanceTimersByTimeAsync(1));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.dynamicImportSettled();
+  });
   expect(renderMermaidSVG).toHaveBeenCalledOnce();
   expect(renderMermaidSVG).toHaveBeenCalledWith('B', expect.any(Object));
   view.rerender(<MermaidContent source="C"><pre>C</pre></MermaidContent>);

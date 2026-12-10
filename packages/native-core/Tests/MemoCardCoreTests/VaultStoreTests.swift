@@ -3265,6 +3265,9 @@ final class VaultStoreTests: XCTestCase {
         } catch {
             XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: vault.appendingPathComponent("assets").path).count, 1)
         }
+        await expectCode("UNAUTHORIZED") { try await core.discardUnattachedImport(imported, expectedBinding: UUID()) }
+        try await core.discardUnattachedImport(imported, expectedBinding: binding)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: vault.appendingPathComponent("assets").path).isEmpty)
     }
 
     func testCardThumbnailSharesDecodedImageAndInvalidatesReplacedAttachment() async throws {
@@ -3410,11 +3413,95 @@ final class VaultStoreTests: XCTestCase {
         XCTAssertEqual(CGImageSourceGetType(webSource) as String?, UTType.png.identifier)
         XCTAssertEqual(CGImageSourceCreateImageAtIndex(webSource, 0, nil)?.width, 40)
         _ = try await persistedThumbnail(in: cache, width: 40)
+        let dimensions = try await core.webCoverDimensions(relativePath: "assets/Cover.png", expectedBinding: binding)
+        XCTAssertEqual(dimensions, ["width": 900, "height": 600])
+        for (edge, width) in [(320, 320), (640, 640), (1920, 900)] {
+            let result = try await core.webCardThumbnail(relativePath: "assets/Cover.png", maxPixels: edge, expectedBinding: binding)
+            let source = try XCTUnwrap(CGImageSourceCreateWithData(try XCTUnwrap(result?.data) as CFData, nil))
+            let thumbnail = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            XCTAssertEqual(thumbnail.width, width)
+            XCTAssertEqual(result?.mime, "image/png")
+        }
         await expectCode("PATH_NOT_ALLOWED") {
             _ = try await core.webCardPreview(relativePath: "assets/../Cover.png", expectedBinding: binding)
         }
         await expectCode("UNAUTHORIZED") {
             _ = try await core.webCardPreview(relativePath: "assets/Cover.png", expectedBinding: UUID())
+        }
+    }
+
+    func testWebCoversCropTheOrientedCenterAndCacheEachShapeSeparately() async throws {
+        let core = try await store()
+        let binding = UUID()
+        try await core.open(url: vault, create: false, binding: binding)
+        let sRGB = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try XCTUnwrap(CGContext(data: nil, width: 1800, height: 900, bitsPerComponent: 8, bytesPerRow: 0,
+            space: sRGB, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 1800, height: 900))
+        context.setFillColor(CGColor(red: 0, green: 1, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 450, y: 0, width: 900, height: 900))
+        let image = try XCTUnwrap(context.makeImage())
+
+        for orientation in [1, 6] {
+            let path = "assets/crop-\(orientation).jpg"
+            let url = vault.appendingPathComponent(path)
+            let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, image, [kCGImagePropertyOrientation: orientation] as CFDictionary)
+            XCTAssertTrue(CGImageDestinationFinalize(destination))
+
+            let requested = [CGSize(width: 640, height: 640), CGSize(width: 320, height: 160)]
+            let cold = try await core.webCoverDimensions(relativePath: path, crops: requested, expectedBinding: binding)
+            XCTAssertEqual(cold["cachedMask"], 0)
+            for (w, h, cornerIsGreen) in [(640, 640, true), (640, 320, orientation == 6), (320, 640, orientation == 1), (640, 640, true), (1920, 1920, true)] {
+                let result = try await core.webCardThumbnail(relativePath: path, maxPixels: max(w, h),
+                    crop: CGSize(width: w, height: h), expectedBinding: binding)
+                let data = try XCTUnwrap(result?.data)
+                XCTAssertEqual(result?.mime, "image/jpeg")
+                let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+                let crop = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+                XCTAssertEqual(crop.width, min(w, 900))
+                XCTAssertEqual(crop.height, min(h, 900))
+                let sample = try XCTUnwrap(crop.cropping(to: CGRect(x: 8, y: 8, width: 1, height: 1)))
+                let pixel = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                    space: sRGB, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+                pixel.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                let channels = try XCTUnwrap(pixel.data).assumingMemoryBound(to: UInt8.self)
+                XCTAssertGreaterThan(channels[cornerIsGreen ? 1 : 0], 220)
+                XCTAssertGreaterThan(Int(channels[cornerIsGreen ? 1 : 0]) - Int(channels[cornerIsGreen ? 0 : 1]), 180)
+            }
+            let bodyInfo = try await core.webCoverDimensions(relativePath: path, forBody: true, expectedBinding: binding)
+            let verified = try await core.webImageVersion(relativePath: path, expectedBinding: binding)
+            XCTAssertEqual(bodyInfo["version"], verified)
+            let viewerOriginal = try await core.webCoverOriginal(relativePath: path, forViewer: true, expectedBinding: binding)
+            XCTAssertEqual(viewerOriginal.0, try Data(contentsOf: url))
+            XCTAssertEqual(bodyInfo["maxWidth"], orientation == 1 ? 1800 : 900)
+            let body = try await core.webCardThumbnail(relativePath: path, maxPixels: 640, fitWidth: true, expectedBinding: binding)
+            let bodySource = try XCTUnwrap(CGImageSourceCreateWithData(try XCTUnwrap(body?.data) as CFData, nil))
+            let whole = try XCTUnwrap(CGImageSourceCreateImageAtIndex(bodySource, 0, nil))
+            XCTAssertEqual(whole.width, 640)
+            XCTAssertEqual(whole.height, orientation == 1 ? 320 : 1280)
+            let hot = try await core.webCoverDimensions(relativePath: path, crops: requested, expectedBinding: binding)
+            XCTAssertEqual(hot["cachedMask"], 1)
+            let allowed = try await core.webCoverOriginal(relativePath: path, expectedBinding: binding)
+            XCTAssertEqual(allowed.1, "image/jpeg")
+            // A 1-bit 45 MP PNG takes only a few KiB on disk; the decoded raster exceeds the budget.
+            let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            let large = package.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("tests/fixtures/images/large-monochrome.png")
+            try Data(contentsOf: large).write(to: url, options: .atomic)
+            let replaced = try await core.webImageVersion(relativePath: path, expectedBinding: binding)
+            XCTAssertNotEqual(replaced, verified)
+            await expectCode("INVALID_ATTACHMENT") {
+                _ = try await core.webCoverOriginal(relativePath: path, forViewer: true, expectedBinding: binding)
+            }
+            let changed = try await core.webCoverDimensions(relativePath: path, crops: requested, expectedBinding: binding)
+            XCTAssertEqual(changed["cachedMask"], 0)
+            XCTAssertEqual(changed["width"], 9000)
+            let blocked = try await core.webCardThumbnail(relativePath: path, maxPixels: 640, crop: requested[0], expectedBinding: binding)
+            XCTAssertNil(blocked)
+            await expectCode("INVALID_ATTACHMENT") {
+                _ = try await core.webCoverOriginal(relativePath: path, expectedBinding: binding)
+            }
         }
     }
 
@@ -3431,6 +3518,31 @@ final class VaultStoreTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(10))
         } while clock.now < deadline
         return try XCTUnwrap(nil, "Expected a persisted \(width)-pixel thumbnail.")
+    }
+
+    func testCoordinatedProviderCoversReuseDiskUntilContentOrCropChanges() throws {
+        let file = temporary.appendingPathComponent("provider-source")
+        let cache = temporary.appendingPathComponent("thumbnails")
+        try Data([1, 2, 3]).write(to: file)
+        let date = try XCTUnwrap(file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+        var renders = 0
+        func read(width: Int) throws -> CGImage? {
+            try CardThumbnailDiskCache.providerCover(file: file, directory: cache, scope: "vault", path: "cover.png",
+                pixels: 64, crop: CGSize(width: width, height: 64)) {
+                renders += 1
+                return CGContext(data: nil, width: width, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage()
+            }
+        }
+        XCTAssertEqual(try read(width: 64)?.width, 64)
+        XCTAssertEqual(try read(width: 64)?.width, 64)
+        XCTAssertEqual(renders, 1)
+        XCTAssertEqual(try read(width: 32)?.width, 32)
+        XCTAssertEqual(renders, 2)
+        try Data([4, 5, 6]).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+        XCTAssertEqual(try read(width: 64)?.width, 64)
+        XCTAssertEqual(renders, 3)
     }
 
     func testCardThumbnailDiskCacheSurvivesReopenAndInvalidatesChangedSource() async throws {
@@ -3522,6 +3634,26 @@ final class VaultStoreTests: XCTestCase {
         _ = try writeNote(id: "broken-id", filename: "broken")
         await expectCode("SCAN_INCOMPLETE") { _ = try await self.call(store, "importAttachment", params) }
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: vault.appendingPathComponent("assets").path).isEmpty)
+    }
+
+    func testUnassignedAttachmentDoesNotWaitForTheNoteIndex() async throws {
+        let core = try await store()
+        let gate = IndexingTestGate()
+        await core.setIndexingCheckpoint { phase in
+            if phase == "reading" { await gate.wait() }
+            if phase == "waiting" {
+                XCTFail("An attachment in the default note directory has no note ID to resolve.")
+                await gate.release()
+            }
+        }
+        _ = try await call(core, "getStatus", ["background": true])
+        let result = try await call(core, "importAttachment", ["name": "pixel.png",
+            "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aM3sAAAAASUVORK5CYII="])
+        await gate.release()
+        let path = try XCTUnwrap(result["relativePath"] as? String)
+        XCTAssertEqual(result["markdownPath"] as? String, "../" + path)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: vault.appendingPathComponent(path).path))
+        await core.close()
     }
 
     func testValidTIFFRejectedBeforeWritingUnsupportedAttachment() async throws {

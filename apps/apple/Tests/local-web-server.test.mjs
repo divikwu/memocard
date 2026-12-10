@@ -237,6 +237,43 @@ test('authenticates one-use launch token and cookies before any bridge or asset 
   assert.equal(preview.headers['content-type'], 'image/png');
   assert.equal(preview.headers['cache-control'], 'no-store, private');
   assert.deepEqual(preview.body, image.body);
+  const variant = { ...cover, path: '/api/cover-images/640/assets/photo%25test.jpg' };
+  assert.equal((await call(host.config, variant)).status, 401);
+  const authorized = { Cookie: cookie };
+  const resized = await call(host.config, { ...variant, headers: authorized });
+  assert.equal(resized.headers['content-type'], 'image/jpeg');
+  assert.equal(resized.body.toString(), '640');
+  for (const size of ['640x640', '640x320', '320x640']) {
+    const crop = { ...variant, path: variant.path.replace('640', size) };
+    assert.equal((await call(host.config, crop)).status, 401);
+    assert.equal((await call(host.config, { ...crop, headers: authorized })).body.toString(), size);
+  }
+  for (const size of ['body-info', 'body-640', 'body-animation', 'viewer-version', 'viewer-preview', 'viewer-original']) {
+    const path = variant.path.replace('640', size);
+    assert.equal((await call(host.config, { ...variant, path })).status, 401);
+    const body = await call(host.config, { ...variant, headers: authorized, path });
+    assert.equal(body.status, 200);
+    if (size === 'body-640') assert.equal(body.body.toString(), '640');
+    if (size === 'body-info') assert.equal(JSON.parse(body.body).maxWidth, 1800);
+  }
+  const pending = { ...variant, path: '/api/cover-images/body-info/assets/pending.jpg' };
+  assert.equal((await call(host.config, { ...pending, headers: authorized })).status, 409);
+  assert.equal((await call(host.config, pending)).status, 401);
+  for (const [query, status] of [['v=123', 200], ['v=001', 400], ['v=0', 400], ['cache=1', 400]]) {
+    const path = variant.path.replace('640', 'viewer-original') + '?' + query;
+    assert.equal((await call(host.config, { ...variant, path, headers: authorized })).status, status);
+  }
+  for (const size of ['body-641', 'body-0640', '0x640', '640x0', '2048x1024', '640x0640', '640xx320']) {
+    assert.equal((await call(host.config, { ...variant, path: variant.path.replace('640', size), headers: authorized })).status, 404);
+  }
+  const metadata = await call(host.config, { ...variant, headers: authorized, path: variant.path.replace('640', 'dimensions') });
+  assert.deepEqual(JSON.parse(metadata.body), { width: 1800, height: 1200 });
+  const dimensions = variant.path.replace('640', 'dimensions');
+  for (const [sizes, status] of [['320x320,640x640', 200], ['20000x20000', 400]]) {
+    assert.equal((await call(host.config, { ...variant, path: dimensions, headers: { ...authorized, 'X-MemoCard-Cover-Sizes': sizes } })).status, status);
+  }
+  assert.equal((await call(host.config, { ...variant, path: variant.path.replace('640', 'original') })).status, 401);
+  assert.equal((await call(host.config, { ...variant, headers: authorized, path: variant.path.replace('640', '641') })).status, 404);
   assert.equal((await call(host.config, { ...cover, headers: { Cookie: cookie, 'Sec-Fetch-Site': 'cross-site' } })).status, 401);
   assert.equal((await call(host.config, { ...cover, path: '/api/cover-previews/assets/test.livephoto/motion.mp4', headers: { Cookie: cookie } })).status, 404);
   const movie = await call(host.config, { method: 'GET', path: '/api/assets/assets/test.livephoto/motion.mp4', body: null, headers: { Cookie: cookie } });

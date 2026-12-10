@@ -1,6 +1,6 @@
 import { request } from "./bridge";
 import { resolvedImageURL, type ResolvedLink } from "./vault-links";
-import { isBrowserVault, isLocalWeb } from "./client-mode";
+import { isBrowserVault } from "./client-mode";
 import { getBrowserVaultBinding, readBrowserAsset } from "./browser-runtime";
 
 const imageReads: { run: () => Promise<void>; isHighPriority: () => boolean }[] = [];
@@ -21,24 +21,6 @@ function queueImageRead(run: () => Promise<void>, isHighPriority: () => boolean)
 }
 
 const coverReadMargin = 240;
-const browserCoverPreviews = new Map<string, Blob>();
-
-function cacheCoverPreview(version: string, image: HTMLImageElement) {
-  const side = Math.max(image.naturalWidth, image.naturalHeight);
-  if (!side || browserCoverPreviews.has(version)) return;
-  const scale = Math.min(1, 40 / side);
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-  const context = canvas.getContext('2d');
-  if (!context) return;
-  context.drawImage(image, 0, 0, canvas.width, canvas.height);
-  canvas.toBlob(blob => {
-    if (!blob) return;
-    browserCoverPreviews.set(version, blob);
-    if (browserCoverPreviews.size > 128) browserCoverPreviews.delete(browserCoverPreviews.keys().next().value!);
-  });
-}
 
 function whenVisible(image: HTMLImageElement, load: () => void, margin = 0): () => void {
   // The placeholder owns geometry before an image has a decoded size. A null
@@ -97,37 +79,28 @@ function whenVisible(image: HTMLImageElement, load: () => void, margin = 0): () 
 // Only URLs already validated by assetUrl reach this renderer. Blob URLs are never
 // accepted from Markdown itself, and every renderer owns and revokes its own URL.
 export function bindNoteImage(image: HTMLImageElement, source: string, onError?: () => void,
-  { lazy = false, onResolved, coverPreview }: { lazy?: boolean | 'cover'; onResolved?: (url: string) => void; coverPreview?: HTMLImageElement | null } = {}
+  { lazy = false, onResolved, cover }: { lazy?: boolean | 'cover' | 'body'; onResolved?: (url: string) => void;
+    cover?: { preview: HTMLImageElement | null; bind: typeof import('./responsive-cover').bindResponsiveCover } } = {}
 ): () => void {
   let disposed = false, started = false;
   let visibleCover = false;
   let nearbyFrame = 0;
   let objectURL: string | undefined;
-  let previewURL: string | undefined;
-  let coverVersion: string | undefined;
+  const coverPreview = cover?.preview;
+  let releaseCover: (() => void) | undefined;
   let cancelRead: (() => void) | undefined;
   const browser = isBrowserVault, resolving = source.startsWith('memocard-resolve:');
   const binding = browser ? getBrowserVaultBinding() : null;
   const alive = () => !disposed && (!browser || getBrowserVaultBinding() === binding);
-  const cacheLoadedCover = () => {
-    if (coverVersion && alive()) cacheCoverPreview(coverVersion, image);
-  };
   const assignSource = (url: string) => {
-    const prefix = '/api/assets/';
-    if (coverPreview && isLocalWeb && url.startsWith(prefix)) {
-      coverPreview.src = '/api/cover-previews/' + url.slice(prefix.length);
-    }
     if (image.getAttribute('src') !== url) image.src = url;
   };
-  function showCachedCover(version: string) {
-    if (!alive() || !coverPreview) return;
-    coverVersion = version;
-    const preview = browserCoverPreviews.get(version);
-    if (preview) {
-      previewURL = URL.createObjectURL(preview);
-      coverPreview.src = previewURL;
-    }
+  function reportFailure() {
+    if (!alive()) return;
+    image.setAttribute('data-ui-tooltip', resolving ? '图片链接不存在或不唯一，请检查附件路径。' : '图片暂时无法读取，请检查文件夹授权和文件是否已下载。');
+    onError?.();
   }
+  const enqueue = (run: () => Promise<void>) => queueImageRead(run, () => visibleCover);
   async function read() {
     if (!alive()) return;
     try {
@@ -140,38 +113,46 @@ export function bindNoteImage(image: HTMLImageElement, source: string, onError?:
         url = resolvedImageURL(result.path);
       }
       onResolved?.(url);
+      if (lazy === 'body') {
+        const { bindBodyImage } = await import('./body-image');
+        if (!alive()) return;
+        const renderer = bindBodyImage(image, url, binding, alive, reportFailure);
+        releaseCover = renderer.release;
+        await renderer.load();
+        return;
+      }
+      if (cover && coverPreview) {
+        const renderer = cover.bind(image, coverPreview, url, binding, alive, enqueue, reportFailure);
+        releaseCover = renderer.release;
+        await renderer.load?.();
+        return;
+      }
       if (!browser) { assignSource(url); return; }
       const prefix = 'memocard-asset://vault/';
       if (!binding || !url.startsWith(prefix)) { onError?.(); return; }
       const path = url.slice(prefix.length).split('/').map(decodeURIComponent).join('/');
-      const blob = coverPreview ? await readBrowserAsset(path, binding, showCachedCover) : await readBrowserAsset(path, binding);
+      const blob = await readBrowserAsset(path, binding);
       if (!alive()) return;
       objectURL = URL.createObjectURL(blob);
-      if (coverVersion) image.addEventListener('load', cacheLoadedCover, { once: true });
       image.src = objectURL;
-    } catch {
-      if (alive()) {
-        image.setAttribute('data-ui-tooltip', resolving ? '图片链接不存在或不唯一，请检查附件路径。' : '图片暂时无法读取，请检查文件夹授权和文件是否已下载。');
-        onError?.();
-      }
-    }
+    } catch { reportFailure(); }
   }
   const start = () => {
     if (started || !alive()) return;
     started = true;
     // Native/local Web URLs already use the browser's image loader; they do not
     // allocate a JS Blob and retain its existing loading/cache behavior.
-    if (!browser && !resolving) { onResolved?.(source); assignSource(source); }
-    else cancelRead = queueImageRead(read, () => visibleCover);
+    if (!browser && !resolving && !coverPreview && lazy !== 'body') { onResolved?.(source); assignSource(source); }
+    else cancelRead = enqueue(read);
   };
-  const stopVisible = lazy === 'cover' ? whenVisible(image, () => {
+  const stopVisible = typeof lazy === 'string' ? whenVisible(image, () => {
     if (!alive()) return;
     visibleCover = true;
     image.setAttribute('fetchpriority', 'high');
     coverPreview?.setAttribute('fetchpriority', 'high');
     start();
   }) : lazy && (browser || resolving) ? whenVisible(image, start) : undefined;
-  const stopNearby = lazy === 'cover' ? whenVisible(image, () => {
+  const stopNearby = typeof lazy === 'string' ? whenVisible(image, () => {
     // Give viewport intersections from the same layout pass the first read slots.
     nearbyFrame = requestAnimationFrame(() => {
       if (visibleCover || !alive()) return;
@@ -187,10 +168,10 @@ export function bindNoteImage(image: HTMLImageElement, source: string, onError?:
     stopNearby?.();
     cancelAnimationFrame(nearbyFrame);
     cancelRead?.();
-    image.removeEventListener('load', cacheLoadedCover);
+    releaseCover?.();
     coverPreview?.removeAttribute('src');
     coverPreview?.removeAttribute('data-ready');
-    if (previewURL) URL.revokeObjectURL(previewURL);
+    image.removeAttribute('data-cover-retry');
     if (objectURL) URL.revokeObjectURL(objectURL);
     if (browser) image.removeAttribute('src');
   };

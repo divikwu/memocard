@@ -256,16 +256,18 @@ extension NativeHost {
                     id: "text",
                     fields: [
                         NativeField(
-                            id: "text", title: "记下此刻的想法…", value: capture?.body ?? "", kind: "multiline", disabled: busy)
+                            id: "text", title: "记下此刻的想法…", value: capture?.body ?? "", kind: "multiline",
+                            disabled: busy)
                     ]),
                 NativeSection(
                     id: "images",
                     actions: [NativeAction(id: "image", title: "添加图片", disabled: busy)]
-                        + images.map { NativeAction(id: "remove-image:" + $0.path, title: "移除图片", imagePath: $0.path) }),
+                        + images.map { NativeAction(id: "remove-image:" + $0.path, title: "移除图片", imagePath: $0.path, disabled: busy) }),
                 NativeSection(
                     id: "more",
                     actions: [NativeAction(id: "continue", title: "切换为页面"), NativeAction(id: "drafts", title: "保留草稿")]
-                        + (capture?.nonempty == true ? [NativeAction(id: "new", title: "另建笔记", icon: "square.and.pencil")] : [])),
+                        + (capture?.nonempty == true || capture?.isImportingPhotos == true
+                            ? [NativeAction(id: "new", title: "另建笔记", icon: "square.and.pencil")] : [])),
             ],
             primary: NativeAction(id: "record", title: "记录", disabled: busy || capture?.canRecord != true))
     }
@@ -426,6 +428,7 @@ extension NativeHost {
         switch action {
         case "text": session.body = value ?? ""
         case "close", "drafts", "continue", "record", "new":
+            if action == "record", !session.canRecord { return }
             busy = true
             render()
             run {
@@ -433,6 +436,8 @@ extension NativeHost {
                     self.busy = false
                     self.render()
                 }
+                if let task = session.photoImportTask, await !task.value { return }
+                guard self.capture === session, self.vault === session.vault, self.overlay == "capture" else { return }
                 if action == "record" {
                     try await session.flush()
                     self.finishCapture()
@@ -446,8 +451,7 @@ extension NativeHost {
                 }
                 if action == "continue" {
                     if session.inheritedTags.isEmpty { session.inheritedTags = self.collectionTags }
-                    session.integrateAttachments()
-                    session.autoCommit = true
+                    session.continueCaptureAsPage()
                     self.editor = session
                     self.finishCapture()
                 }
