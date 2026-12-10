@@ -614,6 +614,83 @@ async function serveLinkedNote(page, authentication = Promise.resolve(), saveNot
 }
 
 for (const engine of [chromium, webkit]) {
+  test(`opening an image note from the list leaves its blocks unselected in ${engine.name()}`, {timeout: 30_000}, async () => {
+    const browser = await engine.launch();
+    try {
+      const image = '![](./assets/cover.jpg)';
+      for (const [width, body] of [[1466, image], [1466, '#ai\n\n' + image], [390, '#ai\n\n' + image]]) {
+        const page = await browser.newPage({viewport: {width, height: 950}});
+        const {note, operations} = await serveLinkedNote(page, undefined, () => assert.fail('Opening a note must not save it'));
+        note.body = body;
+        await page.route('**/api/assets/assets/cover.jpg', route => route.fulfill({
+          path: fileURLToPath(new URL('../tests/fixtures/images/sample.livephoto/cover.jpg', import.meta.url)),
+          contentType: 'image/jpeg',
+        }));
+        await page.goto(baseURL + '/#/notes');
+        await page.getByRole('button', {name: '打开 ' + note.title, exact: true}).click();
+        const photo = page.locator('.rich-image img');
+        await photo.evaluate(img => img.decode());
+        const editor = page.getByRole('textbox', {name:'笔记内容'});
+        assert.equal(await editor.locator('.ProseMirror-selectednode').count(), 0, `Unexpected block selection at ${width}px in ${body}`);
+        assert.equal(await page.locator('.rich-block-highlights path').count(), 0);
+        if (body === image) {
+          const gap = editor.locator('.ProseMirror-gapcursor');
+          assert.equal(await gap.evaluate(el => getComputedStyle(el).display), 'none', 'Opening a photo should not show an insertion caret');
+          await page.getByRole('textbox', {name:'页面标题'}).press('Enter');
+          assert.equal(await gap.evaluate(el => getComputedStyle(el).display), 'block', 'Entering the body should reveal the insertion caret');
+        }
+        if (width === 1466) {
+          await photo.hover();
+          await page.getByRole('button', {name:'内容块操作'}).click();
+          await editor.locator('.ProseMirror-selectednode .rich-image').waitFor();
+          await page.locator('.rich-block-highlights path').waitFor();
+        }
+        assert.ok(!operations.includes('saveNote'));
+        await page.close();
+      }
+    } finally { await browser.close(); }
+  });
+
+  test(`editing the title keeps the decoded Live Photo in place in ${engine.name()}`, {timeout: 30_000}, async () => {
+    const browser = await engine.launch();
+    try {
+      const page = await browser.newPage();
+      const {note, url} = await serveLinkedNote(page, undefined, (saved, params) => {
+        Object.assign(saved, {title: params.title, body: params.body, contentHash: 'updated-hash'});
+        return {ok: true, data: saved};
+      });
+      note.body = '![](./assets/sample.livephoto/cover.jpg)';
+      await page.route('**/api/assets/assets/sample.livephoto/cover.jpg', route => route.fulfill({
+        path: fileURLToPath(new URL('../tests/fixtures/images/sample.livephoto/cover.jpg', import.meta.url)),
+        contentType: 'image/jpeg',
+      }));
+      await page.goto(url);
+      const image = page.locator('.rich-image img');
+      await image.evaluate(img => img.decode());
+      const cover = await image.elementHandle();
+      const title = page.getByRole('textbox', {name: '页面标题'});
+      const original = await title.inputValue();
+      await title.focus();
+      await title.evaluate(el => el.setSelectionRange(el.value.length, el.value.length));
+      const coverTop = await image.evaluate(img => img.getBoundingClientRect().top);
+      await Promise.all([
+        page.waitForResponse(response => response.url().endsWith('/api/bridge') && response.request().postDataJSON()?.operation === 'saveNote'),
+        title.pressSequentially('abc'),
+      ]);
+      assert.equal(await title.inputValue(), original + 'abc');
+      assert.equal(note.title, original + 'abc');
+      assert.equal(note.body, '![](./assets/sample.livephoto/cover.jpg)');
+      assert.ok(await image.evaluate((img, previous) => img === previous && img.naturalWidth > 0, cover), 'typing must retain the decoded image');
+      assert.ok(Math.abs(await image.evaluate(img => img.getBoundingClientRect().top) - coverTop) < 1);
+      await title.press('Control+z');
+      assert.equal(await title.inputValue(), original);
+      await title.press('Control+Shift+z');
+      assert.equal(await title.inputValue(), original + 'abc');
+      assert.ok(await title.evaluate(el => el === document.activeElement));
+      assert.ok(await image.evaluate((img, previous) => img === previous && img.naturalWidth > 0, cover));
+    } finally { await browser.close(); }
+  });
+
   test(`quick capture tag picker stays transparent at the end of its exit in ${engine.name()}`, {timeout: 15_000}, async () => {
     const browser = await engine.launch();
     try {

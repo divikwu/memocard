@@ -96,6 +96,60 @@ test("the Web block handle follows the pointer, holds across the gutter and fade
   expect(editor.state.doc.nodeAt(editor.state.selection.from)?.textContent).toBe("Second");
 });
 
+test("the block handle follows list rows in order across nested lists and the gap before a heading", async () => {
+  const { field, getByRole, onChange } = await outlineFixture("Intro\n\n- First\n- Parent\n  - Child\n  - Last child\n- Last row\n\n### Next section\n\nBody");
+  const controls = getByRole("button", { name: "内容块操作" }).parentElement!;
+  const first = Math.ceil(field.querySelector("p")!.getBoundingClientRect().top);
+  const last = Math.floor(field.querySelector("h3")!.getBoundingClientRect().bottom);
+  for (const x of [field.getBoundingClientRect().left + 90, field.getBoundingClientRect().left - 50]) {
+    for (const direction of [1, -1]) {
+      let start: number | undefined, previous: number | undefined;
+      for (let y = direction === 1 ? first : last; y >= first && y <= last; y += direction) {
+        fireEvent.mouseMove(document.elementFromPoint(x, y)!, { clientX: x, clientY: y });
+        const top = parseFloat(controls.style.top);
+        start ??= top;
+        if (previous !== undefined) expect((top - previous) * direction, `pointer at ${x}, ${y}`).toBeGreaterThanOrEqual(-1);
+        previous = top;
+      }
+      expect((previous! - start!) * direction).toBeGreaterThan((last - first) / 2);
+    }
+  }
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test("hovering a heading only shows its fold arrow alongside the moving grip", async () => {
+  await commands.setReducedMotion("no-preference");
+  const { field, getByRole, findByRole } = await outlineFixture("- First\n- Last row\n\n### Next section\n\nBody");
+  const grip = getByRole("button", { name: "内容块操作" });
+  const fold = await findByRole("button", { name: "收起“Next section”章节" });
+  await userEvent.hover(within(field).getByText("Last row"));
+  await waitFor(() => expect(getComputedStyle(grip.parentElement!).opacity).toBe("1"));
+  await userEvent.hover(field.querySelector("h3")!);
+  for (let frame = 0; frame < 60; frame++) {
+    const opacity = Number(getComputedStyle(fold).opacity);
+    if (opacity > 0.05) {
+      const arrow = fold.getBoundingClientRect(), handle = grip.getBoundingClientRect();
+      expect(Math.abs(arrow.top - handle.top)).toBeLessThan(2);
+      expect(Math.abs(handle.left - arrow.right - 2)).toBeLessThan(2);
+    }
+    if (opacity === 1) break;
+    await new Promise(requestAnimationFrame);
+  }
+  expect(getComputedStyle(fold).opacity).toBe("1");
+});
+
+test("hovering a heading inside a quote reveals its own fold button", async () => {
+  const { field, findByRole, onChange } = await outlineFixture("> ## Nested\n>\n> Inside\n\nOutside");
+  const fold = await findByRole("button", { name: "收起“Nested”章节" });
+  await userEvent.hover(field.querySelector("blockquote h2")!);
+  await waitFor(() => expect(getComputedStyle(fold).opacity).toBe("1"));
+  await userEvent.click(fold);
+  expect(fold).toHaveAttribute("aria-expanded", "false");
+  expect(within(field).getByText("Inside")).not.toBeVisible();
+  expect(within(field).getByText("Outside")).toBeVisible();
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 test("floating note outline follows heading edits, duplicate titles, and its two-heading threshold", async () => {
   const { editor, queryByRole, findByRole } = await outlineFixture("## One\n\nBody");
   expect(queryByRole("button", { name: "打开笔记目录" })).toBeNull();
@@ -172,6 +226,8 @@ test("floating note outline reveals the current item when a long menu opens or t
   const body = Array.from({ length: 60 }, (_, index) => `## Chapter ${index + 1}\n\nThis chapter has a body paragraph.`).join("\n\n");
   const { container, scroller, findByRole, queryByRole } = await outlineFixture(body);
   const trigger = await findByRole("button", { name: "打开笔记目录" });
+  // Font swaps can move the last chapter after the initial scrollHeight is measured.
+  await document.fonts.ready;
   scroller.scrollTo({ top: scroller.scrollHeight, behavior: "instant" });
   await waitFor(() => expect(container.querySelector(".ui-note-outline-marks > span:last-child")?.hasAttribute("data-active")).toBe(true));
   const beforeOpen = scroller.scrollTop;
@@ -319,7 +375,7 @@ for (const size of ["14", "16"]) test(`heading fold stays visible across the gut
   await userEvent.hover(other);
   expect(getComputedStyle(fold).opacity).toBe("0");
   await userEvent.hover(heading);
-  expect(getComputedStyle(fold).opacity).toBe("1");
+  await waitFor(() => expect(getComputedStyle(fold).opacity).toBe("1"));
   await userEvent.click(fold);
   await userEvent.hover(other);
   expect(getComputedStyle(fold).opacity).toBe("0");
@@ -617,7 +673,8 @@ test("resizing image columns keeps the note scrolled away from the existing care
     await userEvent.dragAndDrop(handle, figure, { targetPosition: { x: figure.clientWidth * .6, y: figure.clientHeight / 2 } });
     expect(figure.getAttribute("data-image-columns")).not.toBe("50,50");
     expect(editor.state.selection.eq(selection)).toBe(true);
-    expect(scroller.scrollTop).toBeCloseTo(scrollTop, 0);
+    // Restoring a fractional scroll offset can round it by half a CSS pixel.
+    expect(Math.abs(scroller.scrollTop - scrollTop)).toBeLessThanOrEqual(0.5);
   } finally { restoreAssets(); }
 });
 

@@ -113,8 +113,8 @@ return function Editor({ initial, initialNote, recentNote, capabilities, pending
   });
   useEffect(() => {
     session.activate();
-    if (autoFocus) { if (titleFirst) titleField.current?.focus(); else if (!stableBodyPosition) field.current?.focus(); }
-    else page.current?.focus({preventScroll:true});
+    if (!autoFocus) page.current?.focus({preventScroll:true});
+    else if (titleFirst) titleField.current?.focus();
     if (!initialDraft.baseHash && initialDraft.title !== undefined && canSave) void session.save().catch(() => undefined);
     if (initialDraft.updatedAt && canSave) session.update(session.current.body);
     const unload = (event: BeforeUnloadEvent) => { if (session.dirty) { event.preventDefault(); event.returnValue = ''; } };
@@ -128,7 +128,7 @@ return function Editor({ initial, initialNote, recentNote, capabilities, pending
       document.removeEventListener('visibilitychange', hidden);
       window.removeEventListener(localWebReconnected, reconnected);
     };
-  }, [session, initialDraft, canSave, titleFirst, autoFocus, stableBodyPosition]);
+  }, [session, initialDraft, canSave, titleFirst, autoFocus]);
   function applyNoteEdit(next: NoteEdit, previous: NoteEdit) {
     if (recordingSavedValue.current) return;
     if (next.title !== previous.title) {
