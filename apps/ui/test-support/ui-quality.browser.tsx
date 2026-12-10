@@ -1098,9 +1098,17 @@ test("a cached cover preview fills the card before the sharp image arrives", asy
     expect(preview.naturalWidth).toBe(40);
     expect(preview).toHaveAttribute("aria-hidden", "true");
     expect(sharp).not.toBeVisible();
-    finishLoad(blob);
-    await waitFor(() => expect(sharp).toBeVisible());
-    await waitFor(() => expect(preview).not.toBeVisible());
+    await act(async () => {
+      // Releasing the asset read still leaves decoding and the native load event pending.
+      const loaded = new Promise<void>((resolve, reject) => {
+        sharp.addEventListener("load", () => resolve(), { once: true });
+        sharp.addEventListener("error", () => reject(new Error("Sharp cover failed to load")), { once: true });
+      });
+      finishLoad(blob);
+      await loaded;
+    });
+    expect(sharp).toBeVisible();
+    expect(preview).not.toBeVisible();
     expect(surface.getBoundingClientRect().toJSON()).toEqual(bounds);
   } finally { finishLoad(blob); view.unmount(); canvasSpy.mockRestore(); release(); }
 });
@@ -1543,8 +1551,13 @@ for (const mode of ["light", "dark"] as const) {
           await userEvent.click(target);
           editor.querySelector<HTMLElement>(".tableWrapper")!.focus();
         } else {
-          await userEvent.click(target, { position: { x: 4, y: target.clientHeight / 2 } });
-          await waitFor(() => expect(tiptap.state.selection.$from.parent.textContent).toBe(target.textContent));
+          // Start the keyboard interaction with the caret in the second item.
+          act(() => {
+            tiptap.commands.setTextSelection(tiptap.view.posAtDOM(target, 0));
+            tiptap.view.focus();
+          });
+          expect(tiptap.state.selection.$from.parent.textContent).toBe(target.textContent);
+          expect(target.contains(document.getSelection()?.anchorNode ?? null)).toBe(true);
         }
         for (const key of ["{Tab}", "{Shift>}{Tab}{/Shift}"]) {
           await userEvent.keyboard(key);
