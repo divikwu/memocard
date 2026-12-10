@@ -64,7 +64,9 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - if: fromJSON(needs.changes.outputs.plan).design == 'ui'
+      - if: fromJSON(needs.changes.outputs.plan).design == 'browser'
+        run: pnpm audit --prod
+      - if: fromJSON(needs.changes.outputs.plan).design == 'ui' || fromJSON(needs.changes.outputs.plan).design == 'browser'
         run: pnpm --filter @memocard/ui exec playwright install chromium firefox webkit
       - run: node scripts/verify-changed.mjs design
         env:

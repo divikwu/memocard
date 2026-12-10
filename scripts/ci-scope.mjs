@@ -11,6 +11,12 @@ export function isDocumentation(path) {
     || /^apps\/ui\/(ui\/stories|\.storybook)\/.+\.(tsx?|css|html|mdx?)$/s.test(path);
 }
 
+// Only these standalone test files are registered in vitest.storybook.config.ts.
+const browserSuites = new Set([
+  'test-support/interface-themes.browser.tsx',
+  'test-support/note-typography.browser.tsx',
+  'test-support/ui-quality.browser.tsx',
+]);
 const platforms = ['ios', 'service'];
 const full = { design: 'ui', web: true, unit: false, smoke: false, native: true, surfaces: true, platforms };
 
@@ -20,12 +26,17 @@ export function classifyDiff(raw) {
   if (fields.length % 2) return full;
   const plan = { design: 'none', web: false, unit: false, smoke: false, native: false, surfaces: false, platforms: [] };
   const builds = new Set();
+  const browserFiles = [];
   for (let index = 0; index < fields.length; index += 2) {
     const entry = /^:(\d{6}) (\d{6}) [0-9a-f]+ [0-9a-f]+ ([AMD])$/.exec(fields[index]);
     const path = fields[index + 1];
     if (!entry || !entry.slice(1, 3).every(mode => ['000000', '100644', '100755'].includes(mode))
         || path.split('/').some(part => !part || part === '.' || part === '..')) return full;
-    if (isDocumentation(path)) {
+    if (path === 'design/token-coverage.generated.md') {
+      if (plan.design !== 'ui') plan.design = 'tokens';
+    } else if (path === 'apps/ui/vite.storybook.config.ts') {
+      plan.design = 'ui';
+    } else if (isDocumentation(path)) {
       if (path.startsWith('apps/ui/')) plan.design = 'ui';
       else if (plan.design === 'none') plan.design = 'docs';
     } else if (path === 'scripts/test-default-ui.mjs') {
@@ -34,6 +45,8 @@ export function classifyDiff(raw) {
         || /^apps\/ui\/(test-support|ui-state-fixtures)\/.+\.(tsx?|css)$/s.test(path)) {
       if (!/\.test\.tsx?$/.test(path)) plan.design = 'ui';
       plan.unit = true;
+      const file = path.slice('apps/ui/'.length);
+      if (entry[3] === 'M' && browserSuites.has(file)) browserFiles.push(file);
     } else if (/^apps\/ui\/(src\/(?!generated\/)|ui\/(business|web)\/).+\.(tsx?|css)$/s.test(path)) {
       if (/\.test\.tsx?$/.test(path)) {
         plan.unit = true;
@@ -55,6 +68,9 @@ export function classifyDiff(raw) {
     } else {
       return full;
     }
+  }
+  if (browserFiles.length === fields.length / 2) {
+    return { ...plan, design: 'browser', unit: false, browserFiles };
   }
   // verify:web includes both UI unit tests and the production browser smoke suite.
   if (plan.web) {
@@ -90,8 +106,10 @@ export function gatePasses(needs) {
   if (needs.changes?.result !== 'success') return false;
   let plan;
   try { plan = JSON.parse(needs.changes.outputs.plan); } catch { return false; }
-  if (!plan || !['none', 'docs', 'ui'].includes(plan.design) || !['web', 'unit', 'smoke', 'native', 'surfaces'].every(key => typeof plan[key] === 'boolean')
+  if (!plan || !['none', 'docs', 'tokens', 'browser', 'ui'].includes(plan.design) || !['web', 'unit', 'smoke', 'native', 'surfaces'].every(key => typeof plan[key] === 'boolean')
       || !Array.isArray(plan.platforms) || !plan.platforms.every(platform => platforms.includes(platform))) return false;
+  if (plan.design === 'browser' && !(Array.isArray(plan.browserFiles) && plan.browserFiles.length
+      && plan.browserFiles.every(file => browserSuites.has(file)))) return false;
   const build = plan.platforms.length > 0;
   const required = { design: plan.design !== 'none', 'release-web': plan.web || plan.unit || plan.smoke || build, 'release-native': plan.native,
     'native-surfaces': plan.surfaces, 'native-build': build };

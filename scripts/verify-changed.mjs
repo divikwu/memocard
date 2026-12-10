@@ -4,7 +4,16 @@ import { classifyDiff } from './ci-scope.mjs';
 
 // The local entry point and the CI jobs run the same design and Web commands.
 export function designChecks(plan) {
-  if (plan.design === 'docs') return ['check:design-inventory', 'test:design-inventory'];
+  if (plan.design === 'browser') {
+    return ['--filter @memocard/ui typecheck:storybook',
+      '--filter @memocard/ui exec eslint ' + plan.browserFiles.join(' '),
+      ...plan.browserFiles.map(file => '--filter @memocard/ui test:storybook ' + file)];
+  }
+  if (plan.design === 'docs' || plan.design === 'tokens') {
+    const checks = ['check:design-inventory', 'test:design-inventory'];
+    if (plan.design === 'tokens') checks.push('tokens:check');
+    return checks;
+  }
   if (plan.design !== 'ui') return [];
   const checks = ['verify:design', 'verify:ui:preview'];
   if (!plan.web && !plan.unit) checks.push('--filter @memocard/ui test:ui');
