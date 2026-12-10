@@ -55,6 +55,10 @@ export function classifyDiff(raw) {
         plan.web = true;
         builds.add('service');
       }
+    } else if (path === 'apps/apple/Tests/test_surface_probe_environment.py' || path === 'apps/apple/Tests/test_surface_probe_launch.py') {
+      plan.controller = true;
+    } else if (path === 'apps/apple/Tests/NativeSurfaceSubscriptionHarness.swift' || path === 'apps/apple/Tests/run-surface-subscriptions.py') {
+      plan.surfaces = true;
     } else if (/^packages\/native-core\/Sources\/.+\.swift$/.test(path)) {
       plan.native = true;
       plan.surfaces = true;
@@ -108,12 +112,14 @@ export function gatePasses(needs) {
   try { plan = JSON.parse(needs.changes.outputs.plan); } catch { return false; }
   if (!plan || !['none', 'docs', 'tokens', 'browser', 'ui'].includes(plan.design) || !['web', 'unit', 'smoke', 'native', 'surfaces'].every(key => typeof plan[key] === 'boolean')
       || !Array.isArray(plan.platforms) || !plan.platforms.every(platform => platforms.includes(platform))) return false;
+  if (plan.controller !== undefined && plan.controller !== true) return false;
   if (plan.design === 'browser' && !(Array.isArray(plan.browserFiles) && plan.browserFiles.length
       && plan.browserFiles.every(file => browserSuites.has(file)))) return false;
-  const build = plan.platforms.length > 0;
-  const required = { design: plan.design !== 'none', 'release-web': plan.web || plan.unit || plan.smoke || build, 'release-native': plan.native,
-    'native-surfaces': plan.surfaces, 'native-build': build };
-  return Object.values(required).some(Boolean) && Object.entries(required).every(([job, run]) =>
+  const service = plan.platforms.includes('service');
+  const required = { design: plan.design !== 'none', 'release-web': plan.web || plan.unit || plan.smoke || service, 'release-native': plan.native || plan.platforms.includes('ios'),
+    'native-surfaces': plan.surfaces, 'build-service': service };
+  // The changes job itself runs the Python controller tests on Ubuntu.
+  return (plan.controller === true || Object.values(required).some(Boolean)) && Object.entries(required).every(([job, run]) =>
     needs[job]?.result === (run ? 'success' : 'skipped'));
 }
 

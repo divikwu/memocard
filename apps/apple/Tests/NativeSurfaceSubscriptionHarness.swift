@@ -1296,7 +1296,11 @@ enum NativeSurfaceSubscriptionProbe {
                 controller.view.layoutIfNeeded()
                 field = textField(in: controller.view)
                 return field?.window != nil && field?.text == "A" && field?.isFirstResponder == true
-            }), let field, let delegate = field.delegate else { return nil }
+            }) else {
+                print("NATIVE_INPUT_INTERACTION_ACTUAL event=\(event) text=\(field?.text ?? "nil") focused=\(field?.isFirstResponder == true) keyWindow=\(field?.window?.isKeyWindow == true)")
+                return nil
+            }
+            guard let field, let delegate = field.delegate else { return nil }
             print("NATIVE_SURFACE_PROBE_STAGE ui-case-ready event=\(event)")
 
             print("NATIVE_SURFACE_PROBE_STAGE ui-case-action-start event=\(event)")
@@ -1482,7 +1486,10 @@ enum NativeSurfaceSubscriptionProbe {
                 model.select(.empty)
                 guard await waitForUI("preview empty query reaches actual field", until: {
                     textField(in: controller.view)?.text == "未匹配的词" && model.surface.message == "没有找到相关笔记"
-                }) else { return nil }
+                }) else {
+                    print("NATIVE_PREVIEW_EMPTY_ACTUAL text=\(textField(in: controller.view)?.text ?? "nil") message=\(model.surface.message ?? "nil")")
+                    return nil
+                }
             } else {
                 var editor: UITextView?
                 guard await waitForUI("preview capture editor ready", until: {
@@ -1644,12 +1651,18 @@ enum NativeSurfaceSubscriptionProbe {
 
     private static func waitForUI(_ description: String, until condition: () -> Bool) async -> Bool {
         let deadline = ContinuousClock.now + .seconds(5)
-        while ContinuousClock.now < deadline {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(10))
+        // A busy main actor can resume the observer after the deadline even though
+        // UIKit already applied the update. Sample once on waking before timing out.
+        while !condition() {
+            let now = ContinuousClock.now
+            guard now < deadline else {
+                print("NATIVE_INPUT_INTERACTION_FAILED \(description)")
+                return false
+            }
+            do { try await Task.sleep(until: min(now + .milliseconds(10), deadline), clock: .continuous) }
+            catch { return false }
         }
-        print("NATIVE_INPUT_INTERACTION_FAILED \(description)")
-        return false
+        return true
     }
     #endif
 }

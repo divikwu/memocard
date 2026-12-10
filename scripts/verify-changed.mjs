@@ -24,13 +24,14 @@ export function webChecks(plan) {
   if (plan.web) return ['verify:web'];
   const checks = [];
   if (plan.unit) checks.push('--filter @memocard/ui typecheck', '--filter @memocard/ui lint', '--filter @memocard/ui test');
-  if (plan.smoke || plan.platforms.length) checks.push('--filter @memocard/ui build', 'check:bundle');
+  if (plan.smoke || plan.platforms.includes('service')) checks.push('--filter @memocard/ui build', 'check:bundle');
   if (plan.smoke) checks.push('test:default-ui');
   return checks;
 }
 
 export function localChecks(plan) {
   const checks = [...designChecks(plan), ...webChecks(plan)];
+  if (plan.controller && !plan.surfaces) checks.push('test:surface-controller');
   if (plan.native) checks.push('verify:native:all');
   if (plan.surfaces) checks.push('check:apple-project', 'test:native-surfaces');
   return [...checks, ...plan.platforms.map(platform => 'build:' + platform)];

@@ -28,7 +28,7 @@ jobs:
       - name: Test CI routing and environment controller
         run: |
           node --test scripts/ci-scope.test.mjs scripts/verify-changed.test.mjs scripts/verified-web.test.mjs
-          python3 -m unittest discover -s apps/apple/Tests -p 'test_surface_probe_*.py' -b
+          npm run test:surface-controller
       - name: Find successful verification of the previous main commit
         id: baseline
         if: github.event_name == 'push'
@@ -45,6 +45,9 @@ jobs:
         env:
           VERIFIED_MAIN: ${{ steps.baseline.outputs.sha }}
         run: node scripts/ci-scope.mjs
+      - name: Verify generated Xcode project
+        if: fromJSON(steps.scope.outputs.plan).surfaces
+        run: python3 scripts/generate-project.py --check
   design:
     needs: changes
     if: fromJSON(needs.changes.outputs.plan).design != 'none'
@@ -73,7 +76,7 @@ jobs:
           CI_PLAN: ${{ needs.changes.outputs.plan }}
   release-web:
     needs: changes
-    if: fromJSON(needs.changes.outputs.plan).web || fromJSON(needs.changes.outputs.plan).unit || fromJSON(needs.changes.outputs.plan).smoke || join(fromJSON(needs.changes.outputs.plan).platforms, ',') != ''
+    if: fromJSON(needs.changes.outputs.plan).web || fromJSON(needs.changes.outputs.plan).unit || fromJSON(needs.changes.outputs.plan).smoke || contains(fromJSON(needs.changes.outputs.plan).platforms, 'service')
     runs-on: ubuntu-latest
     container:
       image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f
@@ -121,8 +124,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: xcodebuild -version
-      - name: Verify generated Xcode project
-        run: python3 scripts/generate-project.py --check
       - name: Test native surfaces in Simulator
         run: |
           mkdir -p build/verification
@@ -140,7 +141,7 @@ jobs:
             build/verification/native-surfaces/*.json
   release-native:
     needs: changes
-    if: fromJSON(needs.changes.outputs.plan).native
+    if: fromJSON(needs.changes.outputs.plan).native || contains(fromJSON(needs.changes.outputs.plan).platforms, 'ios')
     runs-on: macos-26
     timeout-minutes: 45
     defaults:
@@ -151,30 +152,34 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: xcodebuild -version
-      - uses: pnpm/action-setup@v6
+      - if: fromJSON(needs.changes.outputs.plan).native
+        uses: pnpm/action-setup@v6
         with:
           version: 10.34.1
-      - uses: actions/setup-node@v7
+      - if: fromJSON(needs.changes.outputs.plan).native
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Test native core and TCP bridge
+      - if: fromJSON(needs.changes.outputs.plan).native
+        run: pnpm install --frozen-lockfile
+      - if: fromJSON(needs.changes.outputs.plan).native
+        name: Test native core and TCP bridge
         run: pnpm test:native && pnpm test:native-network
-      - name: Test local service
+      - if: fromJSON(needs.changes.outputs.plan).native
+        name: Test local service
         run: pnpm test:service
-      - name: Test native sidebar index
+      - if: fromJSON(needs.changes.outputs.plan).native
+        name: Test native sidebar index
         run: pnpm test:sidebar-native
-  # Each matrix entry has its own checkout and DerivedData. Only Service embeds Web.
-  native-build:
+      - name: Build iOS app
+        if: contains(fromJSON(needs.changes.outputs.plan).platforms, 'ios')
+        run: bash scripts/build-apple.sh ios
+  build-service:
     needs: [changes, release-web]
-    if: join(fromJSON(needs.changes.outputs.plan).platforms, ',') != ''
+    if: contains(fromJSON(needs.changes.outputs.plan).platforms, 'service')
     runs-on: macos-26
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: ${{ fromJSON(needs.changes.outputs.plan).platforms }}
     defaults:
       run:
         shell: bash
@@ -188,28 +193,18 @@ jobs:
           node-version: 24
       - run: xcodebuild -version
       - uses: actions/download-artifact@v8
-        if: matrix.platform == 'service'
         with:
           name: verified-web-${{ github.sha }}-${{ github.run_id }}
           path: build/verified-web
       - name: Verify and restore this revision's Web resources
-        if: matrix.platform == 'service'
         run: node scripts/verified-web.mjs restore build/verified-web apps/ui/dist
-      - name: Build app
-        env:
-          MEMOCARD_BUILD_PLATFORM: ${{ matrix.platform }}
-        run: |
-          if [[ "$MEMOCARD_BUILD_PLATFORM" == service ]]; then
-            bash scripts/build-service.sh
-          else
-            bash scripts/build-apple.sh "$MEMOCARD_BUILD_PLATFORM"
-          fi
+      - name: Build Service app
+        run: bash scripts/build-service.sh
       - name: Verify service signature
-        if: matrix.platform == 'service'
         run: codesign --verify --deep --strict build/local-service/MemoCardService.app
   # Keep the existing required check name; a skipped native job is not a release pass.
   release:
-    needs: [changes, design, release-web, release-native, native-surfaces, native-build]
+    needs: [changes, design, release-web, release-native, native-surfaces, build-service]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 3
