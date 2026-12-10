@@ -229,8 +229,15 @@ test("floating note outline reveals the current item when a long menu opens or t
   await document.fonts.ready;
   scroller.tabIndex = -1;
   scroller.focus({ preventScroll: true });
-  await userEvent.keyboard("{End}");
-  await waitFor(() => expect(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop).toBeLessThanOrEqual(1));
+  expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight);
+  await act(async () => {
+    const settled = new Promise<void>(resolve => scroller.addEventListener("scrollend", () => resolve(), { once: true }));
+    await userEvent.keyboard("{End}");
+    await settled;
+    // The outline samples the final scroll position on the next animation frame.
+    await new Promise(requestAnimationFrame);
+  });
+  expect(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop).toBeLessThanOrEqual(1);
   await waitFor(() => expect(container.querySelector(".ui-note-outline-marks > span:last-child")).toHaveAttribute("data-active"));
   const beforeOpen = scroller.scrollTop;
   await userEvent.hover(trigger);
