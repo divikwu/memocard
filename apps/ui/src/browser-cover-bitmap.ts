@@ -1,0 +1,52 @@
+import { imageSize } from 'image-size';
+import { CoverBudgetError, coverBitmapSize, maxOriginalCoverPixels, type CoverSize } from './cover-decode-budget';
+
+export async function isAnimated(blob: Blob) {
+  if (blob.type === 'image/gif') return true;
+  if (blob.type === 'image/webp') {
+    const header = new Uint8Array(await blob.slice(0, 21).arrayBuffer());
+    return String.fromCharCode(...header.slice(12, 16)) === 'VP8X' && (header[20] & 2) !== 0;
+  }
+  if (blob.type === 'image/png') {
+    // APNG requires acTL before its first IDAT. Skip chunk payloads (e.g. ICC profiles).
+    for (let offset = 8; offset + 8 <= blob.size;) {
+      const header = await blob.slice(offset, offset + 8).arrayBuffer();
+      const type = new DataView(header).getUint32(4);
+      if (type === 0x6163544c) return true; // acTL
+      if (type === 0x49444154) break; // IDAT
+      offset += 12 + new DataView(header).getUint32(0);
+    }
+  }
+  return false;
+}
+
+export async function imageGeometry(original: Blob) {
+  // Supported attachments are size-limited when read. Most headers fit in the first slice.
+  const header = new Uint8Array(await original.slice(0, 256 * 1024).arrayBuffer());
+  let info;
+  try { info = imageSize(header); }
+  catch (error) {
+    if (header.length === original.size) throw error;
+    info = imageSize(new Uint8Array(await original.arrayBuffer()));
+  }
+  const source = (info.orientation ?? 1) >= 5 ? { width: info.height, height: info.width } : info;
+  const highDepth = (original.type === 'image/png' && header[24] === 16) || original.type === 'image/heic';
+  return { width: source.width, height: source.height, highDepth };
+}
+
+export async function readCoverBitmap(original: Blob, target: CoverSize) {
+  const source = await imageGeometry(original);
+  const resize = coverBitmapSize(source, target, original.size, source.highDepth ? 12 : 6);
+  const canShowOriginal = source.width * source.height <= maxOriginalCoverPixels;
+  if (typeof createImageBitmap !== 'function' || await isAnimated(original)) {
+    if (canShowOriginal) return;
+    throw new CoverBudgetError('原图超过卡片显示预算。');
+  }
+  try {
+    const bitmap = await createImageBitmap(original, { resizeWidth: resize.width, resizeHeight: resize.height, resizeQuality: 'high' });
+    return { source, bitmap };
+  } catch (error) {
+    if (canShowOriginal) return;
+    throw error;
+  }
+}

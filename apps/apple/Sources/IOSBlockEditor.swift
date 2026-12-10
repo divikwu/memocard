@@ -7,6 +7,7 @@ struct IOSBlockEditor<Header: View>: View {
     let session: IOSEditSession
     let document: IOSNoteBlocks
     let tableScrollInset: CGFloat
+    let editingContent: Bool
     @Binding var selection: NSRange
     @ViewBuilder let header: (Bool) -> Header
     @State private var reorder = BlockReorder()
@@ -27,7 +28,11 @@ struct IOSBlockEditor<Header: View>: View {
             }
             header(showsGallery)
             ForEach(layout.rows) { row in
-                blockRow(row).id(row.id)
+                let prefix = !editingContent && !targets.isEmpty && row.id == document.blocks.first?.id
+                    ? repeatedTitleLength(in: row.block) : 0
+                if prefix == 0 || prefix < row.block.source.utf16.count {
+                    blockRow(row, skipping: prefix).id(row.id)
+                }
             }
             Color.clear.frame(height: 48).contentShape(Rectangle())
                 .onTapGesture {
@@ -42,7 +47,14 @@ struct IOSBlockEditor<Header: View>: View {
         }
     }
 
-    @ViewBuilder private func blockRow(_ row: IOSBlockDisplayRow) -> some View {
+    private func repeatedTitleLength(in block: IOSNoteBlock) -> Int {
+        guard block.kind == .paragraph, !session.title.isEmpty else { return 0 }
+        let line = block.source.prefix { !$0.isNewline }
+        guard line == session.title else { return 0 }
+        return (block.source as NSString).lineRange(for: NSRange(location: 0, length: 0)).length
+    }
+
+    @ViewBuilder private func blockRow(_ row: IOSBlockDisplayRow, skipping prefix: Int) -> some View {
         if row.pictures.isEmpty {
             let gap = spacing(before: row.block)
             VStack(alignment: .leading, spacing: 0) {
@@ -52,7 +64,7 @@ struct IOSBlockEditor<Header: View>: View {
                         .accessibilityHidden(true)
                 }
                 IOSBlockRow(host: host, session: session, document: document, block: row.block,
-                            tableScrollInset: tableScrollInset, selection: $selection)
+                            tableScrollInset: tableScrollInset, hiddenTitleLength: prefix, selection: $selection)
             }
             .background {
                 BlockDragArea(reorder: reorder, id: row.id, canLift: document.focused != row.id) { id, after in
@@ -283,6 +295,7 @@ private struct IOSBlockRow: View {
     let block: IOSNoteBlock
     @Environment(\.iosAppearance) private var appearance
     let tableScrollInset: CGFloat
+    let hiddenTitleLength: Int
     @Binding var selection: NSRange
     @ScaledMetric(relativeTo: .body) private var bodyFontSize = IOSTypography.fontSize
     private var scale: CGFloat { bodyFontSize / IOSTypography.fontSize }
@@ -309,7 +322,9 @@ private struct IOSBlockRow: View {
             }
             switch block.kind {
             case .paragraph, .heading, .item:
-                input(block.textRange)
+                let range = hiddenTitleLength == 0 ? block.textRange
+                    : NSRange(location: hiddenTitleLength, length: block.source.utf16.count - hiddenTitleLength)
+                input(range)
             case .image:
                 IOSMarkdown(host: host, source: block.source, path: session.path ?? "", intrinsicImages: true, showsImages: !session.imageLed)
             case .divider:
@@ -614,7 +629,7 @@ private struct IOSBlockRow: View {
                         if let id = result["id"] as? String { try await host.edit(id) }
                     }
                 } else {
-                    activate(point, part: part, start: range.location + sourceOffset)
+                    activate(hiddenTitleLength == 0 ? point : nil, part: part, start: range.location + sourceOffset)
                 }
             },
             finish: {

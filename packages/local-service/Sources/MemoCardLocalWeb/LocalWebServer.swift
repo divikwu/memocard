@@ -7,6 +7,38 @@ import CryptoKit
 public final class LocalWebServer: @unchecked Sendable {
     public typealias Handler = ([String: Any]) async -> [String: Any]
     public typealias AssetHandler = (String) async throws -> Data
+    public enum AssetError: Error { case pendingDownload }
+    public enum CoverResource: Sendable {
+        case original
+        case viewerVersion
+        case viewerOriginal
+        case viewerPreview
+        case bodyAnimation
+        case bodyInfo
+        case body(width: Int)
+        case dimensions([CGSize])
+        case thumbnail(Int)
+        case crop(width: Int, height: Int)
+
+        fileprivate init?(selector: Substring) {
+            let edges = [320, 640, 960, 1280, 1920]
+            if selector == "viewer-version" { self = .viewerVersion; return }
+            if selector == "viewer-original" { self = .viewerOriginal; return }
+            if selector == "viewer-preview" { self = .viewerPreview; return }
+            if selector == "body-animation" { self = .bodyAnimation; return }
+            if selector == "body-info" { self = .bodyInfo; return }
+            if selector.hasPrefix("body-"), let width = Int(selector.dropFirst(5)),
+               edges.contains(width), selector == "body-\(width)" { self = .body(width: width); return }
+            if selector == "original" { self = .original; return }
+            if selector == "dimensions" { self = .dimensions([]); return }
+            if let edge = Int(selector), edges.contains(edge), String(edge) == selector { self = .thumbnail(edge); return }
+            let sides = selector.split(separator: "x", maxSplits: 1)
+            guard sides.count == 2, let w = Int(sides[0]), let h = Int(sides[1]), min(w, h) > 0,
+                  edges.contains(max(w, h)), "\(w)x\(h)" == selector else { return nil }
+            self = .crop(width: w, height: h)
+        }
+    }
+    public typealias CoverHandler = (String, CoverResource) async throws -> (data: Data, mime: String)
     public struct VaultScope: Codable, Equatable, Sendable {
         public let id: String
         public let binding: UUID
@@ -33,7 +65,7 @@ public final class LocalWebServer: @unchecked Sendable {
     private let resourceRoot: URL
     private let handler: Handler
     private let assetHandler: AssetHandler
-    private let coverPreviewHandler: AssetHandler?
+    private let coverHandler: CoverHandler?
     private let queue = DispatchQueue(label: "dev.memocard.local-web")
     private let restartFile: URL?
     private var vaultScope: VaultScope?
@@ -58,14 +90,19 @@ public final class LocalWebServer: @unchecked Sendable {
 
     public init(resourceRoot: URL, authorizationEpoch: Int = 0, restartFile: URL? = nil,
                 vaultScope: VaultScope? = nil, handler: @escaping Handler, assetHandler: @escaping AssetHandler,
-                coverPreviewHandler: AssetHandler? = nil) {
+                coverPreviewHandler: AssetHandler? = nil, coverHandler: CoverHandler? = nil) {
         self.resourceRoot = resourceRoot.standardizedFileURL.resolvingSymlinksInPath()
         self.authorizationEpoch = authorizationEpoch
         self.restartFile = restartFile
         self.vaultScope = vaultScope
         self.handler = handler
         self.assetHandler = assetHandler
-        self.coverPreviewHandler = coverPreviewHandler
+        self.coverHandler = coverHandler ?? coverPreviewHandler.map { preview in
+            { path, resource in
+                guard case .thumbnail(40) = resource else { throw CocoaError(.fileNoSuchFile) }
+                return (try await preview(path), "image/png")
+            }
+        }
     }
 
     public func start() async throws -> URL {
@@ -304,9 +341,11 @@ public final class LocalWebServer: @unchecked Sendable {
         guard !segments.contains("."), !segments.contains(".."), !path.hasPrefix("//") else { return .invalid(400) }
         if parts.count == 2 {
             let query = String(parts[1])
-            guard method == "GET", path.hasPrefix("/assets/") else { return .invalid(400) }
+            guard method == "GET" else { return .invalid(400) }
             let key: String
-            if ["woff", "woff2"].contains((path as NSString).pathExtension.lowercased()) {
+            if path.hasPrefix("/api/cover-images/body-") || path.hasPrefix("/api/cover-images/viewer-") {
+                key = "v="
+            } else if path.hasPrefix("/assets/"), ["woff", "woff2"].contains((path as NSString).pathExtension.lowercased()) {
                 key = "font-retry="
             } else if path.range(of: #"^/assets/[A-Za-z0-9_-]+-[A-Za-z0-9_-]{8,}\.js$"#, options: .regularExpression) != nil {
                 key = "module-retry="
@@ -348,25 +387,47 @@ public final class LocalWebServer: @unchecked Sendable {
                 dispatch(message, operation: operation, requestID: requestID, id: id)
                 return
             }
-            let previewPrefix = "/api/cover-previews/"
-            let preview = request.path.hasPrefix(previewPrefix)
-            let assetPrefix = preview ? previewPrefix : "/api/assets/"
-            if request.method == "GET", request.path.hasPrefix(assetPrefix) {
-                let path = String(request.path.dropFirst(assetPrefix.count))
-                let imageMIME = Self.imageMIME(URL(fileURLWithPath: path).pathExtension)
-                let mime = preview ? imageMIME.map { _ in "image/png" }
-                    : path.hasSuffix(".livephoto/motion.mp4") ? "video/mp4" : imageMIME
-                guard let mime, let load = preview ? coverPreviewHandler : assetHandler else { reply(id, status: 404); return }
+            if request.method == "GET" {
+                let load: () async throws -> (data: Data, mime: String)
+                if request.path.hasPrefix("/api/assets/") {
+                    let path = String(request.path.dropFirst("/api/assets/".count))
+                    let mime = path.hasSuffix(".livephoto/motion.mp4") ? "video/mp4" : Self.imageMIME(URL(fileURLWithPath: path).pathExtension)
+                    guard let mime else { reply(id, status: 404); return }
+                    load = { [assetHandler] in (try await assetHandler(path), mime) }
+                } else if let coverHandler {
+                    let path: String
+                    let resource: CoverResource
+                    if request.path.hasPrefix("/api/cover-previews/") {
+                        path = String(request.path.dropFirst("/api/cover-previews/".count))
+                        resource = .thumbnail(40)
+                    } else if request.path.hasPrefix("/api/cover-images/") {
+                        let parts = request.path.dropFirst("/api/cover-images/".count).split(separator: "/", maxSplits: 1)
+                        guard parts.count == 2, let parsed = CoverResource(selector: parts[0]) else { reply(id, status: 404); return }
+                        if case .dimensions = parsed, let sizes = request.headers["x-memocard-cover-sizes"] {
+                            let selectors = sizes.split(separator: ",")
+                            let crops = selectors.compactMap { selector -> CGSize? in
+                                guard case let .crop(w, h) = CoverResource(selector: selector) else { return nil }
+                                return CGSize(width: Double(w), height: Double(h))
+                            }
+                            guard crops.count == selectors.count, crops.count <= 5 else { reply(id, status: 400); return }
+                            resource = .dimensions(crops)
+                        } else { resource = parsed }
+                        path = String(parts[1])
+                    } else { reply(id, status: 404); return }
+                    guard Self.imageMIME(URL(fileURLWithPath: path).pathExtension) != nil else { reply(id, status: 404); return }
+                    load = { try await coverHandler(path, resource) }
+                } else { reply(id, status: 404); return }
                 let epoch = authorizationEpoch
                 Task { [self] in
                     do {
-                        let bytes = try await load(path)
+                        let (bytes, mime) = try await load()
                         queue.async { [self] in
                             guard epoch == authorizationEpoch else { reply(id, status: 401); return }
                             guard bytes.count <= maximumResponseBytes else { reply(id, status: 413); return }
                             reply(id, status: 200, body: bytes, mime: mime)
                         }
-                    } catch { queue.async { [self] in reply(id, status: 404) } }
+                    } catch AssetError.pendingDownload { queue.async { [self] in reply(id, status: epoch == authorizationEpoch ? 409 : 401) } }
+                    catch { queue.async { [self] in reply(id, status: 404) } }
                 }
                 return
             }
@@ -479,7 +540,7 @@ public final class LocalWebServer: @unchecked Sendable {
     }
     private func reply(_ id: UUID, status: Int, body: Data = Data(), mime: String = "text/plain; charset=utf-8", headers: [String: String] = [:]) {
         guard let connection = peers[id], origin != nil else { return }
-        let reason = [200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed", 411: "Length Required", 413: "Content Too Large", 429: "Too Many Requests", 431: "Request Header Fields Too Large", 503: "Service Unavailable"][status] ?? "Error"
+        let reason = [200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed", 409: "Conflict", 411: "Length Required", 413: "Content Too Large", 429: "Too Many Requests", 431: "Request Header Fields Too Large", 503: "Service Unavailable"][status] ?? "Error"
         var fields = [
             "Content-Type": mime, "Content-Length": String(body.count), "Connection": "close",
             "Cache-Control": "no-store, private", "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin", "Referrer-Policy": "no-referrer",

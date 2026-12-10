@@ -732,8 +732,14 @@ struct IOSRecoveryList: View {
                         } else {
                             Button("继续编辑") {
                                 if let vault = host.vault {
-                                    if host.capture?.draftKey == item.raw["draftKey"] as? String { host.finishCapture() }
-                                    host.editor = IOSEditSession(vault: vault, draft: item.raw)
+                                    if let capture = host.capture, item.raw["unscoped"] as? Bool != true,
+                                       capture.draftKey == item.raw["draftKey"] as? String {
+                                        capture.continueCaptureAsPage()
+                                        host.editor = capture
+                                        host.finishCapture()
+                                    } else {
+                                        host.editor = IOSEditSession(vault: vault, draft: item.raw)
+                                    }
                                     host.render()
                                 }
                             }

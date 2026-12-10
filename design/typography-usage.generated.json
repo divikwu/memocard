@@ -183,6 +183,11 @@
       ],
       "locations": [
         {
+          "source": "apps/ui/src/render-note-diagram.ts",
+          "scope": "line 8",
+          "value": "var(--font-family-body)"
+        },
+        {
           "source": "apps/ui/ui/business/Editor.css",
           "scope": ".ui-note-editor",
           "value": "var(--font-family-body)"
@@ -210,11 +215,6 @@
         {
           "source": "apps/ui/ui/business/NoteCollection.css",
           "scope": ".ui-note-list-date",
-          "value": "var(--font-family-body)"
-        },
-        {
-          "source": "apps/ui/ui/business/NoteMedia.tsx",
-          "scope": "line 63",
           "value": "var(--font-family-body)"
         },
         {
@@ -5138,11 +5138,11 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSBlockEditor.swift",
-          "line": 328
+          "line": 343
         },
         {
           "source": "apps/apple/Sources/IOSEditor.swift",
-          "line": 813
+          "line": 925
         },
         {
           "source": "apps/apple/Sources/IOSPropertyOptions.swift",
@@ -5154,7 +5154,11 @@
         },
         {
           "source": "apps/apple/Sources/NativeDesignedPanel.swift",
-          "line": 447
+          "line": 437
+        },
+        {
+          "source": "apps/apple/Sources/NativeDesignedPanel.swift",
+          "line": 477
         },
         {
           "source": "apps/apple/Sources/NativeSettingsPage.swift",
@@ -5204,7 +5208,7 @@
         },
         {
           "source": "apps/apple/Sources/IOSBlockEditor.swift",
-          "line": 858
+          "line": 873
         },
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
@@ -5236,7 +5240,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSBlockEditor.swift",
-          "line": 700
+          "line": 715
         }
       ]
     },
@@ -5246,7 +5250,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/NativeDesignedPanel.swift",
-          "line": 400
+          "line": 510
         }
       ]
     },
@@ -5256,7 +5260,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSBlockEditor.swift",
-          "line": 702
+          "line": 717
         }
       ]
     },
@@ -5266,7 +5270,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSBlockEditor.swift",
-          "line": 366
+          "line": 381
         },
         {
           "source": "apps/apple/Sources/IOSDetailTable.swift",
@@ -5284,7 +5288,7 @@
         },
         {
           "source": "apps/apple/Sources/NativeDesignedPanel.swift",
-          "line": 440
+          "line": 470
         }
       ]
     },
@@ -5294,7 +5298,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSLivePhoto.swift",
-          "line": 106
+          "line": 111
         }
       ]
     },
@@ -5334,7 +5338,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/NativeDesignedPanel.swift",
-          "line": 458
+          "line": 488
         }
       ]
     },
@@ -5384,7 +5388,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSBlockEditor.swift",
-          "line": 753
+          "line": 768
         },
         {
           "source": "apps/apple/Sources/IOSCaptureTagInput.swift",
@@ -5398,7 +5402,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSBlockEditor.swift",
-          "line": 406
+          "line": 421
         }
       ]
     },
@@ -5408,7 +5412,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSEditor.swift",
-          "line": 381
+          "line": 493
         }
       ]
     },
@@ -5470,7 +5474,7 @@
         },
         {
           "source": "apps/apple/Sources/NativeDesignedPanel.swift",
-          "line": 461
+          "line": 491
         }
       ]
     },
@@ -5532,7 +5536,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/NativeDesignedPanel.swift",
-          "line": 521
+          "line": 560
         }
       ]
     },
@@ -5542,7 +5546,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/NativeDesignedPanel.swift",
-          "line": 524
+          "line": 563
         }
       ]
     },

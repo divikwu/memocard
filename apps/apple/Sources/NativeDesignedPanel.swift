@@ -384,27 +384,57 @@ struct NativeDesignedPanel: View {
                             .anchorPreference(key: CaptureCaretAnchor.self, value: .rect(tagInput.caret)) { $0 }
                     }
                     VStack(alignment: .leading, spacing: 0) {
-                        if let images = section("images")?.actions?.filter({ $0.imagePath != nil }), !images.isEmpty {
+                        let images = section("images")?.actions?.filter { $0.imagePath != nil } ?? []
+                        let pending = host.capture?.pendingPhotos ?? []
+                        if !images.isEmpty || !pending.isEmpty {
                             NativeTagFlow(spacing: 8) {
                                 ForEach(images) { item in
                                     if let path = item.imagePath {
                                         Button { tagInput.endEditing(); preview = item } label: {
                                             let shape = RoundedRectangle(cornerRadius: theme.corners.element)
-                                            NativeAssetImage(host: host, path: path, maxPixels: 240).scaledToFill().frame(width: 80, height: 80)
+                                            let thumbnail = host.capture?.attachments.first { $0.path == path }?.thumbnail
+                                            NativeAssetImage(host: host, path: path, maxPixels: 240, suppliedThumbnail: thumbnail)
+                                                .scaledToFill().frame(width: 80, height: 80)
                                                 .clipShape(shape)
                                                 .overlay { shape.strokeBorder(Color(uiColor: IOSSemanticColors.border), lineWidth: pixelLength) }
                                         }
                                         .buttonStyle(.plain).accessibilityLabel(item.title.replacingOccurrences(of: "移除", with: "预览"))
                                         .overlay(alignment: .topTrailing) {
-                                            Button { send(item.id) } label: {
-                                                Image(systemName: "xmark").font(.system(size: 12)).frame(width: 24, height: 24)
-                                                    .background(color("muted"), in: RoundedRectangle(cornerRadius: theme.corners.inner))
-                                            }
-                                            .buttonStyle(.plain).accessibilityLabel(item.title).disabled(item.disabled == true).padding(3)
+                                            removePhotoButton(item.title) { send(item.id) }.disabled(item.disabled == true)
+                                        }
+                                    }
+                                }
+                                ForEach(pending) { photo in
+                                    let shape = RoundedRectangle(cornerRadius: theme.corners.element)
+                                    ZStack {
+                                        if let thumbnail = photo.thumbnail {
+                                            Image(uiImage: thumbnail).resizable().scaledToFill()
+                                                .accessibilityLabel("待导入照片预览")
+                                        } else {
+                                            theme.control
+                                            ProgressView().accessibilityLabel("正在读取照片")
+                                        }
+                                    }
+                                    .frame(width: 80, height: 80).clipShape(shape)
+                                    .overlay { shape.strokeBorder(Color(uiColor: IOSSemanticColors.border), lineWidth: pixelLength) }
+                                    .overlay(alignment: .bottomLeading) {
+                                        if photo.thumbnail != nil {
+                                            ProgressView().controlSize(.mini).frame(width: 24, height: 24)
+                                                .background(theme.card, in: RoundedRectangle(cornerRadius: theme.corners.inner))
+                                                .padding(3).accessibilityHidden(true)
+                                        }
+                                    }
+                                    .overlay(alignment: .topTrailing) {
+                                        removePhotoButton("取消加入照片") {
+                                            host.capture?.cancelPhoto(photo)
+                                            host.render()
                                         }
                                     }
                                 }
                             }.padding(.horizontal, 16).padding(.bottom, 12)
+                        }
+                        if surface?.busy == true, host.capture?.isImportingPhotos == true {
+                            Text("正在等待照片导入…").font(.footnote).foregroundStyle(theme.secondaryText).padding(.horizontal, 16)
                         }
                         if let error = surface?.error, !error.isEmpty {
                             Text(error).foregroundStyle(theme.errorText).padding(.horizontal, 16)
@@ -453,7 +483,7 @@ struct NativeDesignedPanel: View {
                         send(record.id)
                     } label: {
                         HStack(spacing: 4) {
-                            if surface?.busy == true { ProgressView() }
+                            if surface?.busy == true && host.capture?.isImportingPhotos != true { ProgressView() }
                             IOSGlyphCenteredLine(inkCenter: IOSTypography.glyphInkCenter(title)) {
                                 Text(record.title).font(.system(size: recordFontSize, weight: .medium))
                             }
@@ -473,6 +503,15 @@ struct NativeDesignedPanel: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { captureToolbarHeight = $0 }
             .padding(.bottom, 8)
         }
+    }
+
+    private func removePhotoButton(_ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "xmark").font(.system(size: 12)).frame(width: 24, height: 24)
+                .background(color("muted"), in: RoundedRectangle(cornerRadius: theme.corners.inner))
+                .padding(3).frame(width: 44, height: 44, alignment: .topTrailing).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(label)
     }
 
     private var captureSuggestions: [IOSTag] {
@@ -629,14 +668,16 @@ struct NativeAssetImage: View {
     let host: NativeHost
     let path: String
     let maxPixels: Int
+    var suppliedThumbnail: UIImage? = nil
     @State private var thumbnail: UIImage?
     var body: some View {
         Group {
-            if let thumbnail { Image(uiImage: thumbnail).resizable() }
+            if let thumbnail = suppliedThumbnail ?? thumbnail { Image(uiImage: thumbnail).resizable() }
             else { Image("Sidebar-tag-image").renderingMode(.template).resizable().scaledToFit().foregroundStyle(theme.secondaryIcon) }
         }
         .task(id: [path, host.vault?.binding.uuidString ?? ""]) {
             thumbnail = nil
+            guard suppliedThumbnail == nil else { return }
             #if DEBUG
             var bytes = host.previewAssets[path]
             if bytes == nil, let vault = host.vault { bytes = try? await vault.core.asset(relativePath: path, expectedBinding: vault.binding) }
@@ -644,13 +685,17 @@ struct NativeAssetImage: View {
             #else
             guard let vault = host.vault, let data = try? await vault.core.asset(relativePath: path, expectedBinding: vault.binding) else { return }
             #endif
-            let pixels = maxPixels
-            let cgImage = await Task.detached(priority: .userInitiated) {
-                guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil as CGImage? }
-                return CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: pixels, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary)
-            }.value
+            let cgImage = await Self.thumbnail(from: data, maxPixels: maxPixels)
             if !Task.isCancelled, let cgImage { thumbnail = UIImage(cgImage: cgImage) }
         }
+    }
+
+    nonisolated static func thumbnail(from data: Data, maxPixels: Int) async -> CGImage? {
+        await Task.detached(priority: .userInitiated) {
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil as CGImage? }
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixels, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary)
+        }.value
     }
 }
 #endif

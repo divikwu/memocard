@@ -1263,7 +1263,7 @@ enum NativeSurfaceSubscriptionProbe {
         guard await waitForUI("probe window", until: {
             root = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
                 .flatMap(\.windows).first(where: \.isKeyWindow)?.rootViewController
-            return root?.view.window != nil
+            return root?.view.window?.windowScene?.activationState == .foregroundActive
         }), let root else { return nil }
         print("NATIVE_SURFACE_PROBE_STAGE window-ready")
         for event in ["return", "end-editing", "pending-edit"] {
@@ -1295,7 +1295,11 @@ enum NativeSurfaceSubscriptionProbe {
             guard await waitForUI("\(event) initial field", until: {
                 controller.view.layoutIfNeeded()
                 field = textField(in: controller.view)
-                return field?.window != nil && field?.text == "A" && field?.isFirstResponder == true
+                guard let field, field.window?.isKeyWindow == true, field.text == "A" else { return false }
+                // Start each delegate interaction with an active input, as after a user tap.
+                // The interactive search preview checks automatic focus separately.
+                if !field.isFirstResponder { field.becomeFirstResponder() }
+                return field.isFirstResponder
             }) else {
                 print("NATIVE_INPUT_INTERACTION_ACTUAL event=\(event) text=\(field?.text ?? "nil") focused=\(field?.isFirstResponder == true) keyWindow=\(field?.window?.isKeyWindow == true)")
                 return nil

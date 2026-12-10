@@ -1,11 +1,15 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { getBrowserVaultBinding, readBrowserAsset } from "../../src/browser-runtime";
 import { isBrowserVault } from "../../src/client-mode";
+import { ZoomablePhoto } from './ZoomablePhoto';
+import { bodyAssets, releaseImageURL, retainImageURL } from '../../src/body-image';
 import { Button } from "../components/button";
 import { bindNoteImage } from "../../src/note-image";
 import { ActionGroup, useMobileActionGroup } from "../components/action-group";
 import { CloseIcon } from "../icons";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "../components/dialog";
+
+import "./note-viewer.css";
 
 function ViewerClose({ label }: { label: string }) {
   const grouped = useMobileActionGroup();
@@ -13,14 +17,23 @@ function ViewerClose({ label }: { label: string }) {
   return grouped ? <ActionGroup className="note-viewer-close" aria-label="查看器操作">{close}</ActionGroup> : close;
 }
 
-export default function NoteMediaViewer({ source, alt, closeLabel, onClose, children }: {
-  source?: string; alt: string; closeLabel: string; onClose: () => void; children?: ReactNode;
+export default function NoteMediaViewer({ source, origin, alt, closeLabel, onClose, children }: {
+  source?: string; origin?: HTMLImageElement | null; alt: string; closeLabel: string; onClose: () => void; children?: ReactNode;
 }) {
+  let content = children;
+  if (origin !== undefined) {
+    const asset = origin && bodyAssets.get(origin);
+    if (origin && asset && origin.complete && origin.naturalWidth && asset.source === source) {
+      content = source.endsWith('.livephoto/cover.jpg')
+        ? <LivePhotoPlayer key={source} cover={source} poster={origin.currentSrc} alt={alt} />
+        : <ZoomablePhoto key={source + asset.version} origin={origin} alt={alt} />;
+    } else content = <p role="status">{origin?.closest('[data-image-state="failed"]') ? '图片暂时无法读取，请关闭后重试。' : '正在读取图片…'}</p>;
+  } else if (source) content = <ExpandedImage key={source} source={source} alt={alt} />;
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
     <DialogContent className="ui-note-viewer" aria-describedby={undefined} showCloseButton={false} onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
       <DialogTitle className="sr-only">{alt}</DialogTitle>
       <ViewerClose label={closeLabel} />
-      {source ? <ExpandedImage key={source} source={source} alt={alt} /> : children}
+      {content}
     </DialogContent>
   </Dialog>;
 }
@@ -41,6 +54,10 @@ function ExpandedImage({ source, alt }: { source: string; alt: string }) {
 }
 
 function LivePhotoPlayer({ cover, poster, alt }: { cover: string; poster: string; alt: string }) {
+  useLayoutEffect(() => {
+    retainImageURL(poster);
+    return () => releaseImageURL(poster);
+  }, [poster]);
   const [video, setVideo] = useState<string>();
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);

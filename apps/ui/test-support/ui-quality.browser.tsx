@@ -733,13 +733,17 @@ for (const close of ["pointer leave", "Escape", "click", "scroll"]) test(`delega
   await userEvent.hover(button);
   const tooltip = await within(document.body).findByRole("tooltip");
   await waitForAnimations(tooltip);
-  const width = tooltip.offsetWidth;
-  const position = tooltip.getBoundingClientRect();
-  const background = getComputedStyle(tooltip).backgroundColor;
-  const closed = new Promise<{ text: string | null; width: number; position: DOMRect; background: string }>(resolve => {
+  // Layout coordinates preserve the anchor while the exit animation scales the painted box.
+  const snapshot = () => ({
+    text: tooltip.textContent, width: tooltip.offsetWidth, height: tooltip.offsetHeight,
+    left: tooltip.offsetLeft, top: tooltip.offsetTop, background: getComputedStyle(tooltip).backgroundColor,
+  });
+  const opened = snapshot();
+  expect(opened.text).toBe("project/yami");
+  const closed = new Promise<ReturnType<typeof snapshot>>(resolve => {
     const observer = new MutationObserver(() => {
       if (!tooltip.hasAttribute("data-closed")) return;
-      resolve({ text: tooltip.textContent, width: tooltip.offsetWidth, position: tooltip.getBoundingClientRect(), background: getComputedStyle(tooltip).backgroundColor });
+      resolve(snapshot());
       observer.disconnect();
     });
     observer.observe(tooltip, { attributes: true });
@@ -748,11 +752,7 @@ for (const close of ["pointer leave", "Escape", "click", "scroll"]) test(`delega
   else if (close === "Escape") await userEvent.keyboard("{Escape}");
   else if (close === "click") await userEvent.click(button);
   else act(() => { document.dispatchEvent(new Event("scroll")); });
-  const { position: exitPosition, ...exitContent } = await closed;
-  expect(exitContent).toEqual({ text: "project/yami", width, background });
-  for (const edge of ["top", "right", "bottom", "left"] as const) {
-    expect(exitPosition[edge]).toBeCloseTo(position[edge], 2);
-  }
+  expect(await closed).toEqual(opened);
   expect(button.hasAttribute("aria-describedby")).toBe(false);
   await waitFor(() => expect(tooltip.isConnected).toBe(false));
 });
@@ -1076,19 +1076,19 @@ test("a cached cover preview fills the card before the sharp image arrives", asy
   const cached = new Promise<void>(resolve => { finishCaching = resolve; });
   const toBlob = HTMLCanvasElement.prototype.toBlob;
   const canvasSpy = vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(function (this: HTMLCanvasElement, callback, ...options) {
-    toBlob.call(this, preview => { callback(preview); finishCaching(); }, ...options);
+    toBlob.call(this, preview => { callback(preview); if (this.width === 40) finishCaching(); }, ...options);
   });
   const note = { ...editorNote, title: "渐进封面", body: "![封面](../assets/gradual.png)" };
-  const collection = (notes: Note[]) => <PreviewModeProvider mode="light"><NoteCollection notes={notes} canOpen canCreate
+  const collection = (notes: Note[], width = 160) => <div style={{ width }}><PreviewModeProvider mode="light"><NoteCollection notes={notes} canOpen canCreate
     hasMore={false} paging={false} loadMoreDisabled={false} onOpen={() => {}} onNewNote={() => {}} onSelectTag={() => {}}
-    onLoadMore={() => {}} onError={() => {}} formatDate={() => "今天"} /></PreviewModeProvider>;
+    onLoadMore={() => {}} onError={() => {}} formatDate={() => "今天"} /></PreviewModeProvider></div>;
   const view = render(collection([note]));
   try {
     await view.findByRole("img", { name: "封面" });
     await cached;
     view.rerender(collection([]));
     asset = delayed;
-    view.rerender(collection([note]));
+    view.rerender(collection([note], 720));
     const sharp = await view.findByAltText("封面");
     const surface = sharp.parentElement!;
     const preview = surface.querySelector<HTMLImageElement>("[data-cover-preview]")!;
@@ -3798,6 +3798,33 @@ test("Web tag groups save shared membership without changing any notes", async (
   } finally { view.unmount(); release(); history.replaceState(null, "", previousHash || "#/"); }
 }, 30_000);
 
+test("Web tag notices show a shared timeout once and keep tag-only errors visible", async () => {
+  const previousHash = location.hash;
+  history.replaceState(null, "", "#/tags");
+  const fixture = await createWorkspaceFixture("partial");
+  const timeout = new Error("操作暂未完成。内容仍保留在编辑器中，请稍后重试。");
+  let listTimedOut = true;
+  const release = setStorybookRequestHandler((operation, params) => {
+    if (operation === "getTagPreferences" || (listTimedOut && operation === "listTags")) throw timeout;
+    return fixture.request(operation, params);
+  });
+  const view = render(<WebAppearanceProvider><App renderView={renderWebApp} /></WebAppearanceProvider>);
+  try {
+    const canvas = within(view.container);
+    const directory = within(await canvas.findByRole("region", {name: "标签目录"}));
+    const retry = await canvas.findByRole("button", {name: "重试"});
+    expect(directory.queryByRole("alert")).toBeNull();
+    const error = canvas.getByRole("alert");
+    expect(error).toHaveTextContent("操作超时，请重试。");
+    const coverage = canvas.getByText("部分文件暂时无法读取").closest('[role="status"]')!;
+    for (const notice of [error, coverage]) expect(getComputedStyle(notice).borderRadius).toBe("8px");
+    listTimedOut = false;
+    await userEvent.click(retry);
+    expect(await directory.findByRole("alert")).toHaveTextContent("操作超时，请重试。");
+    expect(canvas.queryByText("操作未完成")).toBeNull();
+  } finally { view.unmount(); release(); history.replaceState(null, "", previousHash || "#/"); }
+});
+
 test("Web tag directory supports flat labels, renaming and responsive layouts", async () => {
   await commands.setReducedMotion("reduce");
   await page.viewport(1440, 1000);
@@ -3821,6 +3848,19 @@ test("Web tag directory supports flat labels, renaming and responsive layouts", 
     const directoryControls = page.getByRole("region", {name: "标签目录", exact: true});
     const coffee = directory.getByRole("button", {name: "查看标签 生活/咖啡 的笔记"});
     const coffeeActions = directory.getByRole("button", {name: "标签操作 生活/咖啡"});
+    if (matchMedia("(hover: hover) and (pointer: fine)").matches) {
+      expect(getComputedStyle(coffee).paddingInlineEnd).toBe(getComputedStyle(coffee).paddingInlineStart);
+      const idleWidth = coffee.getBoundingClientRect().width;
+      const slot = coffee.closest("li")!;
+      const idleSlot = slot.getBoundingClientRect().toJSON();
+      await userEvent.hover(coffee);
+      expect(coffee.getBoundingClientRect().width).toBeGreaterThan(idleWidth);
+      expect(slot.getBoundingClientRect().toJSON()).toEqual(idleSlot);
+      await userEvent.unhover(coffee);
+      await waitFor(() => expect(coffee.getBoundingClientRect().width).toBeCloseTo(idleWidth));
+    } else {
+      expect(getComputedStyle(coffeeActions).pointerEvents).toBe("auto");
+    }
     for (const width of [320, 390, 767, 768, 1024, 1440]) {
       await page.viewport(width, 1000);
       await waitFor(() => {
@@ -3874,9 +3914,11 @@ test("Web tag directory supports flat labels, renaming and responsive layouts", 
     expect(fixture.snapshot().notes.some(note => note.tags.includes("手冲记录"))).toBe(true);
     await page.viewport(390, 1000);
     await expect.element(directoryControls.getByRole("tablist", {name: "标签视图"})).toHaveAttribute("data-variant", "default");
-    await directoryControls.getByRole("textbox", {name: "搜索标签", exact: true}).fill("手冲");
+    const mobileActions = directoryControls.getByLabelText("标签操作", { exact: true });
+    await mobileActions.getByRole("textbox", {name: "搜索标签", exact: true}).fill("手冲");
+    await expect.element(directoryControls.getByRole("button", {name: "查看标签 阅读 的笔记"})).not.toBeInTheDocument();
     expect(directory.getByRole("button", {name: "查看标签 手冲记录 的笔记"})).toBeTruthy();
-    await userEvent.click(directory.getByRole("button", {name: "清空标签搜索"}));
+    await mobileActions.getByRole("button", {name: "清空标签搜索"}).click();
     await selectTagAction("生活", "编辑名称/图标");
     const mobileEditor = await body.findByRole("dialog", {name: "编辑标签"});
     expect(mobileEditor.getAttribute("data-slot")).toBe("sheet-content");

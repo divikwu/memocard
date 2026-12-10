@@ -1,3 +1,4 @@
+import { CoverBudgetError, coverDecodeBytes } from './cover-decode-budget';
 import { initWLibraw, type WLibRawFile } from '@wasmedia/wlibraw';
 
 async function jpegPreview(image: ImageBitmap | OffscreenCanvas): Promise<Blob> {
@@ -19,17 +20,25 @@ async function embeddedImage(raw: WLibRawFile): Promise<ImageBitmap | null> {
   }
 }
 
-async function render(file: File): Promise<Blob> {
+async function render(file: File, cover: boolean): Promise<Blob> {
+  const inputBytes = 2 * file.size;
+  if (cover && inputBytes >= coverDecodeBytes) throw new CoverBudgetError('RAW 输入超过封面预算。');
   const decoder = await initWLibraw();
   const raw = decoder.open(await file.arrayBuffer());
   try {
     if (!raw.metadata.dngVersion) throw new Error('附件不是 DNG 图片。');
-    const embedded = await embeddedImage(raw);
+    const { thumbnail, rawWidth, rawHeight } = raw.metadata;
+    const embeddedBytes = thumbnail.width * thumbnail.height * 12 + thumbnail.length;
+    const embedded = !cover || (thumbnail.width > 0 && thumbnail.height > 0 && inputBytes + embeddedBytes <= coverDecodeBytes)
+      ? await embeddedImage(raw) : null;
     if (embedded) {
       try { return await jpegPreview(embedded); }
       finally { embedded.close(); }
     }
     // LibRaw applies camera orientation when processing the sensor pixels.
+    if (cover && (!(rawWidth > 0 && rawHeight > 0) || inputBytes + rawWidth * rawHeight * 12 > coverDecodeBytes)) {
+      throw new CoverBudgetError('RAW 解码超过封面预算。');
+    }
     const decoded = raw.decode({ halfSize: true, useCameraWb: true });
     try {
       const { data, width, height } = decoded.toImageData();
@@ -40,7 +49,7 @@ async function render(file: File): Promise<Blob> {
   } finally { raw.close(); }
 }
 
-self.onmessage = async ({ data }: MessageEvent<File>) => {
-  try { self.postMessage(await render(data)); }
-  catch { self.postMessage('无法生成这张 DNG 原片的预览。'); }
+self.onmessage = async ({ data }: MessageEvent<{ file: File; cover: boolean }>) => {
+  try { self.postMessage(await render(data.file, data.cover)); }
+  catch (error) { self.postMessage(error instanceof CoverBudgetError ? 'COVER_BUDGET' : '无法生成这张 DNG 原片的预览。'); }
 };

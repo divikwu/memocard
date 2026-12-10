@@ -64,7 +64,7 @@
   .ui-gallery-dots:is(:hover, :has(:focus-visible)) button { width: calc(var(--spacing-1) * 5.5); }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .ui-note-card-cover img:not([data-cover-preview]) { transition: opacity var(--duration-fast) var(--ease-standard); }
+  .ui-note-card-cover [data-cover-preview][data-ready] + img { transition: opacity var(--duration-fast) var(--ease-standard); }
   .ui-note-card-cover[data-image-state="loaded"] [data-cover-preview] { transition: visibility 0s var(--duration-fast); }
   .ui-gallery-dots { transition: background-color var(--duration-fast) var(--ease-standard), height var(--duration-fast) var(--ease-standard); }
   .ui-gallery-dots button { transition: width var(--duration-fast) var(--ease-standard); }

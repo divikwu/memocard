@@ -14,6 +14,7 @@ export { BrowserVaultError } from "./browser-file-io";
 export type { BrowserDirectoryHandle, BrowserFileHandle, BrowserPicker } from "./browser-files";
 export type { BrowserVaultStorage, BrowserDraft, StoredSelection } from "./browser-storage";
 
+type CoverLookup = (version: string) => Promise<Blob | undefined>;
 type Metadata = { formatVersion: 1 | 2; vaultId: string };
 type Binding = StoredSelection & { binding: string };
 type Snapshot = { folders: string[]; parsed: ParsedBrowserNote[]; duplicateIds: Set<string>; coverage: Coverage };
@@ -63,6 +64,7 @@ async function draftRevision(draft: BrowserDraft): Promise<string> {
 
 export class BrowserVault {
   private selection?: Binding;
+  private readonly coverVersions = new Map<string, string>();
   private compatible = false;
   private initialized?: Promise<void>;
   private readonly storage: BrowserVaultStorage;
@@ -740,7 +742,7 @@ export class BrowserVault {
     });
   }
 
-  async asset(path: string, expectedBinding?: string, onCoverVersion?: (version: string) => void): Promise<Blob> {
+  async asset(path: string, expectedBinding?: string, onCoverVersion?: CoverLookup): Promise<Blob> {
     const selected = this.selection;
     await this.initialize();
     const context = selected ?? this.selection;
@@ -754,23 +756,9 @@ export class BrowserVault {
       this.requireBinding(context, expectedBinding);
       return file.slice(0, file.size, 'video/mp4');
     }
-    if (onCoverVersion) {
-      this.requireBinding(context, expectedBinding);
-      onCoverVersion(JSON.stringify([context.binding, path, file.lastModified, file.size]));
-    }
-    if (/\.dng$/i.test(path)) {
-      const { dngPreview } = await import('./dng-preview');
-      const preview = await dngPreview(file);
-      this.requireBinding(context, expectedBinding);
-      return preview;
-    }
-    if (file.size > 20 * 1024 * 1024) throw new BrowserVaultError("INVALID_ATTACHMENT", "图片超过 20 MB。");
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const { imageType } = await import('./browser-image-type');
-    const type = imageType(bytes);
-    if (!type) throw new BrowserVaultError("INVALID_ATTACHMENT", "附件不是支持的图片。");
-    this.requireBinding(context, expectedBinding);
-    return new Blob([bytes], { type: type.mime });
+    const { readImageFile } = await import('./browser-image-type');
+    return readImageFile(file, path, context.binding, this.scope(context), this.coverVersions,
+      () => this.requireBinding(context, expectedBinding), onCoverVersion);
   }
 
   private async perform(operation: string, params: Record<string, unknown>, selected: Binding | undefined): Promise<unknown> {
@@ -889,5 +877,5 @@ export const browserVault = new BrowserVault();
 export function createBrowserTransport(options: Options = {}) { return new BrowserVault(options).request; }
 export const browserTransport = browserVault.request;
 export const getBrowserVaultBinding = () => browserVault.binding;
-export const readBrowserAsset = (path: string, expectedBinding?: string, onCoverVersion?: (version: string) => void) =>
+export const readBrowserAsset = (path: string, expectedBinding?: string, onCoverVersion?: CoverLookup) =>
   browserVault.asset(path, expectedBinding, onCoverVersion);

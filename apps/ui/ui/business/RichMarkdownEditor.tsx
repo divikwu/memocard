@@ -19,7 +19,7 @@ const RichHeadingFoldButton = createRichHeadingFoldButton(richIcons.ChevronRight
 const RichHeadingFolding = createRichHeadingFolding(RichHeadingFoldButton);
 export type { RichEditorProps } from '../../src/rich-editor-core';
 export const RichMarkdownEditor = createRichMarkdownEditor({
-  ScopedPopoverContent, ScopedMenuContent, RichHeadingFolding, icons: richIcons, Markdown: props => <NoteMarkdown {...props} />, NoteImage: VaultImage,
+  ScopedPopoverContent, ScopedMenuContent, RichHeadingFolding, icons: richIcons, Markdown: props => <NoteMarkdown {...props} />, NoteImage: props => <VaultImage {...props} body />,
   RichCodeBlock, RichFormatTools, RichImageTools, CalloutColorsMenu, CalloutIconPicker,
   NoteOutline,
   contentClassName: 'markdown typeset typeset-memocard ui-note-markdown rich-editor-content', uiClassName: 'ui-rich-ui',

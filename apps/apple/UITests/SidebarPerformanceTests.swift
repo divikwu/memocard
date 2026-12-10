@@ -4471,14 +4471,14 @@ final class SidebarPerformanceTests: XCTestCase {
         keepScreenshot("tag-notes-edit-menu")
     }
 
-    private func pickPhotos(count: Int = 1) {
+    private func pickPhotos(count: Int = 1, startingAt: Int = 0) {
         let images = app.images.matching(NSPredicate(format:"identifier == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@", "PXGGridLayout-Info","照片,","Photo,"))
         for index in 0..<count {
-            let photo = images.element(boundBy: index)
-            XCTAssertTrue(photo.waitForExistence(timeout: 8), app.debugDescription)
+            let photo = images.element(boundBy: startingAt + index)
+            XCTAssertTrue(photo.waitForExistence(timeout: 25), app.debugDescription)
             photo.tap()
         }
-        let confirm = app.buttons["Add"]
+        let confirm = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label IN %@", "Add", ["Add", "添加"])).firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), app.debugDescription)
         confirm.tap()
     }
@@ -4500,6 +4500,259 @@ final class SidebarPerformanceTests: XCTestCase {
         app.buttons["记录"].tap()
         XCTAssertTrue(preview.waitForNonExistence(timeout: 8))
         XCTAssertEqual(app.buttons["quick-capture"].label, "记下此刻的想法…")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("新内容.md").path))
+    }
+
+    func testQuickCaptureCanTypeWhilePhotoIsImporting() throws {
+        try checkQuickCaptureWhileImporting(livePhoto: false)
+    }
+
+    func testQuickCaptureKeepsLivePhotoWhenShowingEarlyPreview() throws {
+        try checkQuickCaptureWhileImporting(livePhoto: true)
+    }
+
+    func testQuickCaptureToolbarDuringPhotoImport() throws {
+        try checkQuickCaptureWhileImporting(livePhoto: false, useToolbar: true)
+    }
+
+    func testQuickCaptureTitleUsesFirstTextParagraphWithoutTags() throws {
+        let id = UUID().uuidString.lowercased()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        app.launchArguments = try fixtureVaultArguments(folder: folder, vaultID: id)
+        launchToNavigation()
+        let capture = app.buttons["quick-capture"]
+        XCTAssertTrue(capture.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        capture.tap()
+        let input = app.textViews["快速输入内容"]
+        let body = "~~~swift\nlet sample = 1\n~~~\n\n#travel\nMorning #walk light\nSecond paragraph\nMorning light"
+        input.tap()
+        input.typeText(body)
+        app.buttons["记录"].tap()
+        XCTAssertTrue(input.waitForNonExistence(timeout: 8))
+        let file = folder.appendingPathComponent("Morning light.md")
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "~~~swift\nlet sample = 1\n~~~\n\n#travel\n#walk\nSecond paragraph\nMorning light")
+
+        capture.tap()
+        input.tap()
+        input.typeText("#solo")
+        app.buttons["记录"].tap()
+        XCTAssertTrue(input.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(try String(contentsOf: folder.appendingPathComponent("新内容.md"), encoding: .utf8).contains("#solo"))
+    }
+
+    func testQuickCaptureCanEditSuggestedTitleOnPage() throws {
+        let id = UUID().uuidString.lowercased()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        app.launchArguments = try fixtureVaultArguments(folder: folder, vaultID: id)
+        launchToNavigation()
+        let capture = app.buttons["quick-capture"]
+        XCTAssertTrue(capture.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        capture.tap()
+        let input = app.textViews["快速输入内容"]
+        input.tap()
+        input.typeText("Morning #walk")
+        app.buttons["更多记录操作"].tap()
+        app.buttons["切换为页面"].tap()
+        let title = app.descendants(matching: .any)["editor-title"].firstMatch
+        XCTAssertTrue(title.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertEqual(title.value as? String, "Morning")
+        title.tap()
+        title.typeKey("a", modifierFlags: .command)
+        title.typeText("My title")
+        app.buttons["返回"].tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 8))
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("My title.md"), encoding: .utf8), "#walk")
+    }
+
+    func testPhotoDetailCollapsesRepeatedTitleWithoutChangingSource() throws {
+        let id = UUID().uuidString.lowercased()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        app.launchArguments = try fixtureVaultArguments(folder: folder, vaultID: id)
+        let file = folder.appendingPathComponent("大理洱海边.md")
+        let body = "大理洱海边\n#旅游 #大理\n\n![](lake.png)"
+        try body.write(to: file, atomically: true, encoding: .utf8)
+        try XCTUnwrap(UIImage(systemName: "photo")?.pngData()).write(to: folder.appendingPathComponent("lake.png"))
+        launchToNavigation()
+        let note = app.buttons["打开 大理洱海边"]
+        XCTAssertTrue(note.waitForExistence(timeout: 10))
+        note.tap()
+        let field = app.textViews["editor-body"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertEqual(field.value as? String, "#旅游 #大理")
+        field.tap()
+        XCTAssertEqual(field.value as? String, "大理洱海边\n#旅游 #大理")
+        app.buttons["返回"].tap()
+        XCTAssertTrue(note.waitForExistence(timeout: 8))
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), body)
+    }
+
+    func testQuickCaptureTitleOnlyDraftOpensAsPage() throws {
+        let id = UUID().uuidString.lowercased()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        app.launchArguments = try fixtureVaultArguments(folder: folder, vaultID: id)
+        launchToNavigation()
+        let capture = app.buttons["quick-capture"]
+        XCTAssertTrue(capture.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        capture.tap()
+        let input = app.textViews["快速输入内容"]
+        input.tap()
+        input.typeText("Only heading")
+        app.buttons["更多记录操作"].tap()
+        app.buttons["保留草稿"].tap()
+        let resume = app.buttons["继续编辑"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 8))
+        resume.tap()
+        let title = app.descendants(matching: .any)["editor-title"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.value as? String, "Only heading")
+        app.buttons["返回"].tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 8))
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("Only heading.md"), encoding: .utf8), "")
+    }
+
+    func testQuickCaptureCancelsActiveAndQueuedPhotos() throws {
+        let id = UUID().uuidString.lowercased()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        app.launchArguments = try fixtureVaultArguments(folder: folder, vaultID: id)
+        launchToNavigation()
+        let capture = app.buttons["quick-capture"]
+        XCTAssertTrue(capture.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        capture.tap()
+        let input = app.textViews["快速输入内容"]
+        input.tap()
+        input.typeText("Keep the text")
+        let record = app.buttons["记录"]
+        let assets = folder.appendingPathComponent("assets", isDirectory: true)
+        try withBlockedPhotoWrites(to: assets) {
+            app.buttons["添加图片"].tap()
+            pickPhotos(count: 2)
+            let cancel = app.buttons.matching(NSPredicate(format: "label == %@", "取消加入照片"))
+            XCTAssertTrue(cancel.element(boundBy: 1).waitForExistence(timeout: 5))
+            cancel.element(boundBy: 1).tap()
+            XCTAssertEqual(cancel.count, 1)
+            XCTAssertFalse(record.isEnabled)
+            cancel.element(boundBy: 0).tap()
+            XCTAssertEqual(cancel.count, 0)
+            XCTAssertTrue(record.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+            app.buttons["添加图片"].tap()
+            pickPhotos(count: 2)
+            XCTAssertTrue(cancel.element(boundBy: 1).waitForExistence(timeout: 5))
+            cancel.element(boundBy: 0).tap()
+            XCTAssertEqual(cancel.count, 1)
+        }
+        XCTAssertTrue(record.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        record.tap()
+        XCTAssertTrue(input.waitForNonExistence(timeout: 8))
+        let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .first { $0.pathExtension == "md" })
+        let markdown = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertEqual(file.lastPathComponent, "Keep the text.md")
+        XCTAssertFalse(markdown.contains("Keep the text"))
+        XCTAssertEqual(markdown.components(separatedBy: "![](").count - 1, 1)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: assets.path).filter { !$0.hasPrefix(".") }.count, 1)
+    }
+
+    private func withBlockedPhotoWrites(to assets: URL, _ work: () throws -> Void) throws {
+        try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+        let locked = expectation(description: "Attachment directory locked")
+        let release = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            NSFileCoordinator().coordinate(writingItemAt: assets, options: .forReplacing, error: nil) { _ in
+                locked.fulfill()
+                _ = release.wait(timeout: .now() + 90)
+            }
+        }
+        defer { release.signal() }
+        wait(for: [locked], timeout: 5)
+        try work()
+    }
+
+    private func checkQuickCaptureWhileImporting(livePhoto: Bool, useToolbar: Bool = false) throws {
+        let id = UUID().uuidString.lowercased()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        app.launchArguments = try fixtureVaultArguments(folder: folder, vaultID: id)
+        let tagSource = folder.appendingPathComponent("Tag source.md")
+        if useToolbar { try "#trip".write(to: tagSource, atomically: true, encoding: .utf8) }
+        launchToNavigation()
+        let capture = app.buttons["quick-capture"]
+        XCTAssertTrue(capture.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        capture.tap()
+        let input = app.textViews["快速输入内容"]
+        input.tap()
+        input.typeText("Before ")
+        let record = app.buttons["记录"]
+        XCTAssertTrue(record.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        app.buttons["添加图片"].tap()
+
+        // Hold the attachment write so a fast local photo exercises the same interval as a slow import.
+        let assets = folder.appendingPathComponent("assets", isDirectory: true)
+        try withBlockedPhotoWrites(to: assets) {
+            if livePhoto {
+                let live = app.images.matching(NSPredicate(format: "label CONTAINS[c] %@ OR label CONTAINS %@",
+                                                          "Live Photo", "实况")).firstMatch
+                try XCTSkipUnless(live.waitForExistence(timeout: 25), "Seed the simulator with the sample Live Photo.")
+                live.tap()
+                app.buttons["Add"].tap()
+            } else {
+                pickPhotos()
+            }
+            XCTAssertTrue(record.wait(for: \.isEnabled, toEqual: false, timeout: 5))
+            XCTAssertTrue(app.images["待导入照片预览"].waitForExistence(timeout: 5),
+                          "Show the selected photo while its attachment write is still blocked.")
+            app.typeText("during")
+            XCTAssertEqual(input.value as? String, "Before during")
+            if useToolbar {
+                let tags = app.buttons["capture-tag-picker"]
+                XCTAssertTrue(tags.isEnabled)
+                tags.tap()
+                let trip = app.tables["capture-tag-suggestions"].cells["trip"]
+                XCTAssertTrue(trip.waitForExistence(timeout: 5), input.debugDescription)
+                trip.tap()
+                XCTAssertEqual((input.value as? String)?.trimmingCharacters(in: .whitespaces), "Before during #trip")
+                let add = app.buttons["添加图片"]
+                XCTAssertTrue(add.isEnabled)
+                add.tap()
+                pickPhotos(startingAt: 1)
+                XCTAssertFalse(record.isEnabled)
+                let more = app.buttons["更多记录操作"]
+                XCTAssertTrue(more.isEnabled)
+                more.tap()
+                XCTAssertTrue(app.buttons["切换为页面"].isEnabled)
+                XCTAssertTrue(app.buttons["另建笔记"].isEnabled)
+                app.buttons["保留草稿"].tap()
+                XCTAssertTrue(app.staticTexts["正在等待照片导入…"].waitForExistence(timeout: 5))
+            }
+        }
+
+        if useToolbar {
+            XCTAssertTrue(app.buttons["继续编辑"].waitForExistence(timeout: 15))
+            XCTAssertTrue(app.staticTexts["Before during"].exists)
+            app.terminate()
+            launchToNavigation()
+            capture.tap()
+            XCTAssertTrue(input.waitForExistence(timeout: 5))
+            XCTAssertEqual((input.value as? String)?.trimmingCharacters(in: .whitespaces), "Before during #trip")
+        }
+        XCTAssertTrue(record.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        record.tap()
+        XCTAssertTrue(input.waitForNonExistence(timeout: 8))
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        let note = try XCTUnwrap(files.first { $0.pathExtension == "md" && $0.lastPathComponent != tagSource.lastPathComponent })
+        let markdown = try String(contentsOf: note, encoding: .utf8)
+        XCTAssertEqual(note.lastPathComponent, "Before during.md")
+        XCTAssertFalse(markdown.contains("Before during"))
+        XCTAssertTrue(markdown.contains("![]("))
+        if useToolbar {
+            XCTAssertTrue(markdown.contains("#trip"))
+            XCTAssertEqual(markdown.components(separatedBy: "![](").count - 1, 2)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: assets.path).filter { !$0.hasPrefix(".") }.count, 2)
+        }
+        if livePhoto {
+            XCTAssertTrue(markdown.contains(".livephoto/cover.jpg"))
+            let bundle = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: assets, includingPropertiesForKeys: nil)
+                .first { $0.pathExtension == "livephoto" })
+            XCTAssertTrue(FileManager.default.fileExists(atPath: bundle.appendingPathComponent("paired.mov").path))
+        }
     }
 
     func testImportAndReopenLivePhoto() throws {

@@ -168,9 +168,10 @@ final class ServiceHost {
         }, assetHandler: { [weak self] path in
             guard let self else { throw Self.fault("APP_NOT_RUNNING", "菜单栏服务已退出") }
             return try await self.webAsset(path)
-        }, coverPreviewHandler: { [weak self] path in
+        }, coverHandler: { [weak self] path, resource in
             guard let self else { throw Self.fault("APP_NOT_RUNNING", "菜单栏服务已退出") }
-            return try await self.webCoverPreview(path)
+            do { return try await self.webCoverPreview(path, resource: resource) }
+            catch let error as VaultError where error.code == "FILE_PENDING" { throw LocalWebServer.AssetError.pendingDownload }
         })
         startingWebServer = candidate
         let task = Task { @MainActor in
@@ -279,11 +280,40 @@ final class ServiceHost {
         return data
     }
 
-    private func webCoverPreview(_ path: String) async throws -> Data {
+    private func webCoverPreview(_ path: String, resource: LocalWebServer.CoverResource) async throws -> (Data, String) {
         let selectedStore = store
         let generation = vaultGeneration
-        guard let data = try await selectedStore.webCardPreview(relativePath: path, expectedBinding: generation) else {
-            throw fault("NOT_FOUND", "封面预览不可用")
+        let data: (Data, String)
+        func thumbnail(_ edge: Int, crop: CGSize? = nil, fitWidth: Bool = false) async throws -> (Data, String) {
+            guard let preview = try await selectedStore.webCardThumbnail(relativePath: path, maxPixels: edge, crop: crop, fitWidth: fitWidth, expectedBinding: generation) else {
+                throw fault("NOT_FOUND", "封面预览不可用")
+            }
+            return preview
+        }
+        switch resource {
+        case .viewerVersion:
+            let version = try await selectedStore.webImageVersion(relativePath: path, expectedBinding: generation)
+            data = (try JSONEncoder().encode(version), "application/json")
+        case .viewerOriginal:
+            data = try await selectedStore.webCoverOriginal(relativePath: path, forViewer: true, expectedBinding: generation)
+        case .viewerPreview:
+            data = try await thumbnail(2560)
+        case .bodyAnimation:
+            data = try await selectedStore.webCoverOriginal(relativePath: path, forBodyAnimation: true, expectedBinding: generation)
+        case .bodyInfo:
+            let info = try await selectedStore.webCoverDimensions(relativePath: path, forBody: true, expectedBinding: generation)
+            data = (try JSONEncoder().encode(info), "application/json")
+        case let .body(width):
+            data = try await thumbnail(width, fitWidth: true)
+        case .original:
+            data = try await selectedStore.webCoverOriginal(relativePath: path, expectedBinding: generation)
+        case let .dimensions(crops):
+            let dimensions = try await selectedStore.webCoverDimensions(relativePath: path, crops: crops, expectedBinding: generation)
+            data = (try JSONEncoder().encode(dimensions), "application/json")
+        case let .thumbnail(edge):
+            data = try await thumbnail(edge)
+        case let .crop(width, height):
+            data = try await thumbnail(max(width, height), crop: CGSize(width: width, height: height))
         }
         guard selectedStore === store, generation == vaultGeneration else {
             throw fault("UNAUTHORIZED", "笔记库已切换，请重新连接")
