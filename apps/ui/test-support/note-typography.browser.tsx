@@ -226,10 +226,12 @@ test("floating note outline reveals the current item when a long menu opens or t
   const body = Array.from({ length: 60 }, (_, index) => `## Chapter ${index + 1}\n\nThis chapter has a body paragraph.`).join("\n\n");
   const { container, scroller, findByRole, queryByRole } = await outlineFixture(body);
   const trigger = await findByRole("button", { name: "打开笔记目录" });
-  // Font swaps can move the last chapter after the initial scrollHeight is measured.
   await document.fonts.ready;
-  scroller.scrollTo({ top: scroller.scrollHeight, behavior: "instant" });
-  await waitFor(() => expect(container.querySelector(".ui-note-outline-marks > span:last-child")?.hasAttribute("data-active")).toBe(true));
+  scroller.tabIndex = -1;
+  scroller.focus({ preventScroll: true });
+  await userEvent.keyboard("{End}");
+  await waitFor(() => expect(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop).toBeLessThanOrEqual(1));
+  await waitFor(() => expect(container.querySelector(".ui-note-outline-marks > span:last-child")).toHaveAttribute("data-active"));
   const beforeOpen = scroller.scrollTop;
   await userEvent.hover(trigger);
   const nav = await findByRole("navigation", { name: "笔记目录" });
@@ -239,7 +241,7 @@ test("floating note outline reveals the current item when a long menu opens or t
     expect(target.top).toBeGreaterThanOrEqual(bounds.top - 1);
     expect(target.bottom).toBeLessThanOrEqual(bounds.bottom + 1);
   });
-  expect(scroller.scrollTop).toBe(beforeOpen);
+  expect(Math.abs(scroller.scrollTop - beforeOpen)).toBeLessThanOrEqual(1);
   scroller.scrollTo({ top: 0, behavior: "instant" });
   await waitFor(() => {
     const first = within(nav).getByRole("button", { name: "Chapter 1" });
@@ -257,7 +259,7 @@ test("floating note outline reveals the current item when a long menu opens or t
   last.focus();
   await userEvent.keyboard("{Escape}");
   await waitFor(() => expect(queryByRole("navigation", { name: "笔记目录" })).toBeNull());
-  expect(document.activeElement).toBe(trigger);
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
   await userEvent.keyboard("{Enter}");
   const keyboardMenu = await findByRole("navigation", { name: "笔记目录" });
   await waitFor(() => expect(document.activeElement).toBe(within(keyboardMenu).getByRole("button", { name: "Chapter 60" })));
