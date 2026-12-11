@@ -3510,8 +3510,10 @@ test("Web tag groups save shared membership without changing any notes", async (
       expect(canvas.queryByRole("rowgroup", {name: "新建群组"})).toBeNull();
       await commands.setReducedMotion("reduce");
       await userEvent.hover(createLabel);
-      expect(offset()).toBe(createLabel.offsetTop);
-      expect(indicator().transitionDuration).toBe("0s");
+      await waitFor(() => {
+        expect(indicator().transitionDuration).toBe("0s");
+        expect(offset()).toBe(createLabel.offsetTop);
+      });
     }
     await userEvent.click(createLabel);
     const newLabel = within(await canvas.findByRole("rowgroup", {name: "新建标签"}));
@@ -6225,17 +6227,21 @@ if (!inject("uiQualityTouch")) test("note appearance font rows slide independent
     expect(headingSelected).toHaveAttribute("aria-checked", "true");
     expect(getComputedStyle(headingSelected).backgroundColor).toBe(selectedColor);
     await userEvent.hover(textSans);
-    expect(plate(headingSans).content).toBe("none");
+    await waitFor(() => {
+      expect(plate(headingSans).content).toBe("none");
+      expect(plate(textSans).content).toBe('""');
+    });
     expect(getComputedStyle(headingSelected).backgroundColor).toBe(selectedColor);
-    expect(plate(textSans).content).toBe('""');
     await commands.setReducedMotion("reduce");
     await userEvent.hover(textSerif);
-    expect(plate(textSerif).transitionDuration).toBe("0s");
-    expect(offset(textSerif)).toBeCloseTo(target(textSerif), 1);
+    await waitFor(() => {
+      expect(plate(textSerif).transitionDuration).toBe("0s");
+      expect(offset(textSerif)).toBeCloseTo(target(textSerif), 1);
+    });
     expect(textSelected).toHaveAttribute("aria-checked", "true");
     await userEvent.hover(within(menu).getByRole("menuitemcheckbox", { name: "小字号" }));
     await userEvent.keyboard("{ArrowDown}");
-    expect(plate(textSerif).content).toBe("none");
+    await waitFor(() => expect(plate(textSerif).content).toBe("none"));
     await userEvent.keyboard("{Escape}{Escape}");
     await expect.element(canvas.getByRole("button", { name: "页面操作" })).toHaveFocus();
   } finally { view.unmount(); release(); history.replaceState(null, "", previousHash || "#/"); }

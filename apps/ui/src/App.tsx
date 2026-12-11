@@ -188,14 +188,14 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
   const editingRef = useRef<Draft | null>(null);
   const openingLink = useRef<string | null>(null);
   const selectingVault = useRef(false);
-  const leaveEditor = useCallback(async (returnToList = false) => {
+  const leaveEditor = useCallback(async (destination?: "list" | "history") => {
     if (editingRef.current && (!editorHandle.current || !(await editorHandle.current.flush()))) return false;
     editorGeneration.current++;
     editingRef.current = null; setEditing(null);
-    setPendingNoteId(null); setWorking(false);
+    setPendingNoteId(destination === "history" ? getNoteRouteId(window.location.hash) : null); setWorking(false);
     editorHash.current = '';
     attemptedRoute.current = '';
-    if (returnToList) window.history.replaceState(window.history.state, '', `#/${returnView.current}`);
+    if (destination === "list") window.history.replaceState(window.history.state, '', `#/${returnView.current}`);
     return true;
   }, []);
   const [restoreRevision, setRestoreRevision] = useState(0);
@@ -395,7 +395,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
 
   async function selectVault(create: boolean) {
     if (quickCaptureHandle.current?.isBusy()) return;
-    if (selectingVault.current || ((editingRef.current || editorHash.current) && !(await leaveEditor(true)))) return;
+    if (selectingVault.current || ((editingRef.current || editorHash.current) && !(await leaveEditor("list")))) return;
     setSelectionNotice("");
     selectingVault.current = true; pinEpoch.current++;
     setSwitchingVault(true);
@@ -426,7 +426,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
 
   const activateVault = useCallback(async (vaultId: string) => {
     if (quickCaptureHandle.current?.isBusy()) return;
-    if (selectingVault.current || vaultId === status?.vaultId || ((editingRef.current || editorHash.current) && !(await leaveEditor(true)))) return;
+    if (selectingVault.current || vaultId === status?.vaultId || ((editingRef.current || editorHash.current) && !(await leaveEditor("list")))) return;
     selectingVault.current = true; pinEpoch.current++;
     setSwitchingVault(true); setWorking(true); setError("");
     generation.current++; editorGeneration.current++;
@@ -812,7 +812,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
       void (async () => {
         flushingHistory.current = true;
         let left: boolean;
-        try { left = await leaveEditor(); } finally { flushingHistory.current = false; }
+        try { left = await leaveEditor("history"); } finally { flushingHistory.current = false; }
         // The browser can traverse more entries while an edit is being saved.
         routeLoading.current = requested = window.location.hash || '#/home';
         if (!left) {

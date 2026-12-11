@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import type { Note, NotePins, VaultStatus } from "@memocard/contracts";
 import type { Draft } from "./bridge";
 import { App } from "./App";
+import { renderWebApp } from "@ui/web/WebAppView";
 import { WebAppearanceProvider } from "@ui/web/WebAppearance";
 import { noteSourceButton, readEditorText, replaceEditorText } from "./editor-test-utils";
 import { localWebReconnected } from "./web-connection";
@@ -1165,7 +1166,11 @@ it('keeps a refreshed note route in the detail loading view until recovery and t
   bridge.request.mockImplementation((operation, params) => operation === 'getDrafts' ? recoveryResult : operation === 'getNote' ? noteResult : implementation(operation, params));
   const address = `#/notes/${note.id}`;
   window.history.replaceState(null, '', address);
-  render(<App />);
+  const renderedDetails: boolean[] = [];
+  render(<App renderView={state => {
+    renderedDetails.push(state.detailView);
+    return renderWebApp(state);
+  }} />);
   expect(screen.getByRole('status', { name: '正在读取内容' })).toBeTruthy();
   expect(screen.queryByRole('heading', { name: '所有笔记' })).toBeNull();
   await waitFor(() => expect(bridge.request).toHaveBeenCalledWith('getDrafts'));
@@ -1181,6 +1186,7 @@ it('keeps a refreshed note route in the detail loading view until recovery and t
   await screen.findByRole('textbox', { name: '笔记内容' });
   expect(screen.queryByRole('status', { name: '正在读取内容' })).toBeNull();
   expect(readEditorText()).toBe(recovery.body);
+  expect(renderedDetails).not.toContain(false);
   expect(window.location.hash).toBe(address);
 });
 it('exits detail loading and shows the error when a direct note cannot be read', async () => {
