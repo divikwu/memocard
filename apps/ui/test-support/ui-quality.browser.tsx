@@ -6544,6 +6544,9 @@ if (!inject("uiQualityTouch")) test("drawer rebounds from a partial downward swi
   await userEvent.click(trigger);
   const dialog = await within(document.body).findByRole("dialog", { name: "滑动抽屉" });
   await settlePropertyPopup(dialog);
+  // The opening spring moves the drawer after CSS animations have settled.
+  const restingBottom = dialog.parentElement!.getBoundingClientRect().bottom - parseFloat(getComputedStyle(dialog).marginBottom);
+  await waitFor(() => expect(dialog.getBoundingClientRect().bottom).toBeCloseTo(restingBottom, 1));
   const handle = dialog.querySelector<HTMLElement>('[data-slot="drawer-swipe-handle"]')!;
   const start = handle.getBoundingClientRect();
   const initialTop = dialog.getBoundingClientRect().top;

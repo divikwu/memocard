@@ -35,6 +35,36 @@ public enum ContentType: String, Codable, CaseIterable, Sendable {
     }
 }
 
+public struct NotePhotoOrder {
+    private let ranks: [String: Int]
+    public static let propertyKey = "memocard:photoOrder"
+
+    public static func id(_ target: String, occurrence: Int = 0) -> String { "\(occurrence):\(target)" }
+
+    public init(_ order: [String]) {
+        ranks = Dictionary(order.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: min)
+    }
+
+    public func sorted<T>(_ photos: [T], id: (T) -> String) -> [T] {
+        guard photos.count > 1, !ranks.isEmpty else { return photos }
+        return photos.sorted { ranks[id($0), default: .max] < ranks[id($1), default: .max] }
+    }
+
+    static func valid(_ ids: [String]) -> Bool {
+        Set(ids).count == ids.count && ids.allSatisfy { id in
+            guard let colon = id.firstIndex(of: ":"), id.index(after: colon) < id.endIndex,
+                  let occurrence = Int(id[..<colon]) else { return false }
+            return occurrence >= 0 && String(occurrence) == id[..<colon]
+        }
+    }
+
+    static func read(from root: Node) -> [String]? {
+        guard let values = root[propertyKey]?.sequence, values.allSatisfy({ $0.tag == Tag(.str) }) else { return nil }
+        let ids = values.compactMap { $0.scalar?.string }
+        return valid(ids) ? ids : nil
+    }
+}
+
 struct Note: Encodable {
     let title: String?
     let id: String
@@ -48,6 +78,7 @@ struct Note: Encodable {
     let sourceUrl: String
     var contentTypeOverride: ContentType? = nil
     var cardPreview: CardPreviewProperties? = nil
+    var photoOrder: [String]? = nil
 }
 
 struct IndexingProgress: Encodable {
@@ -303,7 +334,7 @@ func parseNote(_ data: Data, relativePath: String, vaultID: String) throws -> Pa
         title: title, id: id, body: body, tags: tags, createdAt: created, updatedAt: updated,
         deletedAt: deleted, contentHash: sha256(data), relativePath: relativePath,
         sourceUrl: "memocard://note/\(id)?vault=\(vaultID)",
-        contentTypeOverride: ContentType.read(from: root)
+        contentTypeOverride: ContentType.read(from: root), photoOrder: NotePhotoOrder.read(from: root)
     ), frontmatter: root, createdDate: createdDate, identityCreatedAt: created, originalHeader: header)
 }
 

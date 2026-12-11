@@ -93,7 +93,7 @@ func parseObsidianNote(_ data: Data, relativePath: String, vaultID: String, iden
     return ParsedNote(note: Note(title: title, id: identity.id, body: body, tags: tags, createdAt: createdAt,
         updatedAt: timestamp(modified), deletedAt: nil, contentHash: sha256(data), relativePath: relativePath,
         sourceUrl: "memocard://note/\(identity.id)?vault=\(vaultID)",
-        contentTypeOverride: ContentType.read(from: root)), frontmatter: root, createdDate: try parseDate(createdAt), identityCreatedAt: identity.createdAt, originalHeader: header)
+        contentTypeOverride: ContentType.read(from: root), photoOrder: NotePhotoOrder.read(from: root)), frontmatter: root, createdDate: try parseDate(createdAt), identityCreatedAt: identity.createdAt, originalHeader: header)
 }
 
 func encodedObsidianNote(_ parsed: ParsedNote?, body: String, displayTitle: String?) -> Data {

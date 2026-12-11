@@ -219,6 +219,7 @@ struct NativeDesignedPanel: View {
 
     private var searchContent: some View {
         let rowInset: CGFloat = 12
+        let iconSize: CGFloat = 16
         return VStack(spacing: 16) {
             if !bottomSearch { searchControls.padding(.top, 24) }
             ScrollViewReader { proxy in
@@ -258,11 +259,18 @@ struct NativeDesignedPanel: View {
                                 Button { send(item.id) } label: {
                                     HStack(spacing: 8) {
                                         if isTag {
-                                            IOSTagIcon(action: item, color: host.tagColors[item.title].map(IOSAppearance.tagColor) ?? color("icon-secondary"), size: 16)
+                                            IOSTagIcon(action: item, color: host.tagColors[item.title].map(IOSAppearance.tagColor) ?? color("icon-secondary"), size: iconSize)
+                                                .font(.system(size: iconSize)).lineLimit(1).minimumScaleFactor(0.5)
+                                                .frame(width: iconSize, height: iconSize)
                                         } else {
-                                            NativeSidebarIcon(symbol: "tag-file", size: 16).foregroundStyle(color("icon-secondary"))
+                                            NativeSidebarIcon(symbol: "tag-file", size: iconSize).foregroundStyle(color("icon-secondary"))
                                         }
                                         highlighted(item.title).lineLimit(1)
+                                        if isTag {
+                                            Spacer(minLength: 0)
+                                            Text("标签").font(.caption).foregroundStyle(color("muted-foreground"))
+                                                .fixedSize()
+                                        }
                                     }
                                     .padding(.horizontal, rowInset).padding(.vertical, 8)
                                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -385,52 +393,20 @@ struct NativeDesignedPanel: View {
                     }
                     VStack(alignment: .leading, spacing: 0) {
                         let images = section("images")?.actions?.filter { $0.imagePath != nil } ?? []
-                        let pending = host.capture?.pendingPhotos ?? []
-                        if !images.isEmpty || !pending.isEmpty {
-                            NativeTagFlow(spacing: 8) {
-                                ForEach(images) { item in
-                                    if let path = item.imagePath {
-                                        Button { tagInput.endEditing(); preview = item } label: {
-                                            let shape = RoundedRectangle(cornerRadius: theme.corners.element)
-                                            let thumbnail = host.capture?.attachments.first { $0.path == path }?.thumbnail
-                                            NativeAssetImage(host: host, path: path, maxPixels: 240, suppliedThumbnail: thumbnail)
-                                                .scaledToFill().frame(width: 80, height: 80)
-                                                .clipShape(shape)
-                                                .overlay { shape.strokeBorder(Color(uiColor: IOSSemanticColors.border), lineWidth: pixelLength) }
-                                        }
-                                        .buttonStyle(.plain).accessibilityLabel(item.title.replacingOccurrences(of: "移除", with: "预览"))
-                                        .overlay(alignment: .topTrailing) {
-                                            removePhotoButton(item.title) { send(item.id) }.disabled(item.disabled == true)
-                                        }
-                                    }
-                                }
-                                ForEach(pending) { photo in
-                                    let shape = RoundedRectangle(cornerRadius: theme.corners.element)
-                                    ZStack {
-                                        if let thumbnail = photo.thumbnail {
-                                            Image(uiImage: thumbnail).resizable().scaledToFill()
-                                                .accessibilityLabel("待导入照片预览")
-                                        } else {
-                                            theme.control
-                                            ProgressView().accessibilityLabel("正在读取照片")
-                                        }
-                                    }
-                                    .frame(width: 80, height: 80).clipShape(shape)
-                                    .overlay { shape.strokeBorder(Color(uiColor: IOSSemanticColors.border), lineWidth: pixelLength) }
-                                    .overlay(alignment: .bottomLeading) {
-                                        if photo.thumbnail != nil {
-                                            ProgressView().controlSize(.mini).frame(width: 24, height: 24)
-                                                .background(theme.card, in: RoundedRectangle(cornerRadius: theme.corners.inner))
-                                                .padding(3).accessibilityHidden(true)
-                                        }
-                                    }
-                                    .overlay(alignment: .topTrailing) {
-                                        removePhotoButton("取消加入照片") {
-                                            host.capture?.cancelPhoto(photo)
-                                            host.render()
-                                        }
-                                    }
-                                }
+                        if let session = host.capture, !session.photos.isEmpty {
+                            IOSPhotoOrderGrid(items: session.photos, id: \.id, layout: .capture, canReorder: !host.busy, select: { photo in
+                                if let attachment = photo.attachment { previewAttachment(attachment.removeAction(disabled: host.busy)) }
+                            }, move: { source, destination in
+                                guard host.capture === session, !host.busy else { return }
+                                session.movePhoto(source.id, to: destination.id)
+                                host.render()
+                            }) { photo, _ in
+                                capturePhotoTile(photo, session: session).environment(\.iosAppearance, theme)
+                            }
+                            .padding(.horizontal, 16).padding(.bottom, 12)
+                        } else if host.capture == nil, !images.isEmpty {
+                            NativeTagFlow(spacing: IOSPhotoGridLayout.capture.spacing) {
+                                ForEach(images) { item in captureAttachment(item, thumbnail: nil) }
                             }.padding(.horizontal, 16).padding(.bottom, 12)
                         }
                         if surface?.busy == true, host.capture?.isImportingPhotos == true {
@@ -473,9 +449,6 @@ struct NativeDesignedPanel: View {
                 Spacer(minLength: 4)
                 if let record = surface?.primary {
                     let disabled = record.disabled == true || tagInput.isComposing
-                    if tagInput.isComposing {
-                        Text("请先选字").font(.footnote).foregroundStyle(theme.secondaryText)
-                    }
                     let font = UIFont.systemFont(ofSize: recordFontSize, weight: .medium)
                     let title = NSAttributedString(string: record.title, attributes: [.font: font])
                     Button {
@@ -505,11 +478,56 @@ struct NativeDesignedPanel: View {
         }
     }
 
+    @ViewBuilder private func capturePhotoTile(_ photo: IOSEditSession.CapturePhoto, session: IOSEditSession) -> some View {
+        switch photo {
+        case .ready(let attachment):
+            captureAttachment(attachment.removeAction(disabled: host.busy), thumbnail: attachment.thumbnail, usesCellSelection: true)
+        case .pending(let pending):
+            PendingPhotoThumbnail(photo: pending)
+                .overlay(alignment: .topTrailing) {
+                    removePhotoButton("取消加入照片") { session.cancelPhoto(pending); host.render() }
+                }
+        }
+    }
+
+    private func previewAttachment(_ item: NativeAction) {
+        tagInput.endEditing()
+        preview = item
+    }
+
+    @ViewBuilder private func captureAttachment(_ item: NativeAction, thumbnail: UIImage?, usesCellSelection: Bool = false) -> some View {
+        if let path = item.imagePath {
+            let shape = RoundedRectangle(cornerRadius: theme.corners.element)
+            let image = Color.clear.frame(width: IOSPhotoGridLayout.captureSide, height: IOSPhotoGridLayout.captureSide)
+                .overlay { NativeAssetImage(host: host, path: path, maxPixels: 240, suppliedThumbnail: thumbnail).scaledToFill() }
+                .clipShape(shape)
+                .overlay { shape.strokeBorder(Color(uiColor: IOSSemanticColors.border), lineWidth: pixelLength) }
+                .contentShape(Rectangle())
+            Group {
+                if usesCellSelection {
+                    image.accessibilityElement(children: .ignore).accessibilityAddTraits(.isButton)
+                        .accessibilityAction { previewAttachment(item) }
+                } else {
+                    Button { previewAttachment(item) } label: { image }.buttonStyle(.plain)
+                }
+            }
+            .accessibilityLabel(item.title.replacingOccurrences(of: "移除", with: "预览"))
+            .accessibilityIdentifier("capture-photo-" + path)
+            .overlay(alignment: .topTrailing) {
+                removePhotoButton(item.title) { send(item.id) }.disabled(item.disabled == true)
+            }
+        }
+    }
+
     private func removePhotoButton(_ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: "xmark").font(.system(size: 12)).frame(width: 24, height: 24)
-                .background(color("muted"), in: RoundedRectangle(cornerRadius: theme.corners.inner))
-                .padding(3).frame(width: 44, height: 44, alignment: .topTrailing).contentShape(Rectangle())
+            Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 20, height: 20)
+                .background(Color.iosPhotoBadgeFill, in: Circle())
+                .padding([.top, .trailing], 4)
+                .frame(width: 44, height: 44, alignment: .topTrailing)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain).accessibilityLabel(label)
     }
@@ -517,6 +535,33 @@ struct NativeDesignedPanel: View {
     private var captureSuggestions: [IOSTag] {
         if host.capture != nil { return host.tags }
         return (section("tags")?.actions ?? []).filter { $0.id.hasPrefix("tag:") }.map { IOSTag(name: $0.title, count: 0) }
+    }
+}
+
+private struct PendingPhotoThumbnail: View {
+    let photo: PendingCapturePhoto
+    @Environment(\.iosAppearance) private var theme
+    @Environment(\.pixelLength) private var pixelLength
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: theme.corners.element)
+        ZStack {
+            if let thumbnail = photo.thumbnail {
+                Image(uiImage: thumbnail).resizable().scaledToFill().accessibilityLabel("待导入照片预览")
+            } else {
+                theme.control
+                ProgressView().accessibilityLabel("正在读取照片")
+            }
+        }
+        .frame(width: IOSPhotoGridLayout.captureSide, height: IOSPhotoGridLayout.captureSide).clipShape(shape)
+        .overlay { shape.strokeBorder(Color(uiColor: IOSSemanticColors.border), lineWidth: pixelLength) }
+        .overlay(alignment: .bottomLeading) {
+            if photo.thumbnail != nil {
+                ProgressView().controlSize(.mini).frame(width: 24, height: 24)
+                    .background(theme.card, in: RoundedRectangle(cornerRadius: theme.corners.inner))
+                    .padding(3).accessibilityHidden(true)
+            }
+        }
     }
 }
 

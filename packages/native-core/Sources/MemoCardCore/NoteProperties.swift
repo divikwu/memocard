@@ -2,8 +2,9 @@ import Foundation
 import Yams
 
 struct PropertyChange: Codable {
-    let id: String
-    let baseHash: String
+    // A queued draft change is bound to a note revision when the editor applies it.
+    let id: String?
+    let baseHash: String?
     let name: String
     let type: String?
     let value: PropertyValue?
@@ -67,7 +68,7 @@ struct PropertyUpdateResult: Encodable {
     }
 }
 let creationTimePropertyKey = "memocard:createdAt"
-private let reservedProperties: Set<String> = ["id", "createdAt", "updatedAt", "deletedAt", "tags", ContentType.propertyKey, creationTimePropertyKey]
+private let reservedProperties: Set<String> = ["id", "createdAt", "updatedAt", "deletedAt", "tags", ContentType.propertyKey, creationTimePropertyKey, NotePhotoOrder.propertyKey]
 private func propertyError(_ message: String) -> VaultError { VaultError(code: "INVALID_PROPERTY", message: message) }
 func validPropertyImage(_ value: String) -> Bool {
     if value.isEmpty { return true }
@@ -209,7 +210,13 @@ func patchNoteProperty(_ data: Data, change: PropertyChange, updatedAt: String? 
     var parsed = try propertySource(source)
     let name = change.name.trimmingCharacters(in: .whitespacesAndNewlines)
     let contentType = name == ContentType.propertyKey
-    let systemValue = contentType || editingCreationTime
+    let photoOrder = name == NotePhotoOrder.propertyKey
+    if photoOrder {
+        guard change.type == "list", case .list(let ids)? = change.value, NotePhotoOrder.valid(ids),
+              change.create != true, change.definition != true, change.remove != true, change.renameTo == nil,
+              change.copyFrom == nil, change.options == nil else { throw propertyError("图片顺序无效。") }
+    }
+    let systemValue = contentType || editingCreationTime || photoOrder
     if contentType {
         guard change.create != true, change.definition != true, change.renameTo == nil, change.copyFrom == nil, change.options == nil else { throw propertyError("内容类型无效。") }
         if change.remove == true {
@@ -221,6 +228,11 @@ func patchNoteProperty(_ data: Data, change: PropertyChange, updatedAt: String? 
     guard !name.isEmpty, name.count <= 100, !name.unicodeScalars.contains(where: { $0.value < 32 }), !reservedProperties.contains(name) || name == "tags" || systemValue else { throw propertyError("属性名为空、过长或属于系统保留字段。") }
     guard parsed.writable else { throw propertyError("此 YAML 使用高级语法，请在源文件中编辑。") }
     let existing = parsed.entries.first { $0.property.name == name }
+    if photoOrder, let field = existing?.property {
+        guard field.type == "list", case .list(let ids) = field.value, NotePhotoOrder.valid(ids) else {
+            throw propertyError("图片顺序与已有属性冲突。")
+        }
+    }
     if editingCreationTime, let field = existing?.property {
         guard case .text(let value) = field.value, (try? parseDate(value)) != nil else {
             throw propertyError("已有创建时间字段格式无效，请检查源文件。")
@@ -259,7 +271,7 @@ func patchNoteProperty(_ data: Data, change: PropertyChange, updatedAt: String? 
             var seen = Set<String>()
             value = .list(tags.compactMap(normalizedPropertyTag).filter { seen.insert($0).inserted })
         }
-        if change.type == "list" && name != "tags" { throw propertyError("文本列表已合并为多选。") }
+        if change.type == "list" && name != "tags" && !photoOrder { throw propertyError("文本列表已合并为多选。") }
         switch (change.type, value) {
         case ("text", .text), ("list", .list), ("checkbox", .checkbox), ("select", .text), ("multiSelect", .list): break
         case ("image", .text(let path)): guard validPropertyImage(path) else { throw propertyError("图片属性需为笔记库中的图片路径。") }

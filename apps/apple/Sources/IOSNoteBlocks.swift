@@ -67,23 +67,58 @@ struct IOSNoteBlock: Identifiable, Sendable {
         let target: String
         var caption: String?
         var standalone = false
+        var range: NSRange?
     }
     @ObservationIgnored private var galleryReferences: (source: String, lines: [Int: [ImageReference]])?
 
     /// Resolve reference-style images against the whole document and keep their source order during editing.
-    func imageReferencesByLine() -> [Int: [ImageReference]] {
-        if let cached = galleryReferences, cached.source == source { return cached.lines }
+    func imageReferencesByLine(includeRanges: Bool = false) -> [Int: [ImageReference]] {
+        if !includeRanges, let cached = galleryReferences, cached.source == source { return cached.lines }
+        guard source.contains("![") || source.localizedCaseInsensitiveContains("<img") else { return [:] }
+        var replacements: [(NSRange, Int)] = []
+        let normalized = MarkdownTarget.readerSource(source, preservingHTML: true, onReplacement: includeRanges ? {
+            replacements.append(($0, $1.utf16.count - $0.length))
+        } : nil)
+        // Markdown reports UTF-8 columns in reader-normalized text. Map them back before editing the file.
+        var linesUTF8 = [0]
+        if includeRanges {
+            var previous: UInt8?
+            for (offset, byte) in normalized.utf8.enumerated() {
+                if byte == 10 && previous == 13 { linesUTF8[linesUTF8.count - 1] = offset + 1 }
+                else if byte == 10 || byte == 13 { linesUTF8.append(offset + 1) }
+                previous = byte
+            }
+        }
+        func originalOffset(_ position: SourceLocation) -> Int? {
+            guard includeRanges, linesUTF8.indices.contains(position.line - 1),
+                  let index = normalized.utf8.index(normalized.utf8.startIndex, offsetBy: linesUTF8[position.line - 1] + position.column - 1,
+                                                    limitedBy: normalized.utf8.endIndex) else { return nil }
+            var offset = index.utf16Offset(in: normalized)
+            for (range, delta) in replacements.reversed() {
+                if offset < NSMaxRange(range) + delta { break }
+                offset -= delta
+            }
+            return offset
+        }
+        func originalRange(_ node: any Markup) -> NSRange? {
+            guard let span = node.range, let lower = originalOffset(span.lowerBound), let upper = originalOffset(span.upperBound),
+                  lower <= upper, upper <= source.utf16.count else { return nil }
+            return NSRange(location: lower, length: upper - lower)
+        }
         var lines: [Int: [ImageReference]] = [:]
         func visit(_ node: any Markup, standalone: Bool = false) {
             let line = node.range?.lowerBound.line ?? 1
             if let image = node as? Markdown.Image, let target = image.source {
-                lines[line, default: []].append(ImageReference(target: target, standalone: standalone))
+                lines[line, default: []].append(ImageReference(target: target, standalone: standalone, range: originalRange(node)))
             } else if let html = (node as? HTMLBlock)?.rawHTML ?? (node as? InlineHTML)?.rawHTML {
+                let span = originalRange(node)
+                let html = span.map { (source as NSString).substring(with: $0) } ?? html
                 let raw = html as NSString
                 for match in Self.imageTags.matches(in: html, range: NSRange(location: 0, length: raw.length)) where match.range(at: 1).location != NSNotFound {
                     let tag = raw.substring(with: match.range(at: 1))
                     if let target = MarkdownTarget.attribute("src", in: tag) {
-                        lines[line, default: []].append(ImageReference(target: target, caption: MarkdownTarget.attribute("data-image-caption", in: tag)))
+                        let range = span.map { NSRange(location: $0.location + match.range(at: 1).location, length: match.range(at: 1).length) }
+                        lines[line, default: []].append(ImageReference(target: target, caption: MarkdownTarget.attribute("data-image-caption", in: tag), range: range))
                     }
                 }
             } else {
@@ -93,10 +128,8 @@ struct IOSNoteBlock: Identifiable, Sendable {
                 for child in node.children { visit(child, standalone: imageParagraph) }
             }
         }
-        if source.contains("![") || source.localizedCaseInsensitiveContains("<img") {
-            visit(Document(parsing: MarkdownTarget.readerSource(source, preservingHTML: true)))
-        }
-        galleryReferences = (source, lines)
+        visit(Document(parsing: normalized))
+        if !includeRanges { galleryReferences = (source, lines) }
         return lines
     }
 
@@ -324,6 +357,15 @@ struct IOSNoteBlock: Identifiable, Sendable {
             if breaks.count == 1 { blocks[i + 1].before = String(breaks) + gap }
         }
         blocks[i].source = text
+    }
+
+    func beginBodyParagraph(with text: String) {
+        if blocks.first?.kind != .paragraph || blocks.first?.source.isEmpty != true {
+            if !blocks.isEmpty { blocks[0].before = (source.contains("\r\n") ? "\r\n\r\n" : "\n\n") + blocks[0].before }
+            blocks.insert(.init(source: "", before: "", kind: .paragraph), at: 0)
+        }
+        blocks[0].source = text
+        focus(blocks[0].id, part: 0, at: NSRange(location: 0, length: 0))
     }
 
     func appendParagraph() {

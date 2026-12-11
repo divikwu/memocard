@@ -86,7 +86,8 @@ public extension MarkdownTarget {
         pattern: #"(?ms)^ {0,3}(\x60{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[^\n]*(?:\n|$)|\z)|(\x60+)[^\n]*?\2|!?\[\[[^\]\n]+\]\]|<img\b[^>]*>|!\[\]\(|<aside\b[^>]*>|</aside>|<figure\b[^>]*>|</figure>|</?figcaption>|</?(?:mark|u|sub|sup)\b[^>]*>"#,
         options: .caseInsensitive)
 
-    static func readerSource(_ text: String, preservingHTML: Bool = false) -> String {
+    static func readerSource(_ text: String, preservingHTML: Bool = false,
+                             onReplacement: ((NSRange, String) -> Void)? = nil) -> String {
         let result = NSMutableString(string: text)
         for match in readerTokens.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
             let token = (text as NSString).substring(with: match.range)
@@ -117,6 +118,7 @@ public extension MarkdownTarget {
             } else {
                 continue
             }
+            onReplacement?(match.range, replacement)
             result.replaceCharacters(in: match.range, with: replacement)
         }
         return result as String
@@ -175,7 +177,7 @@ public struct NoteCardContent: Codable, Equatable {
     }
 
     public static func read(body source: String, tags: [String], covers: [String],
-                            previewText: String? = nil, override: ContentType? = nil) -> Self {
+                            previewText: String? = nil, override: ContentType? = nil, photoOrder: [String] = []) -> Self {
         let blocks = ReadingBlock.parse(mayContainImages(source, covers: covers) ? source : String(source.prefix(768)))
         let knownTags = Set(tags)
         let lines = blocks.map { String($0.text.characters) }.filter { line in
@@ -189,7 +191,16 @@ public struct NoteCardContent: Codable, Equatable {
         let count = body.lazy.filter { !$0.isWhitespace }.prefix(241).count
         var content = Self()
         content.text = previewText ?? String(body.prefix(320))
-        content.images = images
+        // Card previews show each target once, at its first position in the saved order.
+        if photoOrder.isEmpty {
+            content.images = images
+        } else {
+            content.images = photoOrder.compactMap { id in
+                guard let colon = id.firstIndex(of: ":") else { return nil }
+                return seen.remove(String(id[id.index(after: colon)...]))
+            }
+            content.images += images.filter { seen.contains($0) }
+        }
         content.imageLed = override.map { $0 == .image } ?? (!images.isEmpty && count <= min(240, 80 * images.count))
         return content
     }

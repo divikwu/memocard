@@ -210,7 +210,13 @@ struct IOSMarkdown: View {
                 VStack(alignment: .leading, spacing: 6) {
                     if !block.text.characters.isEmpty { readingText(block.text, body: true) }
                     if showsImages && !block.images.isEmpty {
-                        IOSNoteImages(host: host, path: path, images: block.images)
+                        if intrinsicImages {
+                            ForEach(block.images.indices, id: \.self) { index in
+                                IOSNoteImages(host: host, path: path, images: [block.images[index]], deletionID: .constant(nil))
+                            }
+                        } else {
+                            IOSNoteImages(host: host, path: path, images: block.images, deletionID: .constant(nil))
+                        }
                     }
                 }
             }
@@ -223,6 +229,7 @@ typealias IOSCardContent = NoteCardContent
 extension NoteCardContent {
     static func read(_ note: IOSNote) -> Self {
         read(body: note.body, tags: note.tags, covers: note.cardPreview?.images ?? [],
-             previewText: note.cardPreview?.text, override: note.contentTypeOverride.map { ContentType(rawValue: $0) ?? .text })
+             previewText: note.cardPreview?.text, override: note.contentTypeOverride.map { ContentType(rawValue: $0) ?? .text },
+             photoOrder: note.photoOrder ?? [])
     }
 }

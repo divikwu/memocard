@@ -1,4 +1,4 @@
-import { contentTypePropertyKey, creationTimePropertyKey } from '@memocard/contracts';
+import { contentTypePropertyKey, creationTimePropertyKey, photoOrderPropertyKey } from '@memocard/contracts';
 import { isMap, isScalar, isSeq, parseDocument } from 'yaml';
 import type { NoteProperties, NoteProperty, PropertyType, PropertyOption } from '@memocard/contracts';
 import { BrowserVaultError } from './browser-files';
@@ -11,7 +11,7 @@ const choiceColors = new Set(['default','brown','orange','yellow','green','blue'
 export function validOptions(value: unknown): value is PropertyOption[] {
   return Array.isArray(value) && value.length <= 200 && value.every(option => option && typeof option.name === 'string' && option.name === option.name.trim() && option.name.length > 0 && option.name.length <= 100 && ![...option.name].some(character => character.charCodeAt(0) < 32) && choiceColors.has(option.color)) && new Set(value.map(option => option.name)).size === value.length;
 }
-export const reserved = new Set(['id', 'createdAt', 'updatedAt', 'deletedAt', 'tags', contentTypePropertyKey, creationTimePropertyKey]);
+export const reserved = new Set(['id', 'createdAt', 'updatedAt', 'deletedAt', 'tags', contentTypePropertyKey, creationTimePropertyKey, photoOrderPropertyKey]);
 export const invalid = (message: string): never => { throw new BrowserVaultError('INVALID_PROPERTY', message); };
 const date = validPropertyDate;
 export function propertySource(source: string) {

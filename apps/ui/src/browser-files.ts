@@ -1,4 +1,4 @@
-import { contentTypePropertyKey, creationTimePropertyKey } from '@memocard/contracts';
+import { contentTypePropertyKey, creationTimePropertyKey, photoOrderPropertyKey } from '@memocard/contracts';
 import { inlineTags, propertyTags } from './inline-tags';
 export { inlineTags } from './inline-tags';
 import type { Note } from "@memocard/contracts";
@@ -46,10 +46,16 @@ function bodyWithNoteTitle(body: string, title: string | undefined, newline: str
   const encoded = encodeURIComponent(title.replace(/[\uD800-\uDFFF]/gu, "\uFFFD")).replace(/[!'()*]/g, character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
   return "<!-- memocard:title=" + encoded + " -->" + newline + body;
 }
-function contentTypeProperty(doc: Document): Pick<Note, "contentTypeOverride"> {
+function displayProperties(doc: Document): Pick<Note, "contentTypeOverride" | "photoOrder"> {
   const alternate = doc.get(contentTypePropertyKey);
   const value = alternate === 'memocard:image' ? 'image' : alternate === 'memocard:text' ? 'text' : undefined;
-  return value === 'text' || value === 'image' ? {contentTypeOverride: value} : {};
+  const result: Pick<Note, "contentTypeOverride" | "photoOrder"> = value ? {contentTypeOverride: value} : {};
+  const order = doc.get(photoOrderPropertyKey);
+  if (isSeq(order)) {
+    const ids = order.items.map(item => isScalar(item) ? item.value : null);
+    if (ids.every((id): id is string => typeof id === "string" && /^(?:0|[1-9]\d*):[\s\S]/.test(id)) && new Set(ids).size === ids.length) result.photoOrder = ids;
+  }
+  return result;
 }
 
 function documentTags(doc: Document): string[] {
@@ -88,7 +94,7 @@ export async function parseBrowserNote(bytes: Uint8Array, relativePath: string, 
   const deletedAt = deletedNode === undefined || (isScalar(deletedNode) && deletedNode.value === null) ? undefined : scalar("deletedAt");
   if (deletedAt !== undefined) parseDate(deletedAt);
   return { frontmatter: doc, header, identityCreatedAt: createdAt, note: {
-    ...contentTypeProperty(doc), id, title, createdAt, updatedAt, tags, ...(deletedAt !== undefined ? { deletedAt } : {}),
+    ...displayProperties(doc), id, title, createdAt, updatedAt, tags, ...(deletedAt !== undefined ? { deletedAt } : {}),
     body, contentHash: await sha256(bytes), relativePath,
     sourceUrl: `memocard://note/${id}?vault=${vaultId}`,
   } };
@@ -129,7 +135,7 @@ export async function parseObsidianNote(bytes: Uint8Array, path: string, vaultId
   }
   const { title, body } = noteContent(path, header, source.slice(header.length));
   return { source, header, frontmatter: doc, identityCreatedAt: identity.createdAt, note: {
-    ...contentTypeProperty(doc), id: identity.id, title, body, tags: [...new Set([...documentTags(doc), ...inlineTags(body)])],
+    ...displayProperties(doc), id: identity.id, title, body, tags: [...new Set([...documentTags(doc), ...inlineTags(body)])],
     createdAt, updatedAt: new Date(modified || 0).toISOString(),
     contentHash: await sha256(bytes), relativePath: path, sourceUrl: `memocard://note/${identity.id}?vault=${vaultId}`,
   } };

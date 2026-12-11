@@ -746,6 +746,23 @@ final class VaultStoreTests: XCTestCase {
         XCTAssertEqual((checked7["drafts"] as? [Any])?.count, 2)
     }
 
+    func testBlankDraftCanQueueImageTypeBeforeFirstSave() async throws {
+        let core = try await store(), id = UUID().uuidString.lowercased()
+        let change = ["name": "memocard:contentTypeOverride", "type": "text", "value": "image"]
+        let request: [String: Any] = ["id": id, "title": "", "body": "", "tags": [], "pendingProperties": [change]]
+        _ = try await call(core, "saveDraft", request)
+        let drafts = try await call(core, "getDrafts")["drafts"] as? [[String: Any]]
+        XCTAssertEqual(drafts?.first?["pendingProperties"] as? [[String: String]], [change])
+        let note = try await call(core, "saveNote", request)
+        var update = change
+        update["id"] = id
+        let unversioned = update
+        await expectCode("INVALID_PARAMS") { _ = try await self.call(core, "updateNoteProperty", unversioned) }
+        update["baseHash"] = try XCTUnwrap(note["contentHash"] as? String)
+        let saved = try await call(core, "updateNoteProperty", update)
+        XCTAssertEqual(saved["contentTypeOverride"] as? String, "image")
+    }
+
     func testIdentityWriteFailureRollsBackBodyAndPreservesRetryableRecovery() async throws {
         let core = try await store(create: false), note = try await save(core, body: "Before"), id = note["id"] as! String
         let source = vault.appendingPathComponent(note["relativePath"] as! String), before = try Data(contentsOf: source)
@@ -1870,6 +1887,56 @@ final class VaultStoreTests: XCTestCase {
         let source = try String(contentsOf: path, encoding: .utf8)
         XCTAssertTrue(source.contains("contentTypeOverride: text\n"))
         XCTAssertFalse(source.contains("memocard:contentTypeOverride"))
+    }
+
+    func testPhotoRemovalCommitsBodyCoverAndOrderTogether() async throws {
+        let core = try await store()
+        let binding = UUID()
+        try await core.open(url: vault, create: false, binding: binding)
+        let id = UUID().uuidString.lowercased()
+        let file = try writeNote(id: id, body: "![](a.png)\n\n![](b.png)", extra: "cover: a.png # memocard:type=image\n")
+        let note = try await call(core, "getNote", ["id": id])
+        let hash = try XCTUnwrap(note["contentHash"] as? String)
+        let original = try Data(contentsOf: file)
+        await expectCode("PHOTOS_CHANGED") {
+            _ = try await core.removePhotoFromNote(id: id, baseHash: hash, body: "![](b.png)", covers: ["missing.png"],
+                                                   remainingOrder: [], expectedBinding: binding)
+        }
+        XCTAssertEqual(try Data(contentsOf: file), original)
+        let updated = try await core.removePhotoFromNote(id: id, baseHash: hash, body: "![](b.png)", covers: ["a.png"],
+                                                         remainingOrder: ["0:b.png"], expectedBinding: binding)
+        let reopened = try await call(core, "getNote", ["id": id, "includeCardPreview": true])
+        XCTAssertEqual(reopened["body"] as? String, "![](b.png)")
+        XCTAssertEqual(reopened["photoOrder"] as? [String], ["0:b.png"])
+        XCTAssertEqual(reopened["contentHash"] as? String, updated)
+        XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("a.png"))
+        await expectCode("HASH_CONFLICT") {
+            _ = try await core.removePhotoFromNote(id: id, baseHash: hash, body: "", covers: [], remainingOrder: nil, expectedBinding: binding)
+        }
+    }
+
+    func testPhotoOrderPersistsWithoutMovingBodyOrCoverProperties() async throws {
+        let core = try await store()
+        let id = UUID().uuidString.lowercased()
+        let body = "正文 ![原图](a.png)\n\n<figure><img src=\"b.png\" data-image-caption=\"图注\"></figure>"
+        let path = try writeNote(id: id, body: body, extra: "cover: ./cover.png # memocard:type=image\n")
+        let note = try await call(core, "getNote", ["id": id])
+        let order = ["0:b.png", "0:./cover.png", "0:a.png"]
+        let change: [String: Any] = ["id": id, "baseHash": note["contentHash"]!, "name": NotePhotoOrder.propertyKey, "type": "list", "value": order]
+        let updated = try await call(core, "updateNoteProperty", change)
+        XCTAssertEqual(updated["photoOrder"] as? [String], order)
+        let reopened = try await call(core, "getNote", ["id": id])
+        XCTAssertEqual(reopened["photoOrder"] as? [String], order)
+        XCTAssertEqual(reopened["body"] as? String, body)
+        XCTAssertTrue(try String(contentsOf: path, encoding: .utf8).contains("cover: ./cover.png # memocard:type=image"))
+        let properties = try await call(core, "getNoteProperties", ["id": id])
+        XCTAssertFalse((properties["properties"] as? [[String: Any]] ?? []).contains { $0["name"] as? String == NotePhotoOrder.propertyKey })
+        let card = NoteCardContent.read(body: "![](a.png)\n\n![](b.png)\n\n![](new.png)", tags: [], covers: ["./cover.png"], photoOrder: order)
+        XCTAssertEqual(card.images, ["b.png", "./cover.png", "a.png", "new.png"])
+        let repeated = NoteCardContent.read(body: "![](a.png)\n\n![](b.png)\n\n![](b.png)", tags: [], covers: [],
+                                            photoOrder: ["1:b.png", "0:a.png", "0:b.png"])
+        XCTAssertEqual(repeated.images, ["b.png", "a.png"])
+        await expectCode("HASH_CONFLICT") { _ = try await self.call(core, "updateNoteProperty", change) }
     }
 
     func testContentTypeOverrideIsNoteLocalAndVersionChecked() async throws {

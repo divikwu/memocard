@@ -22,6 +22,7 @@ type ImageReference = { target: string; sourcePath: string; wiki: boolean; vault
 export async function analyzeNoteContent(
   note: Pick<Note, "body" | "tags" | "relativePath" | "cardPreview" | "contentTypeOverride"> & {vaultBinding?: string},
   resolve: (ref: ImageReference) => Promise<ResolvedLink> = ref => request("resolveLink", ref),
+  preferredSources: string[] = [],
 ): Promise<Analysis> {
   const { body = "", tags = [], relativePath, cardPreview, contentTypeOverride } = note;
   const images = new Map<string, PreviewImage>();
@@ -76,8 +77,10 @@ export async function analyzeNoteContent(
     } catch { /* The preview handles missing and ambiguous images. */ }
   }));
   const unique = new Map<string, PreviewImage>();
-  for (const image of images.values()) {
-    const source = aliases.get(image.source) ?? image.source;
+  for (const key of [...preferredSources, ...images.keys()]) {
+    const image = images.get(key);
+    if (!image) continue;
+    const source = aliases.get(key) ?? key;
     if (!unique.has(source)) unique.set(source, { ...image, source });
   }
   const imageLed = unique.size > 0 && length <= Math.min(80 * unique.size, 240);

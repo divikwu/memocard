@@ -1,3 +1,4 @@
+import MemoCardCore
 import PhotosUI
 import SwiftMath
 import SwiftUI
@@ -11,11 +12,12 @@ struct IOSBlockEditor<Header: View>: View {
     @Binding var selection: NSRange
     @ViewBuilder let header: (Bool) -> Header
     @State private var reorder = BlockReorder()
+    @State private var inlinePreviewRows: [IOSBlockDisplayRow]?
     @ScaledMetric(relativeTo: .body) private var bodyFontSize = IOSTypography.fontSize
     private var scale: CGFloat { bodyFontSize / IOSTypography.fontSize }
 
     var body: some View {
-        let layout = document.imageLayout(imageNote: session.imageLed, covers: session.coverImages, paths: session.imagePaths)
+        let layout = document.imageLayout(imageNote: session.imageLed, covers: session.coverImages, paths: session.imagePaths, order: session.photoOrder)
         let targets = layout.gallery.map(\.target)
         let photo = session.openingPhoto(in: targets)
         let showsGallery = !targets.isEmpty && (!session.preparingOpeningImages || photo?.thumbnail != nil ||
@@ -23,15 +25,18 @@ struct IOSBlockEditor<Header: View>: View {
         LazyVStack(alignment: .leading, spacing: 0) {
             if showsGallery {
                 IOSBlockImageRow(host: host, path: session.path ?? "", photos: layout.gallery, spacing: 0,
-                                 reorder: reorder, move: move, initialAspectRatio: session.preparedAspectRatio(for: targets),
+                                 reorder: reorder, move: move, reorderPhotos: session.reorderPhotos, deletePhoto: session.deletePhoto, initialAspectRatio: session.preparedAspectRatio(for: targets),
                                  openingPhoto: photo, awaitingAspectRatio: session.preparingOpeningImages)
             }
             header(showsGallery)
-            ForEach(layout.rows) { row in
+            ForEach(inlinePreviewRows ?? layout.rows) { row in
                 let prefix = !editingContent && !targets.isEmpty && row.id == document.blocks.first?.id
                     ? repeatedTitleLength(in: row.block) : 0
                 if prefix == 0 || prefix < row.block.source.utf16.count {
-                    blockRow(row, skipping: prefix).id(row.id)
+                    blockRow(row, skipping: prefix) { open in
+                        // Keep the presenting row mounted when its own image is removed.
+                        inlinePreviewRows = open ? layout.rows : nil
+                    }.id(row.id)
                 }
             }
             Color.clear.frame(height: 48).contentShape(Rectangle())
@@ -54,7 +59,7 @@ struct IOSBlockEditor<Header: View>: View {
         return (block.source as NSString).lineRange(for: NSRange(location: 0, length: 0)).length
     }
 
-    @ViewBuilder private func blockRow(_ row: IOSBlockDisplayRow, skipping prefix: Int) -> some View {
+    @ViewBuilder private func blockRow(_ row: IOSBlockDisplayRow, skipping prefix: Int, previewChanged: @escaping (Bool) -> Void) -> some View {
         if row.pictures.isEmpty {
             let gap = spacing(before: row.block)
             VStack(alignment: .leading, spacing: 0) {
@@ -72,8 +77,12 @@ struct IOSBlockEditor<Header: View>: View {
                 }
             }
         } else {
-            IOSBlockImageRow(host: host, path: session.path ?? "", photos: row.pictures, spacing: spacing(before: row.block),
-                             reorder: reorder, move: move, openingPhoto: session.openingPhoto(in: row.pictures.map(\.target)))
+            ForEach(row.pictures, id: \.orderID) { photo in
+                IOSBlockImageRow(host: host, path: session.path ?? "", photos: row.pictures,
+                                 spacing: photo.orderID == row.pictures.first?.orderID ? spacing(before: row.block) : IOSTypography.paragraphGap * scale,
+                                 reorder: reorder, move: move, reorderPhotos: session.reorderPhotos, deletePhoto: session.deletePhoto,
+                                 inlinePhoto: photo, previewChanged: previewChanged, openingPhoto: session.openingPhoto(in: [photo.target]))
+            }
         }
     }
 
@@ -137,13 +146,16 @@ struct IOSBlockEditor<Header: View>: View {
     private var preview: UIView?
     private let line = UIView()
     private var offset = CGPoint.zero
-    private var startY: CGFloat = 0
+    private var startPoint = CGPoint.zero
+    private var moved = false
+    private weak var liftedRow: Row?
     private var timer: CADisplayLink?
 
     class Row: UIView {
         weak var owner: BlockReorder?
         var id: UUID?
         var canLift = false
+        var stationaryRelease: (() -> Void)?
         var drop: ((UUID, Bool) -> Void)?
         override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -171,10 +183,11 @@ struct IOSBlockEditor<Header: View>: View {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         var view = touch.view
         while let ancestor = view, ancestor !== scroll {
-            if ancestor is PHLivePhotoView { return false }
+            if ancestor is PHLivePhotoView || ancestor.accessibilityIdentifier == "live-photo-player" { return false }
             view = ancestor.superview
         }
-        return row(at: touch.location(in: scroll))?.canLift == true
+        guard let row = row(at: touch.location(in: scroll)) else { return false }
+        return row.canLift || row.stationaryRelease != nil
     }
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
@@ -194,9 +207,13 @@ struct IOSBlockEditor<Header: View>: View {
         let point = press.location(in: scroll)
         switch press.state {
         case .began:
-            guard let row = row(at: point), let id = row.id else { return }
-            source = id
-            startY = press.location(in: window).y
+            guard let row = row(at: point) else { return }
+            source = row.id
+            liftedRow = row
+            startPoint = press.location(in: window)
+            moved = false
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            guard row.canLift else { return }
             let frame = row.convert(row.bounds, to: scroll).intersection(scroll.bounds)
             if let preview = scroll.resizableSnapshotView(from: frame, afterScreenUpdates: false, withCapInsets: .zero) {
                 preview.frame = scroll.convert(frame, to: window)
@@ -213,12 +230,17 @@ struct IOSBlockEditor<Header: View>: View {
             line.isUserInteractionEnabled = false
             line.isHidden = true
             window.addSubview(line)
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
             let link = CADisplayLink(target: self, selector: #selector(tick))
             link.add(to: .main, forMode: .common)
             timer = link
         case .changed: updatePosition()
         case .ended:
+            updatePosition()
+            if !moved, let action = liftedRow?.stationaryRelease {
+                cancel()
+                action()
+                return
+            }
             if let source, let row = row(at: point), row.id != source {
                 row.drop?(source, point.y >= row.convert(row.bounds, to: scroll).midY)
             }
@@ -236,7 +258,7 @@ struct IOSBlockEditor<Header: View>: View {
         let visible = scroll.bounds.inset(by: scroll.adjustedContentInset)
         let edge: CGFloat = 42
         let delta = max(0, point.y - visible.maxY + edge) - max(0, visible.minY + edge - point.y)
-        let travel = press.location(in: scroll.window).y - startY
+        let travel = press.location(in: scroll.window).y - startPoint.y
         if (delta > 0 && travel > 8) || (delta < 0 && travel < -8) {
             let top = -scroll.adjustedContentInset.top
             let bottom = max(top, scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height)
@@ -248,6 +270,8 @@ struct IOSBlockEditor<Header: View>: View {
     private func updatePosition() {
         guard let scroll, let window = scroll.window else { return }
         let touch = press.location(in: window)
+        if hypot(touch.x - startPoint.x, touch.y - startPoint.y) > 9 { moved = true }
+        guard source != nil else { return }
         preview?.frame.origin = CGPoint(x: touch.x - offset.x, y: touch.y - offset.y)
         let point = press.location(in: scroll)
         guard let row = row(at: point), row.id != source else {
@@ -266,13 +290,15 @@ struct IOSBlockEditor<Header: View>: View {
         preview = nil
         line.removeFromSuperview()
         source = nil
+        liftedRow = nil
     }
 }
 
 private struct BlockDragArea: UIViewRepresentable {
     let reorder: BlockReorder
-    let id: UUID
+    let id: UUID?
     let canLift: Bool
+    var stationaryRelease: (() -> Void)? = nil
     let drop: (UUID, Bool) -> Void
     func makeUIView(context: Context) -> BlockReorder.Row {
         let row = BlockReorder.Row()
@@ -283,6 +309,7 @@ private struct BlockDragArea: UIViewRepresentable {
     func updateUIView(_ row: BlockReorder.Row, context: Context) {
         row.id = id
         row.canLift = canLift
+        row.stationaryRelease = stationaryRelease
         row.drop = drop
         if row.window != nil { reorder.attach(row) }
     }
@@ -777,7 +804,35 @@ struct IOSBlockDisplayRow: Identifiable {
 }
 
 extension IOSNoteBlocks {
-    func imageLayout(imageNote: Bool, covers: [String], paths: [String: String]) -> (gallery: [IOSBlockPhoto], rows: [IOSBlockDisplayRow]) {
+    func removingPhotoReferences(matching matches: (String) -> Bool, blockID: UUID?, occurrenceInBlock: Int) -> String {
+        let references = imageReferencesByLine(includeRanges: true).values.flatMap { $0 }
+            .filter { matches($0.target) }.compactMap(\.range).sorted { $0.location < $1.location }
+        let result = NSMutableString(string: source)
+        var edits: [NSRange] = []
+        var cursor = 0
+        for block in blocks {
+            let start = cursor + block.before.utf16.count
+            let length = block.source.utf16.count
+            defer { cursor = start + length }
+            guard blockID == nil || blockID == block.id else { continue }
+            var hits = references.filter { $0.location >= start && NSMaxRange($0) <= start + length }
+            if blockID != nil { hits = hits.indices.contains(occurrenceInBlock) ? [hits[occurrenceInBlock]] : [] }
+            guard !hits.isEmpty else { continue }
+            let remainder = NSMutableString(string: block.source)
+            for hit in hits.reversed() { remainder.deleteCharacters(in: NSRange(location: hit.location - start, length: hit.length)) }
+            // A figure's caption belongs to the figure until its last photo is removed.
+            let empty = (remainder as String).replacingOccurrences(of: #"(?is)<figcaption\b[^>]*>.*?</figcaption>|</?figure\b[^>]*>"#,
+                                                                 with: "", options: .regularExpression)
+            if block.kind == .image, empty.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                edits.append(NSRange(location: cursor, length: start + length - cursor))
+            } else { edits.append(contentsOf: hits) }
+        }
+        for range in edits.reversed() { result.deleteCharacters(in: range) }
+        if edits.first?.location == 0 { return String((result as String).drop(while: \.isNewline)) }
+        return result as String
+    }
+
+    func imageLayout(imageNote: Bool, covers: [String], paths: [String: String], order: [String] = []) -> (gallery: [IOSBlockPhoto], rows: [IOSBlockDisplayRow]) {
         var gallery: [IOSBlockPhoto] = []
         var rows: [IOSBlockDisplayRow] = []
         var positions: [String: Int] = [:]
@@ -822,7 +877,18 @@ extension IOSNoteBlocks {
             }
             rows.append(IOSBlockDisplayRow(block: block, pictures: pictures))
         }
-        return (gallery, rows)
+        let ranking = NotePhotoOrder(order)
+        // Occurrences distinguish repeated attachments, including those in separate inline galleries.
+        var occurrences: [String: Int] = [:]
+        for row in rows.indices where !rows[row].pictures.isEmpty {
+            for index in rows[row].pictures.indices {
+                let target = rows[row].pictures[index].target
+                rows[row].pictures[index].occurrence = occurrences[target, default: 0]
+                occurrences[target, default: 0] += 1
+            }
+            rows[row].pictures = ranking.sorted(rows[row].pictures, id: \.orderID)
+        }
+        return (ranking.sorted(gallery, id: \.orderID), rows)
     }
 }
 
@@ -830,6 +896,15 @@ struct IOSBlockPhoto {
     let target: String
     var caption: String?
     var blockID: UUID?
+    var occurrence = 0
+    var orderID: String { NotePhotoOrder.id(target, occurrence: occurrence) }
+
+    func afterRemoving(_ removed: Self) -> Self? {
+        guard orderID != removed.orderID else { return nil }
+        var photo = self
+        if target == removed.target && occurrence > removed.occurrence { photo.occurrence -= 1 }
+        return photo
+    }
 
     fileprivate static func standalone(in block: IOSNoteBlock) -> [Self] {
         let source = block.source as NSString
@@ -857,28 +932,52 @@ private struct IOSBlockImageRow: View {
     let spacing: CGFloat
     let reorder: BlockReorder
     let move: (UUID, UUID, Bool) -> Void
+    let reorderPhotos: ([String], [String]) async throws -> Void
+    let deletePhoto: (String) async throws -> String?
+    var inlinePhoto: IOSBlockPhoto?
+    var previewChanged: ((Bool) -> Void)?
+    @State private var previewPhotos: [IOSBlockPhoto]?
     var initialAspectRatio: CGFloat?
     var openingPhoto: IOSNoteOpeningPhoto?
     var awaitingAspectRatio = false
     @State private var page: Int?
+    @State private var deletionID: String?
 
     var body: some View {
+        let photos = previewPhotos ?? self.photos
         let index = page ?? photos.firstIndex(where: { $0.target == openingPhoto?.target }) ?? 0
-        let active = photos.indices.contains(index) ? photos[index] : photos.first
+        let active = inlinePhoto ?? (photos.indices.contains(index) ? photos[index] : photos.first)
         VStack(spacing: 8) {
             IOSNoteImages(host: host, path: path, images: photos.map(\.target), captions: photos.map(\.caption),
+                          photoIDs: photos.map(\.orderID), inlinePhotoID: inlinePhoto?.orderID, reorderPhotos: { original, ordered in
+                              try await reorderPhotos(original, ordered)
+                              if let items = previewPhotos { previewPhotos = NotePhotoOrder(ordered).sorted(items, id: \.orderID) }
+                          }, deletePhoto: { id in
+                              let neighbor = try await deletePhoto(id)
+                              if let items = previewPhotos, let removed = items.first(where: { $0.orderID == id }) {
+                                  previewPhotos = items.compactMap { $0.afterRemoving(removed) }
+                              }
+                              return neighbor
+                          },
+                          deletionID: $deletionID,
                           initialAspectRatio: initialAspectRatio, openingPhoto: openingPhoto, awaitingAspectRatio: awaitingAspectRatio,
-                          onPageChange: { page = $0 })
+                          onPageChange: { page = $0 }, onPreviewChange: { open in
+                              guard let previewChanged else { return }
+                              previewPhotos = open ? self.photos : nil
+                              previewChanged(open)
+                          })
             if let caption = active?.caption {
                 Text(caption).font(.subheadline).foregroundStyle(host.appearance.secondaryText)
             }
         }
         .padding(.top, spacing)
         .background {
-            if let blockID = active?.blockID {
-                BlockDragArea(reorder: reorder, id: blockID, canLift: true) { id, after in
-                    let bound = after ? photos.last(where: { $0.blockID != nil }) : photos.first(where: { $0.blockID != nil })
-                    move(id, bound?.blockID ?? blockID, after)
+            if let active {
+                let live = VaultStore.isLivePhotoCover(MarkdownTarget.link(active.target).target)
+                BlockDragArea(reorder: reorder, id: active.blockID, canLift: active.blockID != nil,
+                              stationaryRelease: live ? nil : { deletionID = active.orderID }) { id, after in
+                    let bound = inlinePhoto ?? (after ? photos.last(where: { $0.blockID != nil }) : photos.first(where: { $0.blockID != nil }))
+                    if let target = bound?.blockID ?? active.blockID { move(id, target, after) }
                 }
             }
         }
