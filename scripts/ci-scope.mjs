@@ -118,9 +118,13 @@ export function gatePasses(needs) {
   const service = plan.platforms.includes('service');
   const required = { design: plan.design !== 'none', 'release-web': plan.web || plan.unit || plan.smoke || service, 'release-native': plan.native || plan.platforms.includes('ios'),
     'native-surfaces': plan.surfaces, 'build-service': service };
-  // The changes job itself runs the Python controller tests on Ubuntu.
+  let apple;
+  try { apple = JSON.parse(needs.changes.outputs.apple || '{}'); } catch { return false; }
+  if (!apple || typeof apple !== 'object' || Array.isArray(apple) || !Object.entries(apple).every(([job, runId]) =>
+    ['native-surfaces', 'release-native', 'build-service'].includes(job) && Number.isSafeInteger(runId) && runId > 0)) return false;
+  // A skipped Apple job needs verified PR evidence when the plan requires it.
   return (plan.controller === true || Object.values(required).some(Boolean)) && Object.entries(required).every(([job, run]) =>
-    needs[job]?.result === (run ? 'success' : 'skipped'));
+    needs[job]?.result === (run && !apple[job] ? 'success' : 'skipped'));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

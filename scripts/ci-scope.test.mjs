@@ -172,3 +172,17 @@ test('real PR ranges include history and renames; main pushes cannot skip supers
   assert.deepEqual(scopeForEvent('other', {}, cwd), full);
   assert.deepEqual(scopeForEvent('pull_request', pr(base, base), cwd), full);
 });
+
+test('PR evidence can satisfy only the corresponding skipped Apple job', () => {
+  const needs = jobResults(full, ['design', 'release-web', 'release-native', 'native-surfaces']);
+  for (const [evidence, expected] of [
+    [{ 'build-service': 123 }, true], [{ 'native-surfaces': 123 }, false],
+    [{ 'build-service': '123' }, false], [{ 'release-web': 123 }, false],
+  ]) {
+    needs.changes.outputs.apple = JSON.stringify(evidence);
+    assert.equal(gatePasses(needs), expected);
+  }
+  needs.changes.outputs.apple = '{"build-service":123}';
+  needs['build-service'].result = 'failure';
+  assert.equal(gatePasses(needs), false);
+});

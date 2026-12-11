@@ -12,10 +12,9 @@ let buildDirectory;
 let executable;
 
 before(async () => {
-  assert.equal(process.platform, 'darwin', 'These tests compile the production Swift sidebar index.');
   buildDirectory = await mkdtemp(join(tmpdir(), 'memocard-sidebar-tags-'));
   executable = join(buildDirectory, 'SidebarTagIndexHarness');
-  await run('xcrun', ['swiftc', '-O', '-swift-version', '5', '-strict-concurrency=complete', '-warnings-as-errors',
+  await run('swiftc', ['-O', '-swift-version', '5', '-strict-concurrency=complete', '-warnings-as-errors',
     fileURLToPath(new URL('../Sources/NativeSidebar.swift', import.meta.url)),
     fileURLToPath(new URL('./SidebarTagIndexHarness.swift', import.meta.url)), '-o', executable]);
 });
