@@ -16,8 +16,10 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     outputs:
       plan: ${{ steps.scope.outputs.plan }}
+      apple: ${{ steps.apple.outputs.jobs }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -28,6 +30,7 @@ jobs:
       - name: Test CI routing and environment controller
         run: |
           node --test scripts/ci-scope.test.mjs scripts/verify-changed.test.mjs scripts/verified-web.test.mjs
+          python3 -m unittest discover -s scripts -p test_apple_ci_evidence.py
           npm run test:surface-controller
       - name: Find successful verification of the previous main commit
         id: baseline
@@ -48,6 +51,16 @@ jobs:
       - name: Verify generated Xcode project
         if: fromJSON(steps.scope.outputs.plan).surfaces
         run: python3 scripts/generate-project.py --check
+      - name: Test Swift sidebar index on Linux
+        if: fromJSON(steps.scope.outputs.plan).native
+        run: npm run test:sidebar-native
+      - name: Find verified PR Apple jobs
+        id: apple
+        if: github.event_name == 'push' && steps.baseline.outputs.sha != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_MAIN: ${{ steps.baseline.outputs.sha }}
+        run: python3 scripts/apple_ci_evidence.py
   design:
     needs: changes
     if: fromJSON(needs.changes.outputs.plan).design != 'none'
@@ -113,7 +126,7 @@ jobs:
           if-no-files-found: error
   native-surfaces:
     needs: changes
-    if: fromJSON(needs.changes.outputs.plan).surfaces
+    if: (fromJSON(needs.changes.outputs.plan).surfaces) && !fromJSON(needs.changes.outputs.apple || '{}')['native-surfaces']
     runs-on: macos-26
     timeout-minutes: 45
     defaults:
@@ -141,7 +154,7 @@ jobs:
             build/verification/native-surfaces/*.json
   release-native:
     needs: changes
-    if: fromJSON(needs.changes.outputs.plan).native || contains(fromJSON(needs.changes.outputs.plan).platforms, 'ios')
+    if: (fromJSON(needs.changes.outputs.plan).native || contains(fromJSON(needs.changes.outputs.plan).platforms, 'ios')) && !fromJSON(needs.changes.outputs.apple || '{}')['release-native']
     runs-on: macos-26
     timeout-minutes: 45
     defaults:
@@ -169,15 +182,12 @@ jobs:
       - if: fromJSON(needs.changes.outputs.plan).native
         name: Test local service
         run: pnpm test:service
-      - if: fromJSON(needs.changes.outputs.plan).native
-        name: Test native sidebar index
-        run: pnpm test:sidebar-native
       - name: Build iOS app
         if: contains(fromJSON(needs.changes.outputs.plan).platforms, 'ios')
         run: bash scripts/build-apple.sh ios
   build-service:
     needs: [changes, release-web]
-    if: contains(fromJSON(needs.changes.outputs.plan).platforms, 'service')
+    if: (contains(fromJSON(needs.changes.outputs.plan).platforms, 'service')) && !fromJSON(needs.changes.outputs.apple || '{}')['build-service']
     runs-on: macos-26
     timeout-minutes: 20
     defaults:
@@ -210,6 +220,8 @@ jobs:
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -217,3 +229,10 @@ jobs:
         run: node scripts/ci-scope.mjs --gate
         env:
           CI_NEEDS: ${{ toJSON(needs) }}
+      - name: Read verified PR merge tree and parents
+        if: github.event_name == 'pull_request'
+        id: merge
+        run: echo "identity=$(git log -1 --format='%T %P')" >> "$GITHUB_OUTPUT"
+      - name: Verified PR ${{ github.event.number }} ${{ steps.merge.outputs.identity }}
+        if: github.event_name == 'pull_request'
+        run: echo "PR merge tree verified"

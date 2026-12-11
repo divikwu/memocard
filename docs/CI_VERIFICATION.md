@@ -4,20 +4,26 @@
 
 ```text
 changes ─┬─ release-web (Ubuntu) ── build-service (macOS)
-         ├─ release-native (macOS: Swift / 协议 / 服务 / 索引 / iOS 构建)
+         ├─ release-native (macOS: Swift / 协议 / 服务 / iOS 构建)
          └─ native-surfaces (独立 macOS: Simulator)
 changes ─── design (Ubuntu: Storybook / UI)
          └─ release 等待上述所有适用任务
 ```
 
 - `verify:web`：清单、token、UI primitive、CI/构建脚本回归、Web/MCP 类型/lint/单测/构建与 bundle 预算；依赖审计在 Web CI job 执行。
-- `verify:native`：Swift 核心、真实 TCP 和 HTTP 契约；原生 CI job 另执行服务与侧栏索引；工程漂移在 Ubuntu 的 changes 任务检查，真实 Simulator 探针在独立 macOS runner 执行，避免运行中的模拟器与 TCP/HTTP 边界测试争用同一机器资源。
+- `verify:native`：Swift 核心、真实 TCP 和 HTTP 契约；原生 CI job 另执行服务测试；纯 Swift 侧栏索引由 Ubuntu 使用 swiftc 编译并测试；工程漂移在 Ubuntu 的 changes 任务检查，真实 Simulator 探针在独立 macOS runner 执行，避免运行中的模拟器与 TCP/HTTP 边界测试争用同一机器资源。
 - `pnpm verify` 组合 Web 与原生核心；`pnpm verify:release` 本地始终保留完整检查与 iOS、菜单栏服务构建。
 - 需要构建 iOS 时，release-native 在同一台 Mac 上完成原生测试和 iOS 构建。Service 在 Web 产物就绪后申请 runner，校验提交、资源哈希和签名。完整流程共申请三台 Mac。
 - Web job 成功后发布当前 run 和提交 SHA 专属产物，包含完整文件列表及 SHA256。服务构建在恢复资源前验证 checkout、提交和全部文件；缺失、增加、损坏、符号链接或错提交均失败，不能回退到未经验证的本机旧 bundle。
 - 产物名称不包含 run attempt，以支持仅重跑失败的原生任务；重跑全部任务会覆盖同一 run 的产物。Web 产物保留 1 天，过期后需要重新运行 Web job，不能跳过校验。
 - 独立探针 job 在工程漂移检查后立即运行探针，不安装 Node 依赖或执行其他单测，尽早暴露冷启动失败。不再单独启动、关闭预检设备；探针内部在编译前检查 runtime 并启动一次，持续使用同一设备至安装和断言结束。独立 `--prepare-only` 仍保留本地清理；命令期限、失败诊断、60 秒断言预算和探针卸载/自建设备清理不变。
 - `changes` 始终执行 CI 路由、Web 产物和环境控制脚本单测。设计任务与 Web 验证同时启用时，UI 单测在 Web 任务中执行一次。仅改 Storybook 时，由设计任务执行 UI 单测。修改浏览器和预览夹具实现时，同时运行设计交互检查与 UI 包单测。
+
+## Apple 检查复用与排队基线
+
+PR 仍在 macOS 上执行计划中的 Simulator、iOS 构建、Apple 网络框架测试和服务签名检查。合并后，Ubuntu 通过 GitHub API 核对前一版主干已通过、同库 PR 已 squash 合入当前提交、PR 门禁记录的 Git tree 与主干一致、测试合并提交的两个父提交分别是前一版主干和 PR head。逐项复用成功的 Apple job，并在主干运行摘要中链接原始验证。Linux 检查照常运行。直接推送、基线变化、证据缺失或 API 查询失败时，仍运行对应的 Apple 检查。此流程复用测试结果，发布用的二进制仍须按发布流程构建签名。
+
+PR #143 的三个代码版本共有 7 个未取得 runner 的 macOS job，每个从创建到取消为 15 分 02 秒，合计 105 分 14 秒任务等待，其中部分并行。最后一个版本出现三次容量取消（模拟器一次、服务构建两次），从首个 job 创建到最终通过共 43 分 18 秒。随后主干另耗时 17 分 27 秒。这些数据包含实际排队和执行，不代表每次合并的固定收益。[首个版本](https://github.com/divikwu/memocard/actions/runs/48592322036) · [第二个版本](https://github.com/divikwu/memocard/actions/runs/48602661480) · [最终版本](https://github.com/divikwu/memocard/actions/runs/48607552667) · [主干](https://github.com/divikwu/memocard/actions/runs/48616371763)
 
 ## 按改动选择任务
 
