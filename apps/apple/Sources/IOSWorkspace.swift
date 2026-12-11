@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 enum LibraryPage: String {
     case home = "主页"
-    case notes = "所有笔记"
+    case notes = "记录"
     case tags = "标签"
     case calendar = "日历"
     case settings = "设置"
@@ -1024,9 +1024,10 @@ final class NativeHost: ObservableObject {
             if libraryEditor != nil { exitEditor() }
             return
         }
-        try await editor.flush()
+        let discarded = try await editor.flushOnExit()
+        if discarded, vault === editor.vault { removeDeletedNoteFromLists(editor.id) }
         guard self.editor === editor else { return }
-        exitEditor()
+        exitEditor(deleted: discarded)
     }
     func exitEditor(deleted: Bool = false) {
         if let editor, editor.hasLocalEdits { recentDetails.removeAll { $0.note.id == editor.id } }
@@ -1054,8 +1055,11 @@ final class NativeHost: ObservableObject {
         let request = editRequest
         run {
             do {
-                try await editor.flush()
-                if self.vault === editor.vault, editor.hash != editor.openedHash { self.refresh() }
+                let discarded = try await editor.flushOnExit()
+                if self.vault === editor.vault {
+                    if discarded { self.removeDeletedNoteFromLists(editor.id) }
+                    if discarded || editor.hash != editor.openedHash { self.refresh() }
+                }
             } catch {
                 if self.vault === editor.vault, self.editRequest == request, self.editor == nil {
                     self.editorTrail = trail

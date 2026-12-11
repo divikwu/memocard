@@ -1,6 +1,12 @@
 import MemoCardCore
 import SwiftUI
 
+extension IOSEditSession.Attachment {
+    func removeAction(disabled: Bool) -> NativeAction {
+        NativeAction(id: "remove-image:" + path, title: "移除图片", imagePath: path, disabled: disabled)
+    }
+}
+
 extension NativeHost {
     func render() {
         let available = vault != nil && !busy
@@ -13,7 +19,7 @@ extension NativeHost {
         let phone = UIDevice.current.userInterfaceIdiom == .phone
         let pages = [
             NativeAction(id: "home", title: phone ? "首页" : "主页", icon: "home", selected: page == .home),
-            NativeAction(id: "notes", title: phone ? "全部笔记" : "所有笔记", icon: "notebook", selected: page == .notes),
+            NativeAction(id: "notes", title: LibraryPage.notes.rawValue, icon: "notebook", selected: page == .notes),
             NativeAction(id: "search", title: "搜索", icon: "search", disabled: !available),
             NativeAction(id: "destinations", title: current.title, icon: current.icon, selected: current.selected),
         ]
@@ -262,7 +268,7 @@ extension NativeHost {
                 NativeSection(
                     id: "images",
                     actions: [NativeAction(id: "image", title: "添加图片", disabled: busy)]
-                        + images.map { NativeAction(id: "remove-image:" + $0.path, title: "移除图片", imagePath: $0.path, disabled: busy) }),
+                        + images.map { $0.removeAction(disabled: busy) }),
                 NativeSection(
                     id: "more",
                     actions: [NativeAction(id: "continue", title: "切换为页面"), NativeAction(id: "drafts", title: "保留草稿")]
@@ -461,7 +467,7 @@ extension NativeHost {
             }
         default:
             if action.hasPrefix("remove-image:") {
-                session.attachments.removeAll { "remove-image:" + $0.path == action }
+                session.removeAttachment(at: String(action.dropFirst("remove-image:".count)))
             }
         }
         render()

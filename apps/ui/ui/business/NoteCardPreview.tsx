@@ -2,6 +2,7 @@ import { Suspense, useCallback, useEffect, useEffectEvent, useRef, useState } fr
 import { createPortal } from "react-dom";
 import type { Note } from "@memocard/contracts";
 import { analyzeNoteContent } from "../../src/markdown-images";
+import { cardPhotoSources } from "../../src/card-photo-order";
 import { mayContainMarkdownImage } from "../../src/markdown-image-hint";
 import { bindResponsiveCover } from "../../src/responsive-cover";
 import { useNoteImage } from "../../src/use-note-image";
@@ -32,8 +33,8 @@ export function NoteCardPreview({ note, coverSlot, onOpen, onError }: { onOpen?:
     setFailed(previous => previous.has(source) ? previous : new Map(previous).set(source, retryable));
   }, []);
   // Polls return fresh objects, including new tag and image arrays for unchanged notes.
-  const analysisMetadata = JSON.stringify([relativePath, note.contentTypeOverride, tags, cardPreview?.images]);
-  const analyze = useEffectEvent(() => analyzeNoteContent(note));
+  const analysisMetadata = JSON.stringify([relativePath, note.contentTypeOverride, tags, cardPreview?.images, note.photoOrder]);
+  const analyze = useEffectEvent(() => analyzeNoteContent(note, undefined, cardPhotoSources(note)));
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof analyzeNoteContent>>>();
   useEffect(() => {
     let active = true;

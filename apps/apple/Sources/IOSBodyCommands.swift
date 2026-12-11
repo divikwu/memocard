@@ -120,6 +120,12 @@ extension IOSEditSession {
             editBody(block.kind == .code ? "删除空代码块" : "删除空公式") { document.removeEmptyBlock(at: i) }
             return true
         case .paragraph, .heading, .item:
+            if block.kind == .paragraph, block.textRange.length == 0, document.blocks.count == 1,
+               let titleInput, titleInput.becomeFirstResponder() {
+                titleInput.selectedRange = NSRange(location: titleInput.text.utf16.count, length: 0)
+                document.focus(nil, part: 0, at: NSRange(location: 0, length: 0))
+                return true
+            }
             let emptyParagraph = block.kind == .paragraph && block.textRange.length == 0 && document.blocks.count > 1
             editBody(emptyParagraph ? "删除空段落" : "合并段落") {
                 removed = document.mergePrevious(id)

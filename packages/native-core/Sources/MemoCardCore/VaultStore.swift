@@ -1567,7 +1567,18 @@ public actor VaultStore {
         return path
     }
 
-    private func saveNote(_ request: SaveRequest) throws -> Note {
+    public func removePhotoFromNote(id: String, baseHash: String, body: String, covers: Set<String>,
+                                    remainingOrder: [String]?, expectedBinding: UUID) async throws -> String {
+        await sourceIndexTask?.value
+        try requireBinding(expectedBinding)
+        if let indexFailure { throw indexFailure }
+        try recoverRename()
+        clearRefreshSnapshot()
+        let request = SaveRequest(title: nil, id: id, body: body, tags: [], inheritedTags: nil, baseHash: baseHash, relativePath: nil)
+        return try saveNote(request, clearingCovers: covers, remainingOrder: remainingOrder).contentHash
+    }
+
+    private func saveNote(_ request: SaveRequest, clearingCovers: Set<String> = [], remainingOrder: [String]? = nil) throws -> Note {
         let id = try canonicalID(request.id)
         try validateDraftRequest(request, id: id)
         let tags = try validatedTags(inlineTags(request.body))
@@ -1619,6 +1630,22 @@ public actor VaultStore {
             frontmatter["updatedAt"] = Node(timestamp(), Tag(.str), .doubleQuoted)
             let displayTitle = noteTitleOverride(request.title, original: original, path: self.relative(coordinated, root: root))
             var data = try self.compatible ? encodedObsidianNote(original, body: request.body, displayTitle: displayTitle) : encodedNote(frontmatter: frontmatter, body: request.body, originalHeader: original?.originalHeader, displayTitle: displayTitle)
+            if !clearingCovers.isEmpty, let before {
+                let visibility = try self.readPropertyLayout().visibility
+                let config = try self.readPropertyDefinitions(root)
+                let properties = try self.effectiveNoteProperties(before, snapshot: snapshot, config: config).properties
+                var cleared = Set<String>()
+                for property in properties where property.type == "image" && visibility["property:" + property.name] != "hidden" {
+                    guard case .text(let value) = property.value, clearingCovers.contains(value) else { continue }
+                    data = try patchNoteProperty(data, change: PropertyChange(id: id, baseHash: "", name: property.name, type: "image", value: .text(""), remove: nil))
+                    cleared.insert(value)
+                }
+                guard cleared == clearingCovers else { throw VaultError(code: "PHOTOS_CHANGED", message: "封面图片已更改，请重新打开笔记。") }
+            }
+            if let remainingOrder {
+                data = try patchNoteProperty(data, change: PropertyChange(id: id, baseHash: "", name: NotePhotoOrder.propertyKey,
+                                                                          type: "list", value: .list(remainingOrder), remove: nil))
+            }
             for property in inherited {
                 data = try patchNoteProperty(data, change: PropertyChange(id: id, baseHash: "", name: property.name, type: property.type, value: property.value, remove: nil, create: true, options: property.options))
             }
@@ -2110,12 +2137,15 @@ public actor VaultStore {
         return PropertyUpdateResult(note: saved, propertyData: propertyData)
     }
     private func updateNoteProperty(_ change: PropertyChange, editingCreationTime: Bool = false) throws -> PropertyUpdateResult {
-        let id = try canonicalID(change.id)
+        guard let noteID = change.id, let baseHash = change.baseHash else {
+            throw VaultError(code: "INVALID_PARAMS", message: "更新笔记属性需要笔记 ID 和保存版本。")
+        }
+        let id = try canonicalID(noteID)
         let snapshot = try scan()
         guard snapshot.coverage.complete else { throw VaultError(code: "SCAN_INCOMPLETE", message: "笔记库尚未完整读取，无法安全修改属性。") }
         guard let existing = snapshot.notes.first(where: { $0.note.id == id }), existing.note.deletedAt == nil else { throw VaultError(code: "NOTE_NOT_FOUND", message: "找不到可编辑的笔记。") }
         let (root, metadata) = try active()
-        let systemValue = editingCreationTime || change.name == ContentType.propertyKey
+        let systemValue = editingCreationTime || change.name == ContentType.propertyKey || change.name == NotePhotoOrder.propertyKey
         if !systemValue && (change.definition == true || change.remove == true) { return try updatePropertyDefinition(change, snapshot: snapshot, existing: existing, root: root, metadata: metadata) }
         let config = try readPropertyDefinitions(root)
         guard change.definitionHash == nil || change.definitionHash == config.hash else { throw VaultError(code: "HASH_CONFLICT", message: "属性定义已在其他位置修改，请重新打开后重试。") }
@@ -2131,11 +2161,11 @@ public actor VaultStore {
         do { return try coordinateWrite(root.appendingPathComponent(existing.note.relativePath), inside: root) { url in
             try self.requireNoConflict(url)
             let before = try self.readSource(url)
-            guard sha256(before) == change.baseHash, try self.readPropertyDefinitions(root).before == config.before else { throw VaultError(code: "HASH_CONFLICT", message: "文件或属性定义已修改，请重新加载。") }
+            guard sha256(before) == baseHash, try self.readPropertyDefinitions(root).before == config.before else { throw VaultError(code: "HASH_CONFLICT", message: "文件或属性定义已修改，请重新加载。") }
             let raw = try readNoteProperties(before)
             let effective = try self.effectiveNoteProperties(before, snapshot: snapshot, config: config)
             if let copyFrom = adjusted.copyFrom, !raw.properties.contains(where: { $0.name == copyFrom }), let copied = effective.properties.first(where: { $0.name == copyFrom && $0.editable }), adjusted.create == true {
-                adjusted = PropertyChange(id: id, baseHash: change.baseHash, name: change.name, type: copied.type, value: copied.value, remove: nil, create: true, options: copied.options)
+                adjusted = PropertyChange(id: id, baseHash: baseHash, name: change.name, type: copied.type, value: copied.value, remove: nil, create: true, options: copied.options)
             }
             if !systemValue, !raw.properties.contains(where: { $0.name == change.name }), let inherited = effective.properties.first(where: { $0.name == change.name && $0.editable }), change.create != true, change.renameTo == nil {
                 guard adjusted.type == inherited.type else { throw VaultError(code: "INVALID_PROPERTY", message: "属性类型已变化，请重新打开后编辑。") }

@@ -79,7 +79,7 @@ struct IOSLivePhotoPlayback: View {
     let fill: Bool
     let revision: Int
     var open: (() -> Void)?
-    @ScaledMetric(relativeTo: .caption) private var badgeFontSize: CGFloat = 14
+    var onDisplayPhoto: ((UIImageView) -> Void)?
     @State private var resources: [URL] = []
     @State private var failed = false
     @State private var attempt = 0
@@ -91,7 +91,7 @@ struct IOSLivePhotoPlayback: View {
     }
 
     var body: some View {
-        NativeLivePhoto(resources: failed ? [] : resources, preview: preview, fill: fill, open: open) { scale in
+        NativeLivePhoto(resources: failed ? [] : resources, preview: preview, fill: fill, open: open, onDisplayPhoto: onDisplayPhoto) { scale in
             if zoomed != (scale > 1) { zoomed = scale > 1 }
         } failure: {
             failed = true
@@ -103,14 +103,12 @@ struct IOSLivePhotoPlayback: View {
                     Button("重试实况播放") { attempt += 1 }
                         .buttonStyle(.borderedProminent).padding(8)
                 } else if !zoomed {
-                    HStack(spacing: 4) {
-                        Image(systemName: "livephoto").resizable().scaledToFit().frame(width: 16, height: 16)
-                            .accessibilityHidden(true)
-                        Text("实况")
+                    IOSPhotoBadge {
+                        HStack(spacing: 4) {
+                            Image(systemName: "livephoto").imageScale(.large)
+                            Text("实况")
+                        }
                     }
-                    .font(.system(size: badgeFontSize, weight: .semibold))
-                    .foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(.black.opacity(0.30), in: Capsule()).padding(8)
                     .accessibilityHidden(true).allowsHitTesting(false)
                 }
             }
@@ -133,6 +131,7 @@ private struct NativeLivePhoto: UIViewRepresentable {
     let preview: UIImage
     let fill: Bool
     let open: (() -> Void)?
+    let onDisplayPhoto: ((UIImageView) -> Void)?
     let zoomScaleChanged: (CGFloat) -> Void
     let failure: () -> Void
 
@@ -172,9 +171,11 @@ private struct NativeLivePhoto: UIViewRepresentable {
         let hold = UILongPressGestureRecognizer(target: coordinator, action: #selector(Coordinator.held(_:)))
         hold.minimumPressDuration = 0.35
         photo.addGestureRecognizer(hold)
-        let tap = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.tapped))
-        tap.require(toFail: hold)
-        photo.addGestureRecognizer(tap)
+        if fill {
+            let tap = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.tapped))
+            tap.require(toFail: hold)
+            photo.addGestureRecognizer(tap)
+        }
         return container
     }
 
@@ -186,6 +187,7 @@ private struct NativeLivePhoto: UIViewRepresentable {
             photo.image = preview
             container.setNeedsLayout()
         }
+        onDisplayPhoto?(photo)
         view.contentMode = fill ? .scaleAspectFill : .scaleAspectFit
         coordinator.open = open
         guard coordinator.resources != resources else { return }

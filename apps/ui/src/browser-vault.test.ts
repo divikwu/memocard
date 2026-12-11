@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import type { BridgeRequest, Note, NotePage, NoteProperties, NotePins, TagPreferenceState, VaultStatus, PropertyLabels, PropertyLayout, PropertyIcons } from "@memocard/contracts";
 import { BrowserVault } from "./browser-vault";
-import { parseBrowserNote } from "./browser-files";
+import { parseBrowserNote, parseObsidianNote } from "./browser-files";
 import type { BrowserDirectoryHandle, BrowserFileHandle, BrowserWritable } from "./browser-files";
 import type { BrowserDraft, BrowserVaultStorage, StoredSelection } from "./browser-storage";
 import { createId } from "./uuid";
@@ -17,6 +17,17 @@ const secondId = "11111111-1111-4111-8111-111111111112";
 const source = (id = noteId, body = "中文 test\n", extra = "") => `---\nid: "${id}"\ncreatedAt: "2026-09-28T04:00:00Z"\nupdatedAt: "2026-09-28T04:00:00Z"\ntags: ["日常", "machine learning", "C#,F#", "#literal"]\n${extra}---\n${body}`;
 const bytes = (text: string) => new TextEncoder().encode(text);
 const error = (name: string) => new DOMException(name, name);
+
+it("reads the native photo order in managed and Obsidian vaults", async () => {
+  const ids = ["1:../assets/b.png", "0:../assets/a.png"];
+  for (const order of [ids, [ids[0], ids[0]], [false], ["a.png"]]) {
+    const data = bytes(source(noteId, "![](../assets/a.png)", `"memocard:photoOrder": ${JSON.stringify(order)}\n`));
+    const path = "notes/test.md";
+    const managed = await parseBrowserNote(data, path, vaultId);
+    const obsidian = await parseObsidianNote(data, path, vaultId, {id: noteId, path, hash: "", createdAt: managed.identityCreatedAt}, 1);
+    for (const { note } of [managed, obsidian]) expect(note.photoOrder).toEqual(order === ids ? ids : undefined);
+  }
+});
 
 it('rejects capture operations from a different vault before reading or writing files', async () => {
   const h=harness(await fixture());await call(h.core,'selectVault');

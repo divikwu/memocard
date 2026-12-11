@@ -50,23 +50,59 @@ final class IOSEditSession: Identifiable {
     var pendingFormatCommand: String?
     struct TagSuggestion: Equatable { let query: String; let caret: CGRect }
     var tagSuggestion: TagSuggestion?
+    @ObservationIgnored weak var titleInput: UITextView?
     @ObservationIgnored weak var bodyInput: IOSBodyTextView?
     var imageLed = false
     var openingPhoto: IOSNoteOpeningPhoto?
     var preparingOpeningImages = false
     var coverImages: [String] = []
+    private(set) var photoOrder: [String] = []
     private(set) var imagePaths: [String: String] = [:]
     private var leadingImageLayout: (path: String, images: [String], ratio: CGFloat)?
     var title: String { didSet { if oldValue != title { changed() } } }
-    var body: String { didSet { if oldValue != body && !applyingTagEdit { changed() } } }
+    var body: String { didSet { if oldValue != body && !applyingSavedContent { changed() } } }
     var inheritedTags: [String] = [] { didSet { if oldValue != inheritedTags { changed() } } }
     struct Attachment: Codable, Equatable {
+        var id = UUID()
         let path, markdown: String
         var thumbnail: UIImage?
         enum CodingKeys: String, CodingKey { case path, markdown }
     }
-    var attachments: [Attachment] = [] { didSet { if oldValue != attachments { changed() } } }
-    var pendingPhotos: ArraySlice<PendingCapturePhoto> = []
+    enum CapturePhoto: Identifiable, Equatable {
+        case pending(PendingCapturePhoto)
+        case ready(Attachment)
+
+        var id: UUID {
+            switch self {
+            case .pending(let photo): photo.id
+            case .ready(let photo): photo.id
+            }
+        }
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            switch (lhs, rhs) {
+            case let (.pending(a), .pending(b)): a === b
+            case let (.ready(a), .ready(b)): a == b
+            default: false
+            }
+        }
+        var attachment: Attachment? { if case .ready(let photo) = self { photo } else { nil } }
+        var pending: PendingCapturePhoto? { if case .pending(let photo) = self { photo } else { nil } }
+    }
+    fileprivate(set) var photos: [CapturePhoto] = [] {
+        didSet { if oldValue.compactMap(\.attachment) != attachments { changed() } }
+    }
+    var attachments: [Attachment] { photos.compactMap(\.attachment) }
+    fileprivate var nextPendingPhoto: PendingCapturePhoto? { photos.lazy.compactMap(\.pending).first }
+
+    func movePhoto(_ id: UUID, to destination: UUID) {
+        guard id != destination, let from = photos.firstIndex(where: { $0.id == id }),
+              let to = photos.firstIndex(where: { $0.id == destination }) else { return }
+        photos.move(fromOffsets: IndexSet(integer: from), toOffset: from < to ? to + 1 : to)
+    }
+
+    func removeAttachment(at path: String) {
+        photos.removeAll { $0.attachment?.path == path }
+    }
     var photoImportTask: Task<Bool, Never>?
     var isImportingPhotos: Bool { photoImportTask != nil }
     var hash: String?
@@ -78,6 +114,7 @@ final class IOSEditSession: Identifiable {
     var failure: String?
     var autoCommit: Bool
     private var usesCaptureTitle: Bool
+    private var hadContent = false
     private var dirty = false
     private var version = 0
     private var protectedVersion = -1
@@ -148,10 +185,10 @@ final class IOSEditSession: Identifiable {
                 let suffix = images.map(\.markdown).joined(separator: "\n\n")
                 if body == suffix {
                     body = ""
-                    attachments = images
+                    photos = images.map(CapturePhoto.ready)
                 } else if body.hasSuffix("\n\n" + suffix) {
                     body.removeLast(suffix.count + 2)
-                    attachments = images
+                    photos = images.map(CapturePhoto.ready)
                 }
             }
             dirty = true
@@ -160,10 +197,12 @@ final class IOSEditSession: Identifiable {
         if autoCommit {
             document.load(body, parsed: prepared?.body)
             if let note {
+                photoOrder = note.photoOrder ?? []
                 coverImages = note.cardPreview?.images ?? []
                 imageLed = prepared?.imageLed ?? note.isImageNote
             }
         }
+        if openedHash == nil { hadContent = hasNoteContent }
     }
     private var markdown: String {
         markdown(with: body)
@@ -205,9 +244,63 @@ final class IOSEditSession: Identifiable {
         }
         return (title, body)
     }
+    func reorderPhotos(_ original: [String], to ordered: [String]) async throws {
+        try await flush()
+        let layout = document.imageLayout(imageNote: imageLed, covers: coverImages, paths: imagePaths, order: photoOrder)
+        let groups = ([layout.gallery] + layout.rows.map(\.pictures)).map { $0.map(\.orderID) }
+        guard let hash, groups.contains(original), original.count == ordered.count, Set(original) == Set(ordered) else {
+            throw VaultError(code: "PHOTOS_CHANGED", message: "图片已更改，请重新打开排序。")
+        }
+        let order = groups.flatMap { $0 == original ? ordered : $0 }
+        let updated: IOSNote = try await vault.read("updateNoteProperty", [
+            "id": id, "baseHash": hash, "name": NotePhotoOrder.propertyKey, "type": "list", "value": order
+        ])
+        self.hash = updated.contentHash
+        photoOrder = order
+    }
+
+    private(set) var deletingPhoto = false
+
+    func deletePhoto(_ photoID: String) async throws -> String? {
+        let changed = VaultError(code: "PHOTOS_CHANGED", message: "图片已更改，请重新打开笔记。")
+        guard !deletingPhoto else { throw changed }
+        deletingPhoto = true
+        defer { deletingPhoto = false }
+        try await flush()
+        let layout = document.imageLayout(imageNote: imageLed, covers: coverImages, paths: imagePaths, order: photoOrder)
+        let groups = imageLed ? [layout.gallery] : layout.rows.map(\.pictures)
+        guard let hash, document.source == body, let group = groups.first(where: { $0.contains { $0.orderID == photoID } }),
+              let index = group.firstIndex(where: { $0.orderID == photoID }) else { throw changed }
+        let photo = group[index]
+        func matches(_ target: String) -> Bool {
+            if imageLed { return (imagePaths[target] ?? target) == (imagePaths[photo.target] ?? photo.target) }
+            return target == photo.target
+        }
+        let occurrence = group.filter { $0.blockID == photo.blockID && $0.target == photo.target && $0.occurrence < photo.occurrence }.count
+        let newBody = document.removingPhotoReferences(matching: matches, blockID: imageLed ? nil : photo.blockID, occurrenceInBlock: occurrence)
+        let covers = imageLed ? Set(coverImages.filter(matches)) : []
+        guard newBody != body || !covers.isEmpty else { throw changed }
+        let order = photoOrder.isEmpty ? nil : groups.flatMap { $0.compactMap { $0.afterRemoving(photo)?.orderID } }
+        let task = Task { @MainActor in
+            defer { writing = nil }
+            self.hash = try await vault.core.removePhotoFromNote(id: id, baseHash: hash, body: newBody, covers: covers,
+                                                                 remainingOrder: order, expectedBinding: vault.binding)
+            applyingSavedContent = true
+            body = newBody
+            applyingSavedContent = false
+            document.load(newBody)
+            coverImages.removeAll { covers.contains($0) }
+            if let order { photoOrder = order }
+        }
+        writing = task
+        try await task.value
+        let remaining = group.compactMap { $0.afterRemoving(photo) }
+        return remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)].orderID
+    }
+
     func prepareLeadingImage() async {
         guard imageLed, let path else { return }
-        let candidates = document.imageLayout(imageNote: true, covers: coverImages, paths: [:]).gallery.map(\.target)
+        let candidates = document.imageLayout(imageNote: true, covers: coverImages, paths: [:], order: photoOrder).gallery.map(\.target)
         await resolveImagePaths(for: candidates)
         var seen = Set<String>()
         let images = candidates.filter { seen.insert(imagePaths[$0] ?? $0).inserted }
@@ -235,21 +328,22 @@ final class IOSEditSession: Identifiable {
         guard let path = imagePaths[photo.target], let target = targets.first(where: { imagePaths[$0] == path }) else { return nil }
         return IOSNoteOpeningPhoto(target: target, thumbnail: photo.thumbnail, aspectRatio: photo.aspectRatio, aboveTitle: photo.aboveTitle)
     }
-    var nonempty: Bool {
-        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingProperties.isEmpty
+    private var hasNoteContent: Bool {
+        !attachments.isEmpty || !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+    var nonempty: Bool { hasNoteContent || !pendingProperties.isEmpty }
     var captureTags: [String] { inlineTags(body) }
     var canRecord: Bool {
         !isImportingPhotos && (!attachments.isEmpty || !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
-    private var applyingTagEdit = false
+    private var applyingSavedContent = false
     func acceptTagEdit(_ note: IOSNote, previousHash: String) {
         guard note.id == id, hash == previousHash, !dirty else { return }
-        applyingTagEdit = true
+        applyingSavedContent = true
         body = note.body
         hash = note.contentHash
-        applyingTagEdit = false
+        applyingSavedContent = false
     }
 
     func applyNewProperty(_ change: [String: Any]) async throws {
@@ -271,11 +365,12 @@ final class IOSEditSession: Identifiable {
         let content = contentForSaving
         title = content.title
         body = markdown(with: content.body)
-        attachments = []
+        photos = []
         usesCaptureTitle = false
         autoCommit = true
     }
     func changed() {
+        if openedHash == nil, !hadContent { hadContent = hasNoteContent }
         dirty = true
         version += 1
         timer?.cancel()
@@ -292,13 +387,42 @@ final class IOSEditSession: Identifiable {
     func protect() async throws { try await serialize(commit: false) }
     func flush() async throws { try await serialize(commit: true) }
 
-    private func serialize(commit: Bool) async throws {
+    func flushOnExit() async throws -> Bool {
+        try await serialize(commit: true, discardClearedNote: true)
+        return openedHash == nil && hadContent && hash == nil
+    }
+    private var clearedNewNote: Bool { openedHash == nil && hadContent && !nonempty && hash != nil }
+
+    private func hasSavedMetadata() async throws -> Bool {
+        let note: IOSNote = try await vault.read("getNote", ["id": id])
+        if !note.tags.isEmpty || note.contentTypeOverride != nil { return true }
+        let fields = try await vault.object("getNoteProperties", ["id": id])
+        guard let properties = fields["properties"] as? [[String: Any]] else { return true }
+        return properties.contains { field in
+            if field["type"] as? String == "unsupported" { return true }
+            switch field["value"] {
+            case let value as String: return !value.isEmpty
+            case let value as [String]: return !value.isEmpty
+            case let value as Bool: return value
+            default: return true
+            }
+        }
+    }
+
+    private func serialize(commit: Bool, discardClearedNote: Bool = false) async throws {
         while let writing { try await writing.value }
-        guard dirty, commit || protectedVersion != version else { return }
+        guard (dirty && (commit || protectedVersion != version)) || (discardClearedNote && clearedNewNote) else { return }
         let task = Task { @MainActor in
             defer { writing = nil }
             do {
-                repeat { try await write(commit: commit) } while commit && dirty
+                repeat {
+                    if dirty { try await write(commit: commit) }
+                    if discardClearedNote, !dirty, clearedNewNote, let hash, try await !hasSavedMetadata(), !dirty {
+                        _ = try await vault.object("deleteNote", ["id": id, "baseHash": hash])
+                        self.hash = nil
+                        protectedVersion = -1
+                    }
+                } while commit && dirty
                 failure = nil
             } catch {
                 failure = error.localizedDescription
@@ -330,13 +454,14 @@ final class IOSEditSession: Identifiable {
         if protectedVersion != before {
             var draft = request
             if content.body != body { draft["captureSource"] = markdown }
+            let savedAttachments = attachments
             _ = try await vault.object("saveDraft", draft)
             if !autoCommit {
                 let storageKey = "ios.capture.images." + draftKey
-                if attachments.isEmpty {
+                if savedAttachments.isEmpty {
                     UserDefaults.standard.removeObject(forKey: storageKey)
                 } else {
-                    UserDefaults.standard.set(try JSONEncoder().encode(attachments), forKey: storageKey)
+                    UserDefaults.standard.set(try JSONEncoder().encode(savedAttachments), forKey: storageKey)
                 }
             }
             protectedVersion = before
@@ -386,7 +511,7 @@ final class IOSEditSession: Identifiable {
         return try await vault.core.importAttachment(photo.bytes, noteID: noteID, requestedPath: path, expectedBinding: vault.binding)
     }
     func cancelPhoto(_ photo: PendingCapturePhoto) {
-        pendingPhotos.removeAll { $0 === photo }
+        photos.removeAll { $0.pending === photo }
         photo.cancelImport?()
         photo.cancelImport = nil
     }
@@ -403,13 +528,16 @@ final class IOSEditSession: Identifiable {
                         catch { failure = error.localizedDescription }
                         return
                     }
-                    attachments.append(Attachment(path: imported.relativePath, markdown: "![](" + imported.markdownPath + ")", thumbnail: photo.thumbnail))
+                    if let index = photos.firstIndex(where: { $0.id == photo.id }) {
+                        photos[index] = .ready(Attachment(id: photo.id, path: imported.relativePath,
+                                                         markdown: "![](" + imported.markdownPath + ")", thumbnail: photo.thumbnail))
+                    }
                     done.resume()
                 } catch {
                     if !Task.isCancelled { done.resume(throwing: error) }
                 }
                 photo.cancelImport = nil
-                pendingPhotos.removeAll { $0 === photo }
+                photos.removeAll { $0.pending === photo }
             }
             photo.cancelImport = {
                 task.cancel()
@@ -427,18 +555,18 @@ func recoverySource(_ draft: [String: Any]) -> [String: Any] {
 private extension NativeHost {
     func importPhotos(_ items: [PhotosPickerItem], into session: IOSEditSession) {
         guard !items.isEmpty, !busy, capture === session, vault === session.vault else { return }
-        session.pendingPhotos.append(contentsOf: items.map(PendingCapturePhoto.init))
+        session.photos.append(contentsOf: items.map { .pending(PendingCapturePhoto($0)) })
         guard !session.isImportingPhotos else { return }
         session.photoImportTask = Task { @MainActor in
             defer {
-                session.pendingPhotos = []
+                session.photos.removeAll { $0.pending != nil }
                 session.photoImportTask = nil
                 self.render()
             }
             var errors: [String] = []
             var index = 0
             repeat {
-                while let photo = session.pendingPhotos.first {
+                while let photo = session.nextPendingPhoto {
                     guard self.vault === session.vault, self.capture === session else { return false }
                     index += 1
                     do { try await session.attach(photo) }
@@ -447,7 +575,7 @@ private extension NativeHost {
                 }
                 do { try await session.protect() }
                 catch { errors.append(error.localizedDescription) }
-            } while !session.pendingPhotos.isEmpty
+            } while session.nextPendingPhoto != nil
             if !errors.isEmpty { self.problem = errors.joined(separator: "\n") }
             return errors.isEmpty
         }
@@ -485,13 +613,85 @@ private struct IOSDetailTitle: View {
     let appearance: IOSAppearance
     @Binding var title: String
     let imageAboveTitle: Bool
+    var onCreate: ((UITextView) -> Void)?
+    var onFocus: (Bool) -> Void = { _ in }
+    var onReturn: ((String) -> Void)?
     @ScaledMetric(relativeTo: .title) private var size: CGFloat = UIDevice.current.userInterfaceIdiom == .phone ? 28 : 32
 
     var body: some View {
-        TextField("标题", text: $title, axis: .vertical)
-            .foregroundStyle(appearance.primaryText)
-            .font(Font(IOSTypography.noteFont(appearance["headingFont"], size: size, bold: true)))
+        let font = IOSTypography.noteFont(appearance["headingFont"], size: size, bold: true)
+        TitleInput(title: $title, font: font, color: appearance.foreground.text, onCreate: onCreate, onFocus: onFocus, onReturn: onReturn)
             .padding(.top, imageAboveTitle ? 16 - size * 5 / 28 : 0)
+    }
+
+    private struct TitleInput: UIViewRepresentable {
+        @Binding var title: String
+        let font: UIFont
+        let color: UIColor
+        let onCreate: ((UITextView) -> Void)?
+        let onFocus: (Bool) -> Void
+        let onReturn: ((String) -> Void)?
+
+        final class Input: UITextView, UITextViewDelegate {
+            var onEdit: ((String) -> Void)?
+            var onFocus: ((Bool) -> Void)?
+            var onReturn: ((String) -> Void)?
+
+            override func draw(_ rect: CGRect) {
+                super.draw(rect)
+                guard !hasText, let font else { return }
+                ("标题" as NSString).draw(at: .zero, withAttributes: [.font: font, .foregroundColor: UIColor.placeholderText])
+            }
+
+            func textViewDidChange(_ view: UITextView) {
+                setNeedsDisplay()
+                if markedTextRange == nil { onEdit?(text) }
+            }
+            func textViewDidBeginEditing(_ view: UITextView) { onFocus?(true) }
+            func textViewDidEndEditing(_ view: UITextView) {
+                textViewDidChange(view)
+                onFocus?(false)
+            }
+            func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText replacement: String) -> Bool {
+                guard replacement == "\n" || replacement == "\r", markedTextRange == nil, let onReturn else { return true }
+                let source = text as NSString
+                if range.location < source.length {
+                    text = source.substring(to: range.location)
+                    textViewDidChange(view)
+                }
+                // Let the paragraph take first responder directly so UIKit keeps the keyboard onscreen.
+                onReturn(source.substring(from: NSMaxRange(range)))
+                return false
+            }
+        }
+
+        func makeUIView(context: Context) -> Input {
+            let view = Input()
+            view.delegate = view
+            view.backgroundColor = .clear
+            view.textContainerInset = .zero
+            view.textContainer.lineFragmentPadding = 0
+            view.isScrollEnabled = false
+            view.returnKeyType = .default
+            view.accessibilityLabel = "标题"
+            view.accessibilityIdentifier = "editor-title"
+            onCreate?(view)
+            return view
+        }
+        func updateUIView(_ view: Input, context: Context) {
+            view.onEdit = { title = $0 }
+            view.onFocus = onFocus
+            view.onReturn = onReturn
+            if view.isEditable != (onReturn != nil) { view.isEditable = onReturn != nil }
+            if view.font != font { view.font = font; view.setNeedsDisplay() }
+            if view.textColor != color { view.textColor = color }
+            if view.markedTextRange == nil, view.text != title { view.text = title; view.setNeedsDisplay() }
+        }
+        func sizeThatFits(_ proposal: ProposedViewSize, uiView: Input, context: Context) -> CGSize? {
+            guard let width = proposal.width, width > 0 else { return nil }
+            let height = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+            return CGSize(width: width, height: max(height, font.lineHeight))
+        }
     }
 }
 
@@ -659,6 +859,7 @@ struct IOSEditor<Placeholder: View>: View {
                 if colorScheme == .light { Color.white.ignoresSafeArea() }
             }
             .toolbar { editorToolbar }
+            .disabled(session?.deletingPhoto == true)
     }
 
     @ToolbarContentBuilder private var editorToolbar: some ToolbarContent {
@@ -820,7 +1021,7 @@ private struct IOSEditorContent: View {
     private var document: IOSNoteBlocks { session.document }
     @ScaledMetric(relativeTo: .body) private var codeToolbarIconSize: CGFloat = 22
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @FocusState private var titleFocused: Bool
+    @State private var titleFocused = false
     @State private var outlineTarget: UUID?
     @State private var bodyScrollTarget: UUID?
     @State private var bodyViewportWidth: CGFloat = 0
@@ -1082,10 +1283,9 @@ private struct IOSEditorContent: View {
 
     private func header(imageAboveTitle: Bool, appearance: IOSAppearance) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            IOSDetailTitle(appearance: appearance, title: $session.title,
-                           imageAboveTitle: imageAboveTitle)
-                .focused($titleFocused)
-                .accessibilityIdentifier("editor-title")
+            IOSDetailTitle(appearance: appearance, title: $session.title, imageAboveTitle: imageAboveTitle,
+                           onCreate: { session.titleInput = $0 },
+                           onFocus: { titleFocused = $0 }, onReturn: beginBodyParagraph)
             if let error = session.failure {
                 Text(error).foregroundStyle(host.appearance.errorText).padding(.top, 8)
                 HStack {
@@ -1120,6 +1320,11 @@ private struct IOSEditorContent: View {
 
     private var anchor: IOSBodyAnchor? { IOSBodyAnchor(document, fallback: selection) }
 
+    private func beginBodyParagraph(_ text: String) {
+        session.editBody("添加段落") { document.beginBodyParagraph(with: text) }
+        selection = NSRange(location: document.offset(of: 0), length: 0)
+    }
+
     private func finishEditing() {
         guard editing, !finishing, !deferSaveForComposition() else { return }
         if session.pendingFormatCommand == Self.saveCommand { session.pendingFormatCommand = nil }
@@ -1132,8 +1337,7 @@ private struct IOSEditorContent: View {
                 return
             }
             guard host.editor === session, editing, !deferSaveForComposition() else { return }
-            titleFocused = false
-            session.bodyInput?.resignFirstResponder()
+            host.keyWindow?.endEditing(true)
         }
     }
 

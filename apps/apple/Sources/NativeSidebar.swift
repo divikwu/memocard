@@ -225,7 +225,7 @@ private enum NativeSidebarPreviewData {
             sections: [
                 NativeSection(id: "pages", actions: [
                     NativeAction(id: "home", title: "主页", icon: "home", selected: true),
-                    NativeAction(id: "notes", title: "所有笔记", icon: "notebook"),
+                    NativeAction(id: "notes", title: LibraryPage.notes.rawValue, icon: "notebook"),
                     NativeAction(id: "calendar", title: "日历", icon: "calendar", disabled: true),
                     NativeAction(id: "tags", title: "标签", icon: "hash"),
                 ]),

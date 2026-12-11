@@ -167,6 +167,12 @@
 			"path" = "IOSLibraryViews.swift";
 			"sourceTree" = "<group>";
 		};
+		"8EA41CF04AEB8CD6A6B0DEF4" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "IOSPhotoOrderEditor.swift";
+			"sourceTree" = "<group>";
+		};
 		"62D55D788A113AAAEC4919A2" = {
 			"isa" = "PBXFileReference";
 			"lastKnownFileType" = "sourcecode.swift";
@@ -259,6 +265,7 @@
 				"0F89F7DF6750C8D0C3FE10E1",
 				"EF9DAFA91FB9DD2DE53F6E0C",
 				"9B411E35E0B54BBCF01AAAC6",
+				"8EA41CF04AEB8CD6A6B0DEF4",
 				"62D55D788A113AAAEC4919A2",
 				"E76F848A7915B3AF74D18E4B",
 				"8A9247500DD3F423C37BC011",
@@ -490,6 +497,10 @@
 			"isa" = "PBXBuildFile";
 			"fileRef" = "9B411E35E0B54BBCF01AAAC6";
 		};
+		"DF7D09314D7BDF1506896DDA" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "8EA41CF04AEB8CD6A6B0DEF4";
+		};
 		"04C91730F061285D256AB6AB" = {
 			"isa" = "PBXBuildFile";
 			"fileRef" = "62D55D788A113AAAEC4919A2";
@@ -580,6 +591,7 @@
 				"B9620E2D0AAC85202949261E",
 				"A024D294B2CD6901B6FF340E",
 				"547B5579E7A417BF15EFA8FF",
+				"DF7D09314D7BDF1506896DDA",
 				"04C91730F061285D256AB6AB",
 				"ED003A66FE1DB6ED7941AEB4",
 				"6E6369EE7EA7FE313FA11528",

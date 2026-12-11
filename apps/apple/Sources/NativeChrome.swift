@@ -335,6 +335,9 @@ private struct NativeMainChrome: View {
     }
     private var search: NativeSurface? { host.nativeSurfaces["search"].flatMap { $0.presented == true ? $0 : nil } }
     private var capture: NativeSurface? { host.nativeSurfaces["capture"].flatMap { $0.presented == true ? $0 : nil } }
+    private var hidesNavigationFromAccessibility: Bool {
+        search != nil || capture != nil || captureOnScreen || presentation.value.navigationOpen
+    }
     private var alert: NativeSurface? {
         presentation.value.alert
     }
@@ -484,7 +487,7 @@ private struct NativeMainChrome: View {
                     }
                 }
         }
-        .accessibilityHidden(search != nil || capture != nil || captureOnScreen || presentation.value.navigationOpen)
+        .accessibilityHidden(hidesNavigationFromAccessibility)
         .preferredColorScheme(chrome?.theme == "dark" ? .dark : chrome?.theme == "light" ? .light : nil)
         .overlay { NativeFloatingCaptureOverlay(host: host, surface: capture) { captureOnScreen = $0 } }
         .sheet(item: Binding(get: { sheet }, set: { value in
@@ -552,7 +555,9 @@ private struct NativeMainChrome: View {
             VStack(spacing: 0) {
                 if !tabs.isEmpty, let capture = chrome.sections?.first(where: { $0.id == "quick-capture" })?.actions?.first {
                     HStack(alignment: .top, spacing: -8) {
-                        NativeTabBar(colors: host.appearance.foreground, tabs: tabs, destinations: chrome.sections?.first(where: { $0.id == "destinations" })?.actions ?? []) {
+                        NativeTabBar(colors: host.appearance.foreground, tabs: tabs,
+                                     destinations: chrome.sections?.first(where: { $0.id == "destinations" })?.actions ?? [],
+                                     accessibilityHidden: hidesNavigationFromAccessibility) {
                             host.nativeAction(chrome, $0)
                         }
                         // A glass tab bar captures both tint and accessibility when its controls are installed.
@@ -874,6 +879,7 @@ private struct NativeTabBar: UIViewRepresentable {
     let colors: IOSForegroundColors
     let tabs: [NativeAction]
     let destinations: [NativeAction]
+    let accessibilityHidden: Bool
     let select: (String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -897,6 +903,7 @@ private struct NativeTabBar: UIViewRepresentable {
 
     func updateUIView(_ container: PhoneTabBarContainer, context: Context) {
         let bar = container.bar
+        bar.accessibilityElementsHidden = accessibilityHidden || context.coordinator.menu?.superview != nil
         bar.tintColor = colors.icon
         bar.unselectedItemTintColor = colors.secondaryIcon
         let coordinator = context.coordinator

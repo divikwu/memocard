@@ -254,11 +254,28 @@ struct IOSAppearance: Equatable {
 }
 
 extension Color {
+    static let iosPhotoBadgeFill = Color.black.opacity(0.62)
     static let iosDivider = Color(uiColor: IOSSemanticColors.divider)
 }
 
 struct IOSDivider: View {
     var body: some View { Divider().hidden().overlay(Color.iosDivider) }
+}
+
+struct IOSPhotoBadge<Content: View>: View {
+    @ScaledMetric(relativeTo: .caption) private var height: CGFloat = 24
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        content
+            .font(.caption.weight(.semibold).monospacedDigit())
+            .foregroundStyle(.white)
+            .fixedSize()
+            .padding(.horizontal, 7)
+            .frame(minWidth: height, minHeight: height)
+            .background(Color.iosPhotoBadgeFill, in: Capsule())
+            .padding(6)
+    }
 }
 
 struct IOSRowHighlightStyle: ButtonStyle {

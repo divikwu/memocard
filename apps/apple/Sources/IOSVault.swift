@@ -7,6 +7,7 @@ struct IOSNote: Codable, Identifiable {
     let tags: [String]
     let cardPreview: Preview?
     let contentTypeOverride: String?
+    var photoOrder: [String]? = nil
     var indexedCardContent: IOSCardContent? = nil
     struct Preview: Codable, Equatable {
         let images: [String]
