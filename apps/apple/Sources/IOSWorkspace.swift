@@ -201,6 +201,8 @@ final class NativeHost: ObservableObject {
     private var creatingVault = false
     let pickerTypes: [UTType] = [.folder]
     @Published var appearance = IOSAppearance()
+    // UIKit exposes the selected alternate icon only after the app has launched.
+    private(set) lazy var appIcon = IOSAppIconSelection()
     private var layoutDefaults: UserDefaults? = .standard
     @Published var layout = UserDefaults.standard.string(forKey: "ios.collection.layout") ?? "cards"
     @Published var gridColumns = UserDefaults.standard.integer(forKey: "ios.collection.gridColumns") == 1 ? 1 : 2 {

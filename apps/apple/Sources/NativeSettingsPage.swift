@@ -3,6 +3,7 @@ import SwiftUI
 
 struct NativeSettingsPage: View {
     let surface: NativeSurface
+    let appIcon: IOSAppIconSelection
     let send: (String, String?) -> Void
 
     @Environment(\.iosAppearance) private var theme
@@ -23,7 +24,7 @@ struct NativeSettingsPage: View {
         "neutralPalette": "Settings-Colors",
         "headingFont": "Settings-Heading", "bodyFont": "Settings-TextFont",
         "bodyMargin": "Settings-HorizontalResize", "lineSpacing": "Settings-ParagraphSpacing",
-        "resetAppearance": "Settings-Refresh01",
+        "appIcon": "Sidebar-emoji-smile", "resetAppearance": "Settings-Refresh01",
         "retryTheme": "Settings-Refresh01", "retryFont": "Settings-Refresh01",
     ]
 
@@ -72,6 +73,28 @@ struct NativeSettingsPage: View {
                 ForEach(fields) { field in
                     fieldRow(field)
                     if field.id != fields.last?.id || section.actions?.isEmpty == false { rowDivider }
+                }
+                if section.id == "appearance", UIApplication.shared.supportsAlternateIcons {
+                    NavigationLink {
+                        IOSAppIconPicker(selection: appIcon)
+                    } label: {
+                        row {
+                            LabeledContent {
+                                HStack(spacing: 6) {
+                                    Text(appIcon.current.title)
+                                    Image(systemName: "chevron.forward")
+                                        .font(.footnote.weight(.semibold)).accessibilityHidden(true)
+                                }
+                                .foregroundStyle(theme.controlText)
+                            } label: {
+                                rowLabel("App 图标与形象", id: "appIcon")
+                            }
+                        }
+                    }
+                    .accessibilityLabel("App 图标与形象")
+                    .accessibilityValue(appIcon.current.title)
+                    .accessibilityIdentifier("settings-appIcon")
+                    rowDivider
                 }
                 actions(section)
             }

@@ -212,10 +212,10 @@ struct IOSMarkdown: View {
                     if showsImages && !block.images.isEmpty {
                         if intrinsicImages {
                             ForEach(block.images.indices, id: \.self) { index in
-                                IOSNoteImages(host: host, path: path, images: [block.images[index]], deletionID: .constant(nil))
+                                IOSNoteImages(host: host, path: path, images: [block.images[index]], shareID: .constant(nil))
                             }
                         } else {
-                            IOSNoteImages(host: host, path: path, images: block.images, deletionID: .constant(nil))
+                            IOSNoteImages(host: host, path: path, images: block.images, shareID: .constant(nil))
                         }
                     }
                 }

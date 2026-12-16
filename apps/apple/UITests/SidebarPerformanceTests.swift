@@ -1135,6 +1135,65 @@ final class SidebarPerformanceTests: XCTestCase {
         XCTAssertEqual(cover.value as? String, firstPage)
     }
 
+    func testCopyPhotoFromShareSheetKeepsNoteUnchanged() throws {
+        let id = UUID().uuidString.lowercased()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        app.launchArguments = try fixtureVaultArguments(folder: folder, vaultID: id)
+        let size = CGSize(width: 1300, height: 875)
+        let image = UIGraphicsImageRenderer(size: size).pngData { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            UIColor.systemYellow.setFill()
+            context.cgContext.fillEllipse(in: CGRect(x: 500, y: 275, width: 300, height: 300))
+        }
+        try image.write(to: folder.appendingPathComponent("Sunrise.png"))
+        let file = folder.appendingPathComponent("Photo export QA.md")
+        let body = "![](Sunrise.png)"
+        try body.write(to: file, atomically: true, encoding: .utf8)
+        launchToNavigation()
+        let note = app.buttons["打开 Photo export QA"]
+        XCTAssertTrue(note.waitForExistence(timeout: 8))
+        note.tap()
+        let preview = app.buttons["预览图片"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        preview.tap()
+        XCTAssertTrue(app.buttons["关闭图片"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["调整图片顺序"].exists)
+        let more = app.buttons["更多图片操作"]
+        XCTAssertTrue(more.waitForExistence(timeout: 4))
+        keepScreenshot("single-photo-controls")
+        more.tap()
+        let copy = app.cells["复制"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 8))
+        let pasteboard = UIPasteboard.general
+        let initialCount = pasteboard.changeCount
+        keepScreenshot("photo-export")
+        copy.tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(pasteboard.hasImages)
+        XCTAssertNotEqual(initialCount, pasteboard.changeCount)
+        XCTAssertTrue(app.buttons["关闭图片"].exists)
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent("Sunrise.png")), image)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), body)
+    }
+
+    private func chooseDeleteFromPhotoShareSheet() {
+        let remove = app.cells["删除"]
+        let save = app.cells["下载"]
+        let copy = app.cells["复制"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(save.exists && remove.exists)
+        if #available(iOS 26, *) {
+            XCTAssertEqual(app.cells.matching(identifier: "actionGroupCell").firstMatch.label, "删除")
+            XCTAssertLessThan(remove.frame.midX, save.frame.midX)
+            XCTAssertLessThan(save.frame.midX, copy.frame.midX)
+            XCTAssertEqual(remove.frame.midY, copy.frame.midY, accuracy: 2)
+        }
+        keepScreenshot("photo-share-actions")
+        remove.tap()
+        XCTAssertTrue(app.staticTexts["从这篇笔记中删除这张图片？"].waitForExistence(timeout: 5))
+    }
+
     func testLongPressDeletesOnlySelectedPhotoFromNote() throws {
         let id = UUID().uuidString.lowercased()
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id)
@@ -1170,12 +1229,22 @@ final class SidebarPerformanceTests: XCTestCase {
             XCTAssertEqual(prompt.frame.midX, app.frame.midX, accuracy: 3)
             keepScreenshot(screenshot)
         }
+        chooseDeleteFromPhotoShareSheet()
         checkBottomPanel("full-screen-photo-delete-actions")
         app.buttons["取消"].tap()
         XCTAssertTrue(remove.waitForNonExistence(timeout: 4))
         XCTAssertTrue(app.buttons["关闭图片"].exists)
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), body)
-        center.press(forDuration: 0.8)
+        app.swipeLeft()
+        XCTAssertTrue(app.staticTexts["full-screen-photo-page"].wait(for: \.label, toEqual: "2/2", timeout: 5))
+        let sort = app.buttons["调整图片顺序"]
+        let more = app.buttons["更多图片操作"]
+        XCTAssertTrue(sort.isHittable && more.isHittable)
+        XCTAssertEqual(sort.frame.maxX, more.frame.minX, accuracy: 1)
+        XCTAssertEqual(sort.frame.midY, more.frame.midY, accuracy: 1)
+        keepScreenshot("multi-photo-controls")
+        more.tap()
+        chooseDeleteFromPhotoShareSheet()
         remove.tap()
         XCTAssertTrue(remove.waitForNonExistence(timeout: 4))
         XCTAssertTrue(app.staticTexts["full-screen-photo-page"].waitForNonExistence(timeout: 5))
@@ -1184,8 +1253,9 @@ final class SidebarPerformanceTests: XCTestCase {
         openNote()
         XCTAssertTrue(preview.waitForExistence(timeout: 5))
         let remaining = try String(contentsOf: file, encoding: .utf8)
-        XCTAssertEqual(remaining, "保留🌿\r\r![](two.png)\r\n\r\n保留正文")
+        XCTAssertEqual(remaining, "保留🌿\r\r![](one.png)\r\n\r\n保留正文")
         preview.press(forDuration: 0.8)
+        chooseDeleteFromPhotoShareSheet()
         checkBottomPanel("detail-photo-delete-actions")
         remove.tap()
         XCTAssertTrue(remove.waitForNonExistence(timeout: 4))
@@ -1220,6 +1290,7 @@ final class SidebarPerformanceTests: XCTestCase {
         first.tap()
         XCTAssertTrue(app.buttons["关闭图片"].waitForExistence(timeout: 5))
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.8)
+        chooseDeleteFromPhotoShareSheet()
         let remove = app.buttons["删除图片"]
         XCTAssertTrue(remove.waitForExistence(timeout: 5))
         remove.tap()
@@ -1257,6 +1328,7 @@ final class SidebarPerformanceTests: XCTestCase {
             thenDragTo: text.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.15)),
             withVelocity: .slow, thenHoldForDuration: 0.2)
         XCTAssertFalse(app.buttons["删除图片"].exists)
+        XCTAssertFalse(app.cells["复制"].exists)
         XCTAssertLessThan(photo.frame.midY, text.frame.midY)
         app.buttons["返回"].tap()
         XCTAssertTrue(note.waitForExistence(timeout: 6))
@@ -5443,6 +5515,44 @@ final class SidebarPerformanceTests: XCTestCase {
         }
     }
 
+    func testLivePhotoAutoplayOnPaging() throws {
+        let id = UUID().uuidString.lowercased()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        app.launchArguments = try fixtureVaultArguments(folder: folder, vaultID: id)
+        let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../tests/fixtures/images/sample.livephoto").standardizedFileURL
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: fixtures.path), "Requires the repository Live Photo fixture on the simulator.")
+        try FileManager.default.copyItem(at: fixtures, to: folder.appendingPathComponent("sample.livephoto"))
+        try FileManager.default.copyItem(at: fixtures.appendingPathComponent("cover.jpg"), to: folder.appendingPathComponent("still.jpg"))
+        try "![](still.jpg)\n\n![](sample.livephoto/cover.jpg)".write(to: folder.appendingPathComponent("Live paging QA.md"), atomically: true, encoding: .utf8)
+        launchToNavigation()
+        let note = app.buttons["打开 Live paging QA"]
+        XCTAssertTrue(note.waitForExistence(timeout: 8))
+        note.tap()
+        let preview = app.buttons["预览图片"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        preview.tap()
+        let page = app.staticTexts["full-screen-photo-page"]
+        XCTAssertTrue(page.wait(for: \.label, toEqual: "1/2", timeout: 5))
+        let player = app.images["live-photo-player"].firstMatch
+        for visit in 1...2 {
+            app.swipeLeft()
+            let playing = NSPredicate(format: "value == %@", "播放中")
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: playing, object: player)], timeout: 4), .completed)
+            XCTAssertEqual(page.label, "2/2")
+            let ended = NSPredicate(format: "value == %@", "播放结束")
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ended, object: player)], timeout: 8), .completed)
+            if visit == 1 {
+                app.swipeRight()
+                XCTAssertTrue(page.wait(for: \.label, toEqual: "1/2", timeout: 5))
+            }
+        }
+        app.buttons["关闭图片"].tap()
+        XCTAssertTrue(page.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(player.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(player.value as? String, "播放中")
+    }
+
     func testImportAndReopenLivePhoto() throws {
         let id = UUID().uuidString.lowercased()
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id)
@@ -5460,24 +5570,34 @@ final class SidebarPerformanceTests: XCTestCase {
         app.buttons["Add"].tap()
         let player = app.images["live-photo-player"].firstMatch
         XCTAssertTrue(player.waitForExistence(timeout: 25), app.debugDescription)
-        let ready = NSPredicate(format: "value == %@", "可播放")
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: player)], timeout: 10), .completed)
+        func waitForAutoplay() {
+            let ended = NSPredicate(format: "value == %@", "播放结束")
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ended, object: player)], timeout: 10), .completed)
+        }
+        func longPressAndCopy() {
+            player.press(forDuration: 0.8)
+            let copy = app.cells["复制"]
+            XCTAssertTrue(copy.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.cells["删除"].exists && app.cells["下载"].exists)
+            copy.tap()
+            XCTAssertTrue(copy.waitForNonExistence(timeout: 5))
+            XCTAssertEqual(player.value as? String, "播放结束")
+        }
+        waitForAutoplay()
         app.buttons["返回"].tap()
         XCTAssertTrue(player.waitForNonExistence(timeout: 5))
         XCTAssertTrue(note.wait(for: \.isHittable, toEqual: true, timeout: 5))
         note.tap()
-        let ended = NSPredicate(format: "value == %@", "播放结束")
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: player)], timeout: 10), .completed)
+        waitForAutoplay()
         let inlineFrame = player.frame
         player.pinch(withScale: 2, velocity: 1)
         XCTAssertFalse(app.buttons["关闭图片"].exists)
         XCTAssertEqual(player.frame, inlineFrame)
-        player.press(forDuration: 0.8)
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ended, object: player)], timeout: 5), .completed)
+        longPressAndCopy()
         XCTAssertFalse(app.buttons["关闭图片"].exists)
         player.tap()
         XCTAssertTrue(app.buttons["关闭图片"].waitForExistence(timeout: 5))
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: player)], timeout: 10), .completed)
+        waitForAutoplay()
         let assets = folder.appendingPathComponent("assets")
         let pairs = try FileManager.default.contentsOfDirectory(at: assets, includingPropertiesForKeys: nil)
         let cover = try XCTUnwrap(pairs.first { $0.pathExtension == "livephoto" }).appendingPathComponent("cover.jpg")
@@ -5496,17 +5616,19 @@ final class SidebarPerformanceTests: XCTestCase {
         middle.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.55)))
         XCTAssertGreaterThan(player.frame.midX, zoomedFrame.midX + 2)
         keepScreenshot("live-photo-zoom")
-        player.press(forDuration: 0.8)
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ended, object: player)], timeout: 5), .completed)
+        longPressAndCopy()
         player.pinch(withScale: 0.25, velocity: -3)
         XCTAssertEqual(player.frame.width, restingFrame.width, accuracy: 2)
         keepScreenshot("live-photo-playback")
         player.tap()
         XCTAssertTrue(app.buttons["关闭图片"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(player.value as? String, "播放结束")
         player.tap()
         let more = app.buttons["更多图片操作"]
         XCTAssertTrue(more.waitForExistence(timeout: 5))
+        waitForAutoplay()
         more.tap()
+        chooseDeleteFromPhotoShareSheet()
         let remove = app.buttons["删除图片"]
         XCTAssertTrue(remove.waitForExistence(timeout: 4))
         XCTAssertGreaterThan(remove.frame.midY, app.frame.midY)
@@ -6737,6 +6859,83 @@ final class SidebarPerformanceTests: XCTestCase {
         XCTAssertLessThan(first.frame.minY, bar.frame.maxY + 10)
         keepScreenshot("nested-property-scroll-edge")
         try assertSoftNavigationGutter(bar)
+    }
+
+    func testAppIconFollowsHomeMascotAcrossLaunches() throws {
+        try XCTSkipUnless(phone, "Uses the iPhone home screen.")
+        app.launchArguments = ["-vaultBookmark", "NO", "-ios.appearance", "{theme = light;}"]
+        let entry = app.buttons["settings-appIcon"]
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let confirmation = system.buttons.matching(NSPredicate(format: "label IN %@", ["好", "确定", "OK"])).firstMatch
+        func openPicker() {
+            let menu = app.navigationBars.buttons["笔记库菜单"]
+            XCTAssertEqual(menu.value as? String ?? "", "")
+            menu.tap()
+            app.buttons["设置"].tap()
+            XCTAssertTrue(entry.waitForExistence(timeout: 5))
+            keepScreenshot("icon-settings")
+            entry.tap()
+            XCTAssertTrue(app.navigationBars["App 图标与形象"].waitForExistence(timeout: 5))
+        }
+        func choose(_ id: String) {
+            let option = app.buttons["app-icon-" + id]
+            XCTAssertTrue(option.waitForExistence(timeout: 5))
+            if !option.isSelected {
+                option.tap()
+                if confirmation.waitForExistence(timeout: 15) {
+                    if id == "Devin" {
+                        XCTAssertTrue(option.isSelected)
+                        keepScreenshot("icon-confirmation")
+                    }
+                    confirmation.tap()
+                }
+                XCTAssertTrue(option.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+                XCTAssertTrue(option.wait(for: \.isSelected, toEqual: true, timeout: 10))
+            }
+        }
+        launchToNavigation()
+        openPicker()
+        let mascot = app.buttons["home-mascot"]
+        for (id, title) in [("Devin", "阿迪 Devin"), ("Mia", "米娅 Mia"), ("Coco", "可可 Coco")] {
+            choose(id)
+            app.navigationBars["App 图标与形象"].buttons.firstMatch.tap()
+            app.buttons["tab-home"].tap()
+            XCTAssertTrue(mascot.waitForExistence(timeout: 5))
+            XCTAssertEqual(mascot.value as? String, title)
+            let resting = mascot.screenshot().pngRepresentation
+            let prefix = "icon-" + id.lowercased()
+            keepScreenshot(prefix + "-rest")
+            mascot.tap()
+            XCTAssertNotEqual(resting, mascot.screenshot().pngRepresentation)
+            keepScreenshot(prefix + "-camera")
+            mascot.tap()
+            keepScreenshot(prefix + "-coffee")
+            openPicker()
+        }
+        for name in ["Max", "Kiki", "Kai", "Momo"] {
+            choose(name)
+        }
+        keepScreenshot("icon-picker-light")
+        app.navigationBars["App 图标与形象"].buttons.firstMatch.tap()
+        XCTAssertEqual(entry.value as? String, "桃桃 Momo")
+        app.buttons["tab-home"].tap()
+        XCTAssertTrue(mascot.waitForExistence(timeout: 5))
+        XCTAssertEqual(mascot.value as? String, "桃桃 Momo")
+        keepScreenshot("icon-home")
+        mascot.tap()
+        app.terminate()
+        app.launchArguments = ["-vaultBookmark", "NO", "-ios.appearance", "{theme = dark;}"]
+        launchToNavigation()
+        XCTAssertEqual(mascot.value as? String, "桃桃 Momo")
+        keepScreenshot("icon-home-dark")
+        openPicker()
+        XCTAssertTrue(app.buttons["app-icon-Momo"].isSelected)
+        keepScreenshot("icon-picker-dark")
+        choose("AppIcon")
+        app.navigationBars["App 图标与形象"].buttons.firstMatch.tap()
+        XCTAssertEqual(entry.value as? String, "默认")
+        app.buttons["tab-home"].tap()
+        XCTAssertEqual(mascot.value as? String, "默认")
     }
 
     func testSettingsCanSwitchInterfaceThemes() {

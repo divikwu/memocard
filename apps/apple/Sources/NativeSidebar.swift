@@ -36,7 +36,6 @@ struct NativeNavigationSidebar: View {
     @State private var snapshot: NativeSurface?
     @Environment(\.colorScheme) private var colorScheme
     @ScaledMetric(relativeTo: .body) private var navigationIconSize: CGFloat = 20
-    private static let logo = UIImage(named: "MemoCardLogo")
     init(host: NativeHost) {
         self.host = host
         _theme = State(initialValue: host.appearance)
@@ -82,9 +81,8 @@ struct NativeNavigationSidebar: View {
             HStack(spacing: 0) {
                 Button { send("home") } label: {
                     HStack(spacing: SidebarTokens.contentGap) {
-                        if let logo = Self.logo {
-                            Image(uiImage: logo).resizable().scaledToFit().frame(width: 32, height: 32)
-                        }
+                        Image(host.appIcon.current.logo).renderingMode(.original).resizable()
+                            .scaledToFit().frame(width: 32, height: 32)
                         Text("MemoCard").fontWeight(.semibold)
                         Spacer(minLength: 0)
                     }.padding(.leading, 4).frame(minHeight: SidebarTokens.touchTargetSize).contentShape(Rectangle())

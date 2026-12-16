@@ -1,5 +1,4 @@
 import MemoCardCore
-import PhotosUI
 import SwiftMath
 import SwiftUI
 
@@ -181,11 +180,6 @@ struct IOSBlockEditor<Header: View>: View {
         rows.allObjects.first { $0.window != nil && $0.convert($0.bounds, to: scroll).contains(point) }
     }
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        var view = touch.view
-        while let ancestor = view, ancestor !== scroll {
-            if ancestor is PHLivePhotoView || ancestor.accessibilityIdentifier == "live-photo-player" { return false }
-            view = ancestor.superview
-        }
         guard let row = row(at: touch.location(in: scroll)) else { return false }
         return row.canLift || row.stationaryRelease != nil
     }
@@ -941,7 +935,7 @@ private struct IOSBlockImageRow: View {
     var openingPhoto: IOSNoteOpeningPhoto?
     var awaitingAspectRatio = false
     @State private var page: Int?
-    @State private var deletionID: String?
+    @State private var shareID: String?
 
     var body: some View {
         let photos = previewPhotos ?? self.photos
@@ -959,7 +953,7 @@ private struct IOSBlockImageRow: View {
                               }
                               return neighbor
                           },
-                          deletionID: $deletionID,
+                          shareID: $shareID,
                           initialAspectRatio: initialAspectRatio, openingPhoto: openingPhoto, awaitingAspectRatio: awaitingAspectRatio,
                           onPageChange: { page = $0 }, onPreviewChange: { open in
                               guard let previewChanged else { return }
@@ -973,9 +967,8 @@ private struct IOSBlockImageRow: View {
         .padding(.top, spacing)
         .background {
             if let active {
-                let live = VaultStore.isLivePhotoCover(MarkdownTarget.link(active.target).target)
                 BlockDragArea(reorder: reorder, id: active.blockID, canLift: active.blockID != nil,
-                              stationaryRelease: live ? nil : { deletionID = active.orderID }) { id, after in
+                              stationaryRelease: { shareID = active.orderID }) { id, after in
                     let bound = inlinePhoto ?? (after ? photos.last(where: { $0.blockID != nil }) : photos.first(where: { $0.blockID != nil }))
                     if let target = bound?.blockID ?? active.blockID { move(id, target, after) }
                 }
