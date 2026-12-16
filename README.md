@@ -115,3 +115,13 @@ pnpm --filter @memocard/mcp smoke --connection-file /绝对路径/service-connec
 原生与本机 Web 文件操作在 Swift 中协调执行；独立 Web 使用浏览器目录授权直接写文件，Node 不直接写笔记。菜单栏服务启用 App Sandbox，目录经系统选择器授权；MCP 连接配置为 `0600`，TCP 只绑定 `127.0.0.1`。本机 Web 使用独立 HTTP 服务和授权，不复用 MCP 令牌；MCP 仅开放读取、新建、带版本检查的修改、移入回收站与恢复，不开放永久删除。生产页面 CSP 仅允许本源连接及声明的本地资源；本机 Web 通过同源接口调用宿主，不向第三方数据端点请求。页面禁止 frame 和表单提交，Markdown 原始 HTML 不执行。
 
 笔记文件是事实来源。当前版本对不完整扫描采取保守处理：保留本机草稿，拒绝正式覆盖保存。笔记库备份/恢复尚未实现，请勿将此验证版作为唯一笔记副本。
+
+## 许可证
+
+MemoCard 的原创代码和相关文档采用 [Mozilla Public License 2.0（MPL-2.0）](./LICENSE)。版权归 Divik Wu 所有（2026 年）。
+
+> This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+除非另有说明，MemoCard 的品牌标识、应用图标和原创吉祥物图像不在上述授权范围内。
+
+第三方代码、字体和图形素材沿用各自的许可证，详见[设计资源许可](./design/licenses/)、[Web 资源许可](./apps/ui/public/licenses/)和 [Apple 客户端字体许可](./apps/apple/Resources/NoteFonts/)。
