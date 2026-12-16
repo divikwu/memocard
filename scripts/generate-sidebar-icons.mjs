@@ -13,8 +13,8 @@ const { createElement } = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const { HugeiconsIcon } = require("@hugeicons/react");
 const license = await readFile(join(dirname(require.resolve("@hugeicons/core-free-icons/package.json")), "LICENSE.md"), "utf8");
-function renderGlyph(icon, size = 24) {
-  return renderToStaticMarkup(createElement(HugeiconsIcon, { icon, size, color: "#000000", strokeWidth: 2, absoluteStrokeWidth: true })).replaceAll("currentColor", "#000000");
+function renderGlyph(icon, size = 24, strokeWidth = 2) {
+  return renderToStaticMarkup(createElement(HugeiconsIcon, { icon, size, color: "#000000", strokeWidth, absoluteStrokeWidth: true })).replaceAll("currentColor", "#000000");
 }
 
 export const sidebarSvgs = Object.fromEntries(Object.entries(mobileSidebarIcons).map(([name, icon]) => [name, renderGlyph(icon)]));
@@ -36,6 +36,10 @@ export const editorSvgs = Object.fromEntries(editorIcons.map(name =>
   [`Editor-${name}`, renderGlyph(require(`@hugeicons/core-free-icons/${name}Icon`))]));
 
 const layoutSvgs = {
+  // Double the canvas and stroke together for the system share sheet.
+  "PhotoShare-Delete02": renderGlyph(require("@hugeicons/core-free-icons/Delete02Icon"), 48, 4),
+  "PhotoShare-Download01": renderGlyph(require("@hugeicons/core-free-icons/Download01Icon"), 48, 4),
+  "PhotoShare-Copy01": renderGlyph(require("@hugeicons/core-free-icons/Copy01Icon"), 48, 4),
   "Sidebar-emoji-smile": renderGlyph(require("@hugeicons/core-free-icons/SmileIcon")),
   "Sidebar-emoji-spoon-and-fork": renderGlyph(require("@hugeicons/core-free-icons/SpoonAndForkIcon")),
   "Sidebar-emoji-shapes": renderGlyph(require("@hugeicons/core-free-icons/ShapesIcon")),
@@ -43,6 +47,7 @@ const layoutSvgs = {
   "Capture-tag": renderGlyph(Tag01Icon, 20),
   "Tags-add": renderGlyph(require("@hugeicons/core-free-icons/TagsIcon"), 20),
   "Vault-add": renderGlyph(require("@hugeicons/core-free-icons/Add01Icon")),
+  "Vault-menu": renderGlyph(require("@hugeicons/core-free-icons/Menu09Icon")),
   "Property-sort": renderGlyph(require("@hugeicons/core-free-icons/Sorting05Icon")),
   "Collection-filter": renderGlyph(require("@hugeicons/core-free-icons/FilterHorizontalIcon")),
   "Layout-cards": renderGlyph(require("@hugeicons/core-free-icons/GridViewIcon")),

@@ -3498,9 +3498,7 @@ final class VaultStoreTests: XCTestCase {
     }
 
     func testWebCoversCropTheOrientedCenterAndCacheEachShapeSeparately() async throws {
-        let core = try await store()
-        let binding = UUID()
-        try await core.open(url: vault, create: false, binding: binding)
+        _ = try await store()
         let sRGB = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
         let context = try XCTUnwrap(CGContext(data: nil, width: 1800, height: 900, bitsPerComponent: 8, bytesPerRow: 0,
             space: sRGB, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
@@ -3511,6 +3509,11 @@ final class VaultStoreTests: XCTestCase {
         let image = try XCTUnwrap(context.makeImage())
 
         for orientation in [1, 6] {
+            // NSCache can evict a crop under memory pressure. Exercise the persistent cache as well.
+            let cache = temporary.appendingPathComponent("thumbnails-\(orientation)")
+            let core = try VaultStore(localDataURL: local, cardThumbnailCacheURL: cache)
+            let binding = UUID()
+            try await core.open(url: vault, create: false, binding: binding)
             let path = "assets/crop-\(orientation).jpg"
             let url = vault.appendingPathComponent(path)
             let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
@@ -3548,6 +3551,7 @@ final class VaultStoreTests: XCTestCase {
             let whole = try XCTUnwrap(CGImageSourceCreateImageAtIndex(bodySource, 0, nil))
             XCTAssertEqual(whole.width, 640)
             XCTAssertEqual(whole.height, orientation == 1 ? 320 : 1280)
+            _ = try await persistedThumbnail(in: cache, width: 640)
             let hot = try await core.webCoverDimensions(relativePath: path, crops: requested, expectedBinding: binding)
             XCTAssertEqual(hot["cachedMask"], 1)
             let allowed = try await core.webCoverOriginal(relativePath: path, expectedBinding: binding)

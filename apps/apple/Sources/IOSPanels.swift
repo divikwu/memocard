@@ -360,6 +360,7 @@ extension NativeHost {
             }
         }
         if surface.id == "settings", value != nil || action == "resetAppearance" {
+            if action == "resetAppearance" { run { try await self.appIcon.select(.standard) } }
             appearance.change(action, value)
             render()
             return

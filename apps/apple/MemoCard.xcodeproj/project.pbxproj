@@ -29,6 +29,18 @@
 			"path" = "NativeSettingsPage.swift";
 			"sourceTree" = "<group>";
 		};
+		"D9EA8B4C7C5B05045F9728C2" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "IOSAppIcon.swift";
+			"sourceTree" = "<group>";
+		};
+		"1CAEA1322338A619DF08C40A" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "IOSPortraitMascot.swift";
+			"sourceTree" = "<group>";
+		};
 		"7237694657535BE38E3B5D1C" = {
 			"isa" = "PBXFileReference";
 			"lastKnownFileType" = "sourcecode.swift";
@@ -242,6 +254,8 @@
 				"F7A7E60602A247875A892CF9",
 				"2F490FE0DBAB1962FB51FC75",
 				"CD38FD350B78E2CA3C3D9463",
+				"D9EA8B4C7C5B05045F9728C2",
+				"1CAEA1322338A619DF08C40A",
 				"7237694657535BE38E3B5D1C",
 				"8B3DF89A4B53C61C97A7A854",
 				"1C5815CC0728CC67DDB5843D",
@@ -353,6 +367,365 @@
 			"path" = "../../docs/ui-reference/emoji-data-LICENSE";
 			"sourceTree" = "<group>";
 		};
+		"E1AC1330E7B426CFD7006C36" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-mia-portrait-directions.webp";
+			"sourceTree" = "<group>";
+		};
+		"149531D47494468C5F94CCE1" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-mia-portrait-reactions.webp";
+			"sourceTree" = "<group>";
+		};
+		"161D18C17EF92694DFF63765" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-coco-portrait-directions.webp";
+			"sourceTree" = "<group>";
+		};
+		"F1FBAB4A8652E76BC5E1AEA3" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-coco-portrait-reactions.webp";
+			"sourceTree" = "<group>";
+		};
+		"B18835C05E0527BBC8E48343" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-atuo-portrait-directions.webp";
+			"sourceTree" = "<group>";
+		};
+		"5BAA563758382E3FACC56914" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-atuo-portrait-reactions.webp";
+			"sourceTree" = "<group>";
+		};
+		"4DB51E68617562B39E86334E" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-xiaojing-portrait-directions.webp";
+			"sourceTree" = "<group>";
+		};
+		"47BB80A033396CA4E32980EF" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-xiaojing-portrait-reactions.webp";
+			"sourceTree" = "<group>";
+		};
+		"9D122C3604D6B3C9FD047878" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-qingye-portrait-directions.webp";
+			"sourceTree" = "<group>";
+		};
+		"DD9A64D50E03395AE97F8EDC" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-qingye-portrait-reactions.webp";
+			"sourceTree" = "<group>";
+		};
+		"36C82FA2ADFB7E2BC3E944D8" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-xiaoman-portrait-directions.webp";
+			"sourceTree" = "<group>";
+		};
+		"38CE5D9C8E0510178A859AE0" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-xiaoman-portrait-reactions.webp";
+			"sourceTree" = "<group>";
+		};
+		"BA4DAF1C16113DA052F9DFBE" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-mia-portrait-hands.webp";
+			"sourceTree" = "<group>";
+		};
+		"FA3A0B7248213CEE7FB8DB01" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-mia-portrait-emotions.webp";
+			"sourceTree" = "<group>";
+		};
+		"1A92F3709E4071006414D663" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-coco-portrait-hands.webp";
+			"sourceTree" = "<group>";
+		};
+		"30144FAC81467CF03053EA55" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-coco-portrait-emotions.webp";
+			"sourceTree" = "<group>";
+		};
+		"2EE4494FBED4A8C4CC9EBE82" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-devin-v3-directions.webp";
+			"sourceTree" = "<group>";
+		};
+		"DFE51B507769B1F89DC5C562" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-devin-v3-gaze.webp";
+			"sourceTree" = "<group>";
+		};
+		"B8209B06B3CF2A3ED4AC0E0A" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-devin-v3-half.webp";
+			"sourceTree" = "<group>";
+		};
+		"9034DB4D0CBDCF2F58B3F99A" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-devin-v3-closed.webp";
+			"sourceTree" = "<group>";
+		};
+		"25DEB5D84BD8FA4A1E1728F3" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-devin-v3-camera.webp";
+			"sourceTree" = "<group>";
+		};
+		"FC4C17DECE6E6FF945D88562" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-devin-v3-coffee.webp";
+			"sourceTree" = "<group>";
+		};
+		"4DAC9C945C7AF1836E73551D" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-devin-v3-glasses.webp";
+			"sourceTree" = "<group>";
+		};
+		"634A437C6AFF047A06745225" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-devin-v3-mood.webp";
+			"sourceTree" = "<group>";
+		};
+		"3523571B907CD40572CF2229" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-devin-v3-signs.webp";
+			"sourceTree" = "<group>";
+		};
+		"3A347001B47D91691D3338F7" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-devin-v3-lift.webp";
+			"sourceTree" = "<group>";
+		};
+		"067A7D90C349765ED0E2D032" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-devin-v3-social.webp";
+			"sourceTree" = "<group>";
+		};
+		"74A7D518567C68CEFDCA803C" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-devin-v3-nap.webp";
+			"sourceTree" = "<group>";
+		};
+		"7542AC0408D1FAA80B8F790F" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-coco-portrait-breeze.webp";
+			"sourceTree" = "<group>";
+		};
+		"AF75C8EA92B9482E60787A61" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-zhixing-marks.webp";
+			"sourceTree" = "<group>";
+		};
+		"7AF75D0AE6615C76393B0AE0" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "image.webp";
+			"path" = "memocard-devin-studio-accents.webp";
+			"sourceTree" = "<group>";
+		};
+		"D0ED4CC3FB70489FE51C7E0A" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "text";
+			"path" = "LICENSE.txt";
+			"sourceTree" = "<group>";
+		};
+		"16BD26D05EE0AA4850E95FCB" = {
+			"isa" = "PBXGroup";
+			"path" = "../ui/mascot-fixtures";
+			"sourceTree" = "<group>";
+			"children" = (
+				"E1AC1330E7B426CFD7006C36",
+				"149531D47494468C5F94CCE1",
+				"161D18C17EF92694DFF63765",
+				"F1FBAB4A8652E76BC5E1AEA3",
+				"B18835C05E0527BBC8E48343",
+				"5BAA563758382E3FACC56914",
+				"4DB51E68617562B39E86334E",
+				"47BB80A033396CA4E32980EF",
+				"9D122C3604D6B3C9FD047878",
+				"DD9A64D50E03395AE97F8EDC",
+				"36C82FA2ADFB7E2BC3E944D8",
+				"38CE5D9C8E0510178A859AE0",
+				"BA4DAF1C16113DA052F9DFBE",
+				"FA3A0B7248213CEE7FB8DB01",
+				"1A92F3709E4071006414D663",
+				"30144FAC81467CF03053EA55",
+				"2EE4494FBED4A8C4CC9EBE82",
+				"DFE51B507769B1F89DC5C562",
+				"B8209B06B3CF2A3ED4AC0E0A",
+				"9034DB4D0CBDCF2F58B3F99A",
+				"25DEB5D84BD8FA4A1E1728F3",
+				"FC4C17DECE6E6FF945D88562",
+				"4DAC9C945C7AF1836E73551D",
+				"634A437C6AFF047A06745225",
+				"3523571B907CD40572CF2229",
+				"3A347001B47D91691D3338F7",
+				"067A7D90C349765ED0E2D032",
+				"74A7D518567C68CEFDCA803C",
+				"7542AC0408D1FAA80B8F790F",
+				"AF75C8EA92B9482E60787A61",
+				"7AF75D0AE6615C76393B0AE0",
+				"D0ED4CC3FB70489FE51C7E0A",
+			);
+		};
+		"55890D98E8D6D2D2049F4A59" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "E1AC1330E7B426CFD7006C36";
+		};
+		"4189B275872F63BB9518DF56" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "149531D47494468C5F94CCE1";
+		};
+		"22FF4CD0E0B5718AA73BDCEB" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "161D18C17EF92694DFF63765";
+		};
+		"FC1617BB57D195FC6A01638D" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F1FBAB4A8652E76BC5E1AEA3";
+		};
+		"A7ADAAF4825438555AC14343" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "B18835C05E0527BBC8E48343";
+		};
+		"EB6F4214CB8465DC19192E19" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "5BAA563758382E3FACC56914";
+		};
+		"3E815669A59E428753AF3BBD" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "4DB51E68617562B39E86334E";
+		};
+		"3B343C4CB5716A58003F181D" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "47BB80A033396CA4E32980EF";
+		};
+		"33164E15AE96AEE0B58D5AF0" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "9D122C3604D6B3C9FD047878";
+		};
+		"6ABD2C22F16B43720D57CAC2" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "DD9A64D50E03395AE97F8EDC";
+		};
+		"C1498E3B27913478CBD8ADB2" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "36C82FA2ADFB7E2BC3E944D8";
+		};
+		"CE7B98C6861FEA8FFC9CB9FC" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "38CE5D9C8E0510178A859AE0";
+		};
+		"1E22615A3B188B4F252D1AE7" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "BA4DAF1C16113DA052F9DFBE";
+		};
+		"0EF83CE50F76D1CCE8D91646" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "FA3A0B7248213CEE7FB8DB01";
+		};
+		"4D1BBA4783EA7F69FD4C738B" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "1A92F3709E4071006414D663";
+		};
+		"560CAACC3BEF533B0C46E9EE" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "30144FAC81467CF03053EA55";
+		};
+		"4B8822FE2A1D00286171E2AD" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "2EE4494FBED4A8C4CC9EBE82";
+		};
+		"5B6DC0954BC4CE4B78F5C39E" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "DFE51B507769B1F89DC5C562";
+		};
+		"94BE2966B471D25716F69A62" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "B8209B06B3CF2A3ED4AC0E0A";
+		};
+		"442A83D273CC4213F446CE57" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "9034DB4D0CBDCF2F58B3F99A";
+		};
+		"1C30315A4285DC5F08DEDDBE" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "25DEB5D84BD8FA4A1E1728F3";
+		};
+		"F314D550C5F9A4ACB078BC57" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "FC4C17DECE6E6FF945D88562";
+		};
+		"380DE3D6223300FAFBFB794A" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "4DAC9C945C7AF1836E73551D";
+		};
+		"0B0930D1B0FEB567724E90C7" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "634A437C6AFF047A06745225";
+		};
+		"DF3CA050CE6F05D8D2B5B56E" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "3523571B907CD40572CF2229";
+		};
+		"D0EE4380670B3FAAA7929A1E" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "3A347001B47D91691D3338F7";
+		};
+		"2ACD99724A705689AD37DE0C" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "067A7D90C349765ED0E2D032";
+		};
+		"B2091D1AEEBC7A7CC350F53B" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "74A7D518567C68CEFDCA803C";
+		};
+		"080167191B4CC2D13890A17C" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "7542AC0408D1FAA80B8F790F";
+		};
+		"102B40A11F177D3863C25C46" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "AF75C8EA92B9482E60787A61";
+		};
+		"4894F6FE5CC957B31E6B7536" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "7AF75D0AE6615C76393B0AE0";
+		};
+		"DA629390A6888F32753BC275" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "D0ED4CC3FB70489FE51C7E0A";
+		};
 		"BD12731D7BC9B843D8523E65" = {
 			"isa" = "PBXFileReference";
 			"lastKnownFileType" = "folder.assetcatalog";
@@ -404,6 +777,14 @@
 		"9E56A039211D87915CF8B67C" = {
 			"isa" = "PBXBuildFile";
 			"fileRef" = "CD38FD350B78E2CA3C3D9463";
+		};
+		"E159FAEB708C5DA71EB45E42" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "D9EA8B4C7C5B05045F9728C2";
+		};
+		"D40B730C56C632671AAF2B88" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "1CAEA1322338A619DF08C40A";
 		};
 		"A7CD67DB968ED923849B6064" = {
 			"isa" = "PBXBuildFile";
@@ -568,6 +949,8 @@
 				"4393241B046FE66C648A16CE",
 				"CE70ABA6EF0437C1C73798BE",
 				"9E56A039211D87915CF8B67C",
+				"E159FAEB708C5DA71EB45E42",
+				"D40B730C56C632671AAF2B88",
 				"A7CD67DB968ED923849B6064",
 				"BF1BE58C18090302B4995EA6",
 				"B0506C2DA336890D4DDA323F",
@@ -637,6 +1020,38 @@
 				"243DE09FDD89A225B9B87F52",
 				"DE4AE12CAA9DCA4D4EA63632",
 				"6A83D738825C061E3DAFF890",
+				"55890D98E8D6D2D2049F4A59",
+				"4189B275872F63BB9518DF56",
+				"22FF4CD0E0B5718AA73BDCEB",
+				"FC1617BB57D195FC6A01638D",
+				"A7ADAAF4825438555AC14343",
+				"EB6F4214CB8465DC19192E19",
+				"3E815669A59E428753AF3BBD",
+				"3B343C4CB5716A58003F181D",
+				"33164E15AE96AEE0B58D5AF0",
+				"6ABD2C22F16B43720D57CAC2",
+				"C1498E3B27913478CBD8ADB2",
+				"CE7B98C6861FEA8FFC9CB9FC",
+				"1E22615A3B188B4F252D1AE7",
+				"0EF83CE50F76D1CCE8D91646",
+				"4D1BBA4783EA7F69FD4C738B",
+				"560CAACC3BEF533B0C46E9EE",
+				"4B8822FE2A1D00286171E2AD",
+				"5B6DC0954BC4CE4B78F5C39E",
+				"94BE2966B471D25716F69A62",
+				"442A83D273CC4213F446CE57",
+				"1C30315A4285DC5F08DEDDBE",
+				"F314D550C5F9A4ACB078BC57",
+				"380DE3D6223300FAFBFB794A",
+				"0B0930D1B0FEB567724E90C7",
+				"DF3CA050CE6F05D8D2B5B56E",
+				"D0EE4380670B3FAAA7929A1E",
+				"2ACD99724A705689AD37DE0C",
+				"B2091D1AEEBC7A7CC350F53B",
+				"080167191B4CC2D13890A17C",
+				"102B40A11F177D3863C25C46",
+				"4894F6FE5CC957B31E6B7536",
+				"DA629390A6888F32753BC275",
 			);
 			"runOnlyForDeploymentPostprocessing" = "0";
 		};
@@ -668,6 +1083,15 @@
 				);
 				"SWIFT_EMIT_LOC_STRINGS" = "YES";
 				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
+				"ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES" = (
+					"Devin",
+					"Mia",
+					"Coco",
+					"Max",
+					"Kiki",
+					"Kai",
+					"Momo",
+				);
 				"TARGETED_DEVICE_FAMILY" = "1,2";
 				"SUPPORTS_MACCATALYST" = "NO";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation" = "YES";
@@ -701,6 +1125,15 @@
 				);
 				"SWIFT_EMIT_LOC_STRINGS" = "YES";
 				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
+				"ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES" = (
+					"Devin",
+					"Mia",
+					"Coco",
+					"Max",
+					"Kiki",
+					"Kai",
+					"Momo",
+				);
 				"TARGETED_DEVICE_FAMILY" = "1,2";
 				"SUPPORTS_MACCATALYST" = "NO";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation" = "YES";
@@ -1061,6 +1494,7 @@
 				"F8BCDD320F23ACA2587A50A8",
 				"1467769677D4B212335C8A14",
 				"85B4BBF1FD52157DD6E64522",
+				"16BD26D05EE0AA4850E95FCB",
 				"4EDC8BFAFC6BD936B849F38C",
 			);
 		};

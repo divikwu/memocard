@@ -71,6 +71,11 @@ enum IOSLivePhotoImport {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var isCurrentPhotoPage = true
+    @Entry var livePhotoPlaybackAllowed = true
+}
+
 struct IOSLivePhotoPlayback: View {
     let vault: IOSVault
     let target, source: String
@@ -84,6 +89,7 @@ struct IOSLivePhotoPlayback: View {
     @State private var failed = false
     @State private var attempt = 0
     @State private var zoomed = false
+    @State private var inViewport = false
 
     private var photoBounds: some View {
         Color.clear.aspectRatio(preview.size, contentMode: .fit)
@@ -91,12 +97,17 @@ struct IOSLivePhotoPlayback: View {
     }
 
     var body: some View {
-        NativeLivePhoto(resources: failed ? [] : resources, preview: preview, fill: fill, open: open, onDisplayPhoto: onDisplayPhoto) { scale in
+        NativeLivePhoto(resources: failed ? [] : resources, preview: preview, fill: fill, inViewport: inViewport,
+                        open: open, onDisplayPhoto: onDisplayPhoto) { scale in
             if zoomed != (scale > 1) { zoomed = scale > 1 }
         } failure: {
             failed = true
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: Bool.self) { geometry in
+            guard fill, let viewport = geometry.bounds(of: .scrollView(axis: .vertical)) else { return true }
+            return viewport.intersects(CGRect(origin: .zero, size: geometry.size))
+        } action: { inViewport = $0 }
         .overlay {
             photoBounds.allowsHitTesting(false).overlay(alignment: .topLeading) {
                 if failed {
@@ -130,6 +141,9 @@ private struct NativeLivePhoto: UIViewRepresentable {
     let resources: [URL]
     let preview: UIImage
     let fill: Bool
+    let inViewport: Bool
+    @Environment(\.isCurrentPhotoPage) private var isCurrent
+    @Environment(\.livePhotoPlaybackAllowed) private var playbackAllowed
     let open: (() -> Void)?
     let onDisplayPhoto: ((UIImageView) -> Void)?
     let zoomScaleChanged: (CGFloat) -> Void
@@ -161,19 +175,16 @@ private struct NativeLivePhoto: UIViewRepresentable {
         photo.isAccessibilityElement = true
         photo.accessibilityIdentifier = "live-photo-player"
         photo.accessibilityLabel = "实况照片"
-        photo.accessibilityHint = "长按播放，双指缩放"
+        photo.accessibilityHint = "长按打开图片操作，双指缩放"
         photo.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "播放实况") { [weak view] _ in
             guard let view, view.livePhoto != nil else { return false }
             view.startPlayback(with: .full)
             return true
         }]
         view.playbackGestureRecognizer.isEnabled = false
-        let hold = UILongPressGestureRecognizer(target: coordinator, action: #selector(Coordinator.held(_:)))
-        hold.minimumPressDuration = 0.35
-        photo.addGestureRecognizer(hold)
+        view.isMuted = true
         if fill {
             let tap = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.tapped))
-            tap.require(toFail: hold)
             photo.addGestureRecognizer(tap)
         }
         return container
@@ -190,7 +201,14 @@ private struct NativeLivePhoto: UIViewRepresentable {
         onDisplayPhoto?(photo)
         view.contentMode = fill ? .scaleAspectFill : .scaleAspectFit
         coordinator.open = open
-        guard coordinator.resources != resources else { return }
+        // The detail pager follows full-screen swipes. Returning to it isn't another page visit.
+        if !isCurrent { coordinator.played = false }
+        else if fill && !playbackAllowed { coordinator.played = true }
+        coordinator.active = isCurrent && playbackAllowed && inViewport
+        guard coordinator.resources != resources else {
+            coordinator.playIfNeeded()
+            return
+        }
         coordinator.cancel()
         view.livePhoto = nil
         view.isHidden = true
@@ -200,11 +218,13 @@ private struct NativeLivePhoto: UIViewRepresentable {
         coordinator.request = PHLivePhoto.request(withResourceFileURLs: resources, placeholderImage: preview,
             targetSize: .zero, contentMode: fill ? .aspectFill : .aspectFit) { [weak photo, weak view] livePhoto, info in
                 guard coordinator.resources == resources, info[PHLivePhotoInfoCancelledKey] as? Bool != true else { return }
+                guard info[PHLivePhotoInfoIsDegradedKey] as? Bool != true else { return }
                 if let livePhoto {
                     view?.livePhoto = livePhoto
                     view?.isHidden = false
-                    if info[PHLivePhotoInfoIsDegradedKey] as? Bool != true { photo?.accessibilityValue = "可播放" }
-                } else if info[PHLivePhotoInfoIsDegradedKey] as? Bool != true { failure() }
+                    photo?.accessibilityValue = "可播放"
+                    coordinator.playIfNeeded()
+                } else { failure() }
             }
     }
 
@@ -219,13 +239,15 @@ private struct NativeLivePhoto: UIViewRepresentable {
         var resources: [URL] = []
         var request = PHLivePhotoRequestIDInvalid
         var open: (() -> Void)?
+        var played = false
+        var active = false {
+            didSet { if oldValue && !active { player.stopPlayback() } }
+        }
         @objc func tapped() { open?() }
-        @objc func held(_ gesture: UILongPressGestureRecognizer) {
-            switch gesture.state {
-            case .began: player.startPlayback(with: .full)
-            case .ended, .cancelled: player.stopPlayback()
-            default: break
-            }
+        func playIfNeeded() {
+            guard active, !played, player.livePhoto != nil else { return }
+            played = true
+            player.startPlayback(with: .full)
         }
         func cancel() {
             resources = []

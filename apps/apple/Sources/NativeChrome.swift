@@ -367,7 +367,7 @@ private struct NativeMainChrome: View {
                     .accessibilityHidden(settingsState.surface != nil)
                     .allowsHitTesting(settingsState.surface == nil)
                 if let settings = settingsState.surface {
-                    NativeSettingsPage(surface: settings) { action, value in
+                    NativeSettingsPage(surface: settings, appIcon: host.appIcon) { action, value in
                         host.nativeAction(settings, action, value: value)
                     }
                 }
@@ -386,9 +386,9 @@ private struct NativeMainChrome: View {
                                         action(item, in: chrome)
                                     }
                                 } label: {
-                                    Image("MemoCardLogo").renderingMode(.original).resizable()
-                                        .scaledToFit().frame(width: 32, height: 32).clipShape(Circle())
+                                    Image("Vault-menu")
                                 }
+                                .tint(host.appearance.primaryIcon)
                                 .menuOrder(.fixed)
                                 .accessibilityLabel("笔记库菜单")
                             }

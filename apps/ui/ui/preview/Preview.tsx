@@ -9,6 +9,7 @@ import InboxIcon from "@hugeicons/core-free-icons/InboxIcon";
 import Image02Icon from "@hugeicons/core-free-icons/Image02Icon";
 import RefreshIcon from "@hugeicons/core-free-icons/RefreshIcon";
 import RoboticIcon from "@hugeicons/core-free-icons/RoboticIcon";
+import { mascots } from "../../mascot-fixtures/catalog";
 import { scenarios } from "./scenarios";
 import { Badge } from "../components/badge";
 import { Button } from "../components/button";
@@ -100,8 +101,8 @@ function Preview() {
               <CardFooter className="mt-auto justify-between border-t text-sm font-medium"><span>开始验收</span><HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} aria-hidden="true" className="size-4" /></CardFooter>
             </Card>
           </a>)}
-          <a href={`/mascots.html?theme=${theme}`} aria-label="吉祥物，13 个角色" className="ui-preview-category-link ui-card-hover-shadow ui-card-hover-scale">
-            <Card size="sm" className="h-full gap-4 shadow-none"><CardHeader><div className="flex min-w-0 items-center gap-3"><span className="ui-preview-category-icon"><HugeiconsIcon icon={RoboticIcon} strokeWidth={2} aria-hidden="true" /></span><h2 className="text-balance text-base font-medium">吉祥物</h2><Badge variant="secondary" className="ml-auto tabular-nums">13 个角色</Badge></div></CardHeader><CardContent><CardDescription className="text-pretty leading-relaxed">预览 MemoCard 与机器人角色的鼠标跟随和点击反应。</CardDescription></CardContent><CardFooter className="mt-auto justify-between border-t text-sm font-medium"><span>打开预览</span><HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} aria-hidden="true" className="size-4" /></CardFooter></Card>
+          <a href={`/mascots.html?theme=${theme}`} aria-label={`吉祥物，${mascots.length} 个角色`} className="ui-preview-category-link ui-card-hover-shadow ui-card-hover-scale">
+            <Card size="sm" className="h-full gap-4 shadow-none"><CardHeader><div className="flex min-w-0 items-center gap-3"><span className="ui-preview-category-icon"><HugeiconsIcon icon={RoboticIcon} strokeWidth={2} aria-hidden="true" /></span><h2 className="text-balance text-base font-medium">吉祥物</h2><Badge variant="secondary" className="ml-auto tabular-nums">{mascots.length} 个角色</Badge></div></CardHeader><CardContent><CardDescription className="text-pretty leading-relaxed">预览各个角色的鼠标跟随和点击反应。</CardDescription></CardContent><CardFooter className="mt-auto justify-between border-t text-sm font-medium"><span>打开预览</span><HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} aria-hidden="true" className="size-4" /></CardFooter></Card>
           </a>
           <a href={`/illustrations.html?theme=${theme}`} aria-label="空状态插画" className="ui-preview-category-link ui-card-hover-shadow ui-card-hover-scale">
             <Card size="sm" className="h-full gap-4 shadow-none">

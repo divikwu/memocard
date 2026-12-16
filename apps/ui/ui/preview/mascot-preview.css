@@ -8,6 +8,166 @@
   .mascot-preview-content { gap: calc(var(--spacing-1) * 8); }
 }
 
+.zhixing-gesture {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-size: 300% 300%;
+  background-repeat: no-repeat;
+  opacity: 0;
+}
+
+.zhixing-mark > [data-emote] {
+  position: absolute;
+  background-size: 300% 300%;
+  background-repeat: no-repeat;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .zhixing-mark {
+    position: absolute;
+    inset: 0;
+    transition: opacity 65ms ease-out;
+  }
+
+  .zhixing-mark[data-fading] { opacity: 0; }
+
+  .zhixing-mark > [data-emote] {
+    transform-origin: 50% 85%;
+    animation: zhixing-pop 340ms ease-out both;
+  }
+
+  .zhixing-mark > [data-emote="rays"] { transform-origin: 25% 80%; }
+
+  .zhixing-mark > :is([data-emote="glint"], [data-emote="flash"]) {
+    transform-origin: center;
+    animation: zhixing-flash 410ms ease-out both;
+  }
+
+  .zhixing-mark > :is([data-emote="hearts"], [data-emote="sleep"], [data-emote="notes"]) {
+    animation: zhixing-float 600ms ease-out both;
+  }
+
+  .zhixing-mark > [data-emote="hearts"] { animation-duration: 820ms; }
+  .zhixing-mark > [data-emote="sleep"] { animation-duration: 1.1s; }
+
+  :is(.devin-portrait, .mia-portrait, .coco-portrait) .zhixing-mark {
+    animation-name: devin-mark;
+    animation-fill-mode: both;
+  }
+}
+
+.mia-portrait [data-emote="flash"] { translate: 6px -8px; }
+.coco-portrait [data-emote="flash"] { translate: 2px -10px; }
+[data-mascot="memocard-devin-v3-portrait"] [data-emote="flash"] { translate: 6px 1px; }
+[data-mascot="memocard-devin-v3-portrait"] [data-emote="glint"] { translate: -51px 3px; }
+[data-mascot="memocard-devin-v2-portrait"] [data-emote="flash"] { translate: 9px 3px; }
+[data-mascot="memocard-devin-v2-portrait"] [data-emote="glint"] { translate: -50px 2px; }
+[data-mascot="memocard-devin-v2"] [data-emote="flash"] { translate: 5px -5px; }
+
+@keyframes devin-mark {
+  0%, 100% { opacity: 0; }
+  15%, 78% { opacity: 1; }
+}
+
+@keyframes zhixing-pop {
+  from { transform: scale(.45) rotate(-12deg); opacity: 0; }
+  45% { transform: scale(1.12) rotate(4deg); opacity: 1; }
+  75% { transform: scale(.96) rotate(-1deg); }
+  to { transform: none; }
+}
+
+@keyframes zhixing-flash {
+  from { transform: scale(.25) rotate(-24deg); opacity: 0; }
+  28% { transform: scale(1.12); opacity: 1; }
+  60% { transform: scale(.9) rotate(8deg); opacity: 1; }
+  to { transform: scale(.45) rotate(18deg); opacity: 0; }
+}
+
+@keyframes zhixing-float {
+  from { transform: translateY(6px) scale(.5); opacity: 0; }
+  26% { transform: scale(1.04) rotate(-4deg); opacity: 1; }
+  80% { transform: translateY(-4px) rotate(3deg); opacity: 1; }
+  to { transform: translateY(-7px) rotate(4deg); opacity: 0; }
+}
+
+/* Keep the native portrait visible under the eyelid overlay. */
+[data-gesture="click"]:not([data-gaze]),
+[data-mascot^="memocard-devin-v2"][data-gesture="idle"],
+[data-mascot="memocard-zhixing-portrait"][data-gesture="idle"],
+[data-gesture="idle"]:has(> button > span > span:first-child[style*="50% 50%"]) {
+  &:not([data-lowering]) > button > span { opacity: 0; }
+  > .zhixing-gesture { opacity: 1; }
+}
+
+/* These sprites act out the click without page-mascot's extra squash. */
+[data-mascot="memocard-yubai-portrait"] > button > span,
+[data-mascot="memocard-yubai"] > button > span,
+[data-mascot="memocard-jianwei-breeze-portrait"] > button > span,
+[data-mascot="memocard-jianwei-breeze"] > button > span,
+[data-mascot="memocard-atuo-portrait"] > button > span,
+[data-mascot="memocard-xiaojing-portrait"] > button > span,
+[data-mascot="memocard-atuo"] > button > span,
+[data-mascot="memocard-xiaojing"] > button > span,
+[data-mascot="memocard-qingye-portrait"] > button > span,
+[data-mascot="memocard-xiaoman-portrait"] > button > span,
+[data-mascot="memocard-qingye"] > button > span,
+[data-mascot="memocard-xiaoman"] > button > span,
+[data-mascot="memocard-typewriter"] > button > span {
+  transform: none !important;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Only swap the two layers while the front view is idle. */
+  :is([data-mascot="memocard-yubai-portrait"], [data-mascot="memocard-yubai"],
+      [data-mascot="memocard-zhixing"], :is(.devin-portrait, .mia-portrait, .coco-portrait):not([data-gesture]))
+    > button > span > span:first-child[style*="50% 50%"][style*="opacity: 1"] {
+    animation: yubai-rest 5s step-end infinite;
+
+    & + span {
+      animation: yubai-blink 5s step-end infinite;
+    }
+  }
+
+  /* Let the rendered lids blink inside the original glasses without swapping the smile or hair. */
+  [data-mascot="memocard-zhixing-portrait"]:not(.devin-portrait, [data-gesture])
+    > button > span > span:first-child[style*="50% 50%"][style*="opacity: 1"] + span {
+    mask-image: var(--devin-eyes);
+    animation: yubai-blink 5s step-end infinite;
+  }
+
+  /* page-mascot holds the top-middle reaction for 440ms after the 120ms lead-in. */
+  [data-mascot="memocard-yubai-portrait"] > button > span > span:last-child[style*="50% 0%"] {
+    animation: yubai-wink 400ms step-end both;
+  }
+  [data-mascot="memocard-yubai"] > button > span > span:last-child[style*="50% 0%"] {
+    animation: yubai-camera 400ms step-end both;
+  }
+}
+
+@keyframes yubai-rest {
+  0%, 100% { opacity: 1; }
+  96% { opacity: 0; }
+}
+
+@keyframes yubai-blink {
+  0%, 100% { opacity: 0; }
+  96%, 99% { opacity: 1; background-position: 0% 50%; }
+  97% { opacity: 1; background-position: 50% 50%; }
+}
+
+@keyframes yubai-wink {
+  0% { background-position: 50% 0%; }
+  40% { background-position: 0% 0%; }
+  60%, 100% { background-position: 100% 50%; }
+}
+
+@keyframes yubai-camera {
+  0%, 70% { background-position: 0% 100%; }
+  20% { background-position: 50% 0%; }
+  88%, 100% { background-position: 0% 0%; }
+}
+
 /* Preserve the two existing faded artwork variants, including their edge softening. */
 [data-mascot-fade] {
   mask-image: linear-gradient(to bottom, black 76%, transparent 93%);
@@ -19,4 +179,62 @@
   -webkit-backdrop-filter: blur(2.5px);
   mask-image: linear-gradient(to bottom, transparent 76%, black 93%);
   -webkit-mask-image: linear-gradient(to bottom, transparent 76%, black 93%);
+}
+
+/* Keep the approved collar under the moving jaw, including the half-turn. */
+[data-mascot="memocard-zhixing-portrait"]:not(.devin-portrait) {
+  > button > span > span:first-child, > .zhixing-gesture {
+    --devin-head: linear-gradient(black 61%, transparent 62.5%),
+      radial-gradient(ellipse 11% 10% at var(--chin, 50%) 56%, black 80%, transparent);
+    &[style*="position: 0% 100%"] { --chin: 44%; }
+    &[style*="position: 100% 100%"] { --chin: 56%; }
+  }
+  --devin-eyes: radial-gradient(ellipse 6% 3.7% at 42% 40%, black 72%, transparent),
+    radial-gradient(ellipse 6% 3.7% at 57% 40%, black 72%, transparent);
+
+  > button > span::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: url("../../mascot-fixtures/memocard-zhixing-portrait-directions.webp") center / 300% 300%;
+    mask-image: linear-gradient(transparent 59.5%, black 61%);
+  }
+
+  > button > span > span:first-child { mask-image: var(--devin-head); }
+
+  &[data-gaze] {
+    > button > span > span:first-child { background-position: center !important; }
+    > .zhixing-gesture { opacity: 1; mask-image: var(--devin-eyes); }
+  }
+
+  &[data-gaze="turn"] {
+    > button > span > span:first-child { opacity: 0 !important; }
+    > .zhixing-gesture { mask-image: var(--devin-head); }
+  }
+
+  /* The last prop frame leaves both lenses clear for live gaze. */
+  &[data-lowering] > button { z-index: 1; }
+  &[data-lowering] > button > span {
+    mask-image: var(--devin-eyes);
+
+    > span:first-child {
+      background-image: url("../../mascot-fixtures/memocard-zhixing-portrait-gaze.webp") !important;
+    }
+  }
+
+  .zhixing-mark > [data-emote="flash"] { animation-duration: 315ms; }
+  .zhixing-mark > [data-emote="notes"] { animation-duration: 500ms; }
+}
+
+[data-mascot="memocard-devin-v3-body"] {
+  & [data-emote="flash"] { translate: 8px 6px; }
+  & [data-emote="glint"] { translate: 0 -32px; }
+  & [data-motion="social"] [data-emote="glint"] { translate: 25px -30px; }
+  & [data-motion="signs"] [data-emote="hearts"] { translate: -8px 12px; }
+  & [data-motion="stretch"] [data-emote="breathe"] { translate: -8px -16px; }
+  & [data-motion="depart"] [data-emote="speed"] { translate: 8px 16px; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    & .zhixing-mark { animation-name: devin-mark; animation-fill-mode: both; }
+  }
 }

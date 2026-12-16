@@ -20,13 +20,19 @@ test("exports navigation, tag, settings and editor icons with vector template me
     const expected = [
       ...sidebar.map(name => `Sidebar-${name}`),
       ...Object.keys(settingsSvgs), ...Object.keys(editorSvgs),
+      "PhotoShare-Delete02", "PhotoShare-Download01", "PhotoShare-Copy01",
       "Sidebar-emoji-smile", "Sidebar-emoji-spoon-and-fork", "Sidebar-emoji-shapes",
-      "Sidebar-tag-01", "Capture-tag", "Tags-add", "Vault-add", "Layout-cards", "Layout-list", "Collection-filter", "Property-sort",
+      "Sidebar-tag-01", "Capture-tag", "Tags-add", "Vault-add", "Vault-menu", "Layout-cards", "Layout-list", "Collection-filter", "Property-sort",
     ];
     assert.deepEqual(names.sort(), expected.map(name => `${name}.imageset`).sort());
     for (const name of names) {
       const path = join(directory, assets, name);
-      assert.match(await readFile(join(path, "icon.svg"), "utf8"), /<svg[^>]*viewBox="0 0 24 24"/);
+      const svg = await readFile(join(path, "icon.svg"), "utf8");
+      assert.match(svg, /<svg[^>]*viewBox="0 0 24 24"/);
+      if (name.startsWith("PhotoShare-")) {
+        assert.match(svg, /width="48" height="48"/);
+        assert.match(svg, /<path[^>]*stroke-width="2"/);
+      }
       assert.deepEqual(JSON.parse(await readFile(join(path, "Contents.json"), "utf8")), {
         images: [{ filename: "icon.svg", idiom: "universal" }],
         info: { author: "xcode", version: 1 },

@@ -1,5 +1,6 @@
 import AVFoundation
 import MemoCardCore
+import Photos
 import SwiftUI
 import UIKit
 
@@ -163,7 +164,13 @@ struct IOSLibraryView: View {
 
     private func homeHeader(showsSegments: Bool, spacing: CGFloat) -> some View {
         VStack(spacing: spacing) {
-            IOSHomeMascot()
+            if host.appIcon.current == .standard {
+                IOSHomeMascot()
+            } else {
+                IOSPortraitMascot(icon: host.appIcon.current)
+                    .frame(width: IOSHomeMascot.height, height: IOSHomeMascot.height)
+                    .id(host.appIcon.current)
+            }
             if showsSegments {
                 IOSSegments(
                     titles: ["最近更新", "已固定"],
@@ -339,6 +346,7 @@ private struct IOSHomeMascot: View {
         }
         .buttonStyle(MascotButtonStyle())
         .accessibilityLabel("MemoCard 吉祥物").accessibilityIdentifier("home-mascot")
+        .accessibilityValue(IOSAppIcon.standard.title)
     }
 
     private func pose(at elapsed: Double) -> String {
@@ -981,7 +989,11 @@ struct IOSNoteImages: View {
     var inlinePhotoID: String?
     var reorderPhotos: (([String], [String]) async throws -> Void)?
     var deletePhoto: ((String) async throws -> String?)?
-    @Binding var deletionID: String?
+    @Binding var shareID: String?
+    @State private var sharedPhoto: SharedPhoto?
+    @State private var shareError: String?
+    @State private var saveError: String?
+    @State private var deletionID: String?
     @State private var confirmedDeletionID: String?
     @State private var deletionError: String?
     var initialAspectRatio: CGFloat?
@@ -1023,6 +1035,7 @@ struct IOSNoteImages: View {
                 }
             }
             .opacity(expanded && previewVisible ? 0 : 1)
+            .environment(\.livePhotoPlaybackAllowed, !expanded)
             .background(Color(uiColor: IOSSemanticColors.fillSubtle))
             .detailPhotoTransition(openingPhoto == nil ? nil : photoRoute, corners: host.appearance.corners)
             .frame(maxWidth: .infinity)
@@ -1061,11 +1074,47 @@ struct IOSNoteImages: View {
                     .transaction(value: expanded) { $0.disablesAnimations = true }
                 }
             }
-        deletionSheet(detail, fullScreen: false)
+        photoActions(detail, fullScreen: false)
+            .onChange(of: expanded) { shareID = nil }
+            .onChange(of: pageIDs.indices.contains(page) ? pageIDs[page] : nil) { shareID = nil }
+            .task(id: shareID) {
+                guard let id = shareID, let index = pageIDs.firstIndex(of: id), let vault = host.vault else { return }
+                let link = MarkdownTarget.link(images[index])
+                do {
+                    let photo = try await SharedPhoto.load(id: id, link: link, path: path, vault: vault)
+                    guard !Task.isCancelled, host.vault === vault, shareID == id else { return }
+                    // Missing attachments can still be removed from the note.
+                    if let photo { sharedPhoto = photo }
+                    else { deletionID = id }
+                } catch {
+                    guard !Task.isCancelled, host.vault === vault, shareID == id else { return }
+                    shareError = error.localizedDescription
+                }
+                shareID = nil
+            }
     }
 
-    private func deletionSheet<V: View>(_ view: V, fullScreen: Bool) -> some View {
-        view.sheet(isPresented: Binding(
+    private func photoActions<V: View>(_ view: V, fullScreen: Bool) -> some View {
+        view.background {
+            PhotoSharePresenter(photo: expanded == fullScreen ? sharedPhoto : nil) { photo, action in
+                sharedPhoto = nil
+                switch action {
+                case .delete: deletionID = photo.id
+                case .save: savePhoto(photo.data)
+                case .copy: UIPasteboard.general.setData(photo.data, forPasteboardType: photo.type)
+                case nil: break
+                }
+            }
+        }
+        .alert("未能读取图片", isPresented: Binding(get: { expanded == fullScreen && shareError != nil },
+                                               set: { if !$0 { shareError = nil } })) {
+            Button("好") {}
+        } message: { Text(shareError ?? "") }
+        .alert("未能保存图片", isPresented: Binding(get: { expanded == fullScreen && saveError != nil },
+                                               set: { if !$0 { saveError = nil } })) {
+            Button("好") {}
+        } message: { Text(saveError ?? "") }
+        .sheet(isPresented: Binding(
             get: { expanded == fullScreen && deletionID != nil },
             set: { if !$0 && expanded == fullScreen { deletionID = nil } }
         ), onDismiss: {
@@ -1086,6 +1135,20 @@ struct IOSNoteImages: View {
         } message: { Text(deletionError ?? "") }
     }
 
+    private func savePhoto(_ data: Data) {
+        Task {
+            guard await PHPhotoLibrary.requestAuthorization(for: .addOnly) == .authorized else {
+                saveError = "请在系统设置中允许记忆卡添加照片。"
+                return
+            }
+            do {
+                try await PHPhotoLibrary.shared().performChanges {
+                    PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil)
+                }
+            } catch { saveError = error.localizedDescription }
+        }
+    }
+
     private func remove(_ id: String) {
         guard let deletePhoto else { return }
         Task {
@@ -1098,20 +1161,17 @@ struct IOSNoteImages: View {
     }
 
     private func fullScreenPreview(sourceFrame: CGRect) -> some View {
-        let live = images.indices.contains(page) && VaultStore.isLivePhotoCover(MarkdownTarget.link(images[page]).target)
+        let openActions: (() -> Void)? = deletePhoto == nil ? nil : {
+            guard pageIDs.indices.contains(page) else { return }
+            shareID = pageIDs[page]
+        }
         let preview = IOSFullScreenImagePreview(pageCountText: images.count > 1 ? pageCountText : "",
                                   caption: captions.indices.contains(page) ? captions[page] : nil,
                                   sourceFrame: sourceFrame, sourceRadius: host.appearance.corners.compact,
                                   thumbnail: images.indices.contains(page) ? inlinePhotos.object(forKey: images[page] as NSString)?.image : nil,
                                   currentPhoto: { pageIDs.indices.contains(page) ? fullScreenPhotos.object(forKey: pageIDs[page] as NSString) : nil },
                                   sort: images.count > 1 && reorderPhotos != nil ? startSorting : nil,
-                                  openLivePhotoActions: live && deletePhoto != nil ? {
-                                      if pageIDs.indices.contains(page) { deletionID = pageIDs[page] }
-                                  } : nil,
-                                  holdPhoto: live || deletePhoto == nil ? nil : {
-                                      guard pageIDs.indices.contains(page) else { return }
-                                      deletionID = pageIDs[page]
-                                  }) {
+                                  openPhotoActions: openActions) {
             if images.count > 1 {
                 pager(expandable: false)
             } else if let target = images.first { image(target, fullScreenID: pageIDs.first) }
@@ -1128,7 +1188,7 @@ struct IOSNoteImages: View {
                 .statusBarHidden(true)
             }
         }
-        return deletionSheet(preview, fullScreen: true)
+        return photoActions(preview, fullScreen: true)
     }
 
     private func startSorting() {
@@ -1192,6 +1252,7 @@ struct IOSNoteImages: View {
                     }
                 }
                 .tag(index)
+                .environment(\.isCurrentPhotoPage, index == current)
                 .accessibilityHidden(index != current)
             }
         }
@@ -1231,6 +1292,93 @@ struct IOSNoteImages: View {
                                     if let fullScreenID { fullScreenPhotos.setObject(view, forKey: fullScreenID as NSString) }
                                     else { inlinePhotos.setObject(view, forKey: target as NSString) }
                                 })
+    }
+}
+
+private struct SharedPhoto {
+    let id: String
+    let data: Data
+    let type: String
+    let filename: String
+
+    static func load(id: String, link: (target: String, wiki: Bool), path: String, vault: IOSVault) async throws -> Self? {
+        guard let file = try await vault.core.noteImagePath(target: link.target, sourcePath: path, wiki: link.wiki,
+                                                            expectedBinding: vault.binding) else { return nil }
+        let data = try await vault.core.asset(relativePath: file, expectedBinding: vault.binding)
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let type = CGImageSourceGetType(source) else { return nil }
+        return Self(id: id, data: data, type: type as String, filename: (file as NSString).lastPathComponent)
+    }
+}
+
+private struct PhotoSharePresenter: UIViewControllerRepresentable {
+    let photo: SharedPhoto?
+    let finish: (SharedPhoto, Action?) -> Void
+
+    enum Action: String, CaseIterable {
+        case delete, save, copy
+
+        var type: UIActivity.ActivityType { .init("dev.divikwu.memocard.photo." + rawValue) }
+        var title: String {
+            switch self {
+            case .delete: "删除"
+            case .save: "下载"
+            case .copy: "复制"
+            }
+        }
+        var assetName: String {
+            switch self {
+            case .delete: "PhotoShare-Delete02"
+            case .save: "PhotoShare-Download01"
+            case .copy: "PhotoShare-Copy01"
+            }
+        }
+    }
+
+    func makeUIViewController(context: Context) -> UIViewController { UIViewController() }
+
+    func updateUIViewController(_ presenter: UIViewController, context: Context) {
+        guard let photo, presenter.view.window != nil, presenter.presentedViewController == nil else { return }
+        let provider = NSItemProvider()
+        provider.suggestedName = photo.filename
+        provider.registerDataRepresentation(forTypeIdentifier: photo.type, visibility: .all) { completion in
+            completion(photo.data, nil)
+            return nil
+        }
+        let configuration = UIActivityItemsConfiguration(itemProviders: [provider])
+        configuration.metadataProvider = { key in key == .title ? photo.filename : nil }
+        configuration.previewProvider = { _, _, _ in provider }
+        configuration.applicationActivitiesProvider = { Action.allCases.map(PhotoActivity.init) }
+        let controller = UIActivityViewController(activityItemsConfiguration: configuration)
+        controller.excludedActivityTypes = [.print, .saveToCameraRoll, .copyToPasteboard]
+        controller.completionWithItemsHandler = { type, completed, _, _ in
+            finish(photo, completed ? Action.allCases.first { $0.type == type } : nil)
+        }
+        if let popover = controller.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = presenter.view.bounds
+        }
+        presenter.present(controller, animated: true)
+    }
+
+    private final class PhotoActivity: UIActivity {
+        let action: Action
+        init(_ action: Action) { self.action = action }
+        override var activityType: UIActivity.ActivityType? { action.type }
+        override var activityTitle: String? { action.title }
+        override var activityImage: UIImage? {
+            guard let image = UIImage(named: action.assetName), let pixels = image.cgImage else { return nil }
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = image.scale
+            // Delete and copy center their straight strokes on half points. Align their edges at 3x.
+            let offset = action != .save && image.scale == 3 ? 0.5 / image.scale : 0
+            return UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24), format: format).image { context in
+                context.cgContext.interpolationQuality = .low
+                UIImage(cgImage: pixels).draw(in: CGRect(x: offset, y: offset, width: 24, height: 24))
+            }.withRenderingMode(.alwaysTemplate)
+        }
+        override func canPerform(withActivityItems activityItems: [Any]) -> Bool { true }
+        override func perform() { activityDidFinish(true) }
     }
 }
 
@@ -1349,8 +1497,7 @@ struct IOSFullScreenImagePreview<Content: View>: View {
     var thumbnail: UIImage?
     var currentPhoto: (() -> UIImageView?)?
     var sort: (() -> Void)?
-    var openLivePhotoActions: (() -> Void)?
-    var holdPhoto: (() -> Void)?
+    var openPhotoActions: (() -> Void)?
     @ViewBuilder let content: Content
 
     private var showingControls: Bool { sourceFrame == nil || unfolded }
@@ -1361,7 +1508,9 @@ struct IOSFullScreenImagePreview<Content: View>: View {
                 let bounds = viewport.frame(in: .global)
                 let photo = returningPhoto ?? thumbnail.map { (image: $0, frame: AVMakeRect(aspectRatio: $0.size, insideRect: bounds)) }
                 let usesSnapshot = sourceFrame != nil && !reduceMotion && photo != nil
-                IOSFullBleedPhotoPager(showsContent: !usesSnapshot || pagerVisible, tap: { setExpanded(!unfolded) }, hold: holdPhoto, currentPhoto: currentPhoto) { content }
+                IOSFullBleedPhotoPager(showsContent: !usesSnapshot || pagerVisible, tap: { setExpanded(!unfolded) }, hold: openPhotoActions, currentPhoto: currentPhoto) {
+                    content.environment(\.livePhotoPlaybackAllowed, sourceFrame == nil || pagerVisible)
+                }
                     .frame(width: bounds.width, height: bounds.height)
                     .clipped()
                     .opacity(usesSnapshot || showingControls ? 1 : 0)
@@ -1386,25 +1535,27 @@ struct IOSFullScreenImagePreview<Content: View>: View {
             HStack {
                 NativeCloseButton(label: "关闭图片", size: 44) { close() }
                 Spacer()
-                if let openLivePhotoActions {
-                    Button(action: openLivePhotoActions) {
-                        Image(systemName: "ellipsis").font(.system(size: 20, weight: .semibold))
-                            .frame(width: 44, height: 44).editorGlass(in: Circle())
+                HStack(spacing: 0) {
+                    if let sort {
+                        Button(action: sort) {
+                            Image("Property-sort").renderingMode(.template).resizable().scaledToFit()
+                                .frame(width: 20, height: 20)
+                                .frame(width: 44, height: 44).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("调整图片顺序")
                     }
-                    .buttonStyle(.plain).foregroundStyle(.white).accessibilityLabel("更多图片操作")
-                }
-                if let sort {
-                    Button(action: sort) {
-                        Image("Property-sort").renderingMode(.template).resizable().scaledToFit()
-                            .frame(width: 20, height: 20)
-                            .frame(width: 44, height: 44)
-                            .editorGlass(in: Circle())
-                            .contentShape(Rectangle())
+                    if let openPhotoActions {
+                        Button(action: openPhotoActions) {
+                            Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold))
+                                .frame(width: 44, height: 44).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("更多图片操作")
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.white)
-                    .accessibilityLabel("调整图片顺序")
                 }
+                .buttonStyle(.plain)
+                .foregroundStyle(.white)
+                .padding(.horizontal, sort != nil && openPhotoActions != nil ? 4 : 0)
+                .editorGlass(in: Capsule())
             }
                 .padding(.horizontal, 16)
                 .overlay {
