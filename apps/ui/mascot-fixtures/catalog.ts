@@ -2,6 +2,8 @@ import devinV3Directions from "./memocard-devin-v3-directions.webp";
 import devinV3Reactions from "./memocard-devin-v3-closed.webp";
 import devinBodyDirections from "./memocard-devin-v3-body-directions.webp";
 import devinBodyReactions from "./memocard-devin-v3-body-photo.webp";
+import devinQDirections from "./memocard-devin-q-directions.webp";
+import devinQReactions from "./memocard-devin-q-photo.webp";
 import miaPortraitDirections from "./memocard-mia-portrait-directions.webp";
 import miaPortraitReactions from "./memocard-mia-portrait-reactions.webp";
 import yubaiDirections from "./memocard-yubai-directions.webp";
@@ -71,6 +73,7 @@ import toasterReactions from "./toaster-reactions.webp";
 export const mascots = [
   { id: "memocard-devin-v3-portrait", name: "阿迪 Devin · 头像", description: "点击轮换 12 组动作", directions: devinV3Directions, reactions: devinV3Reactions, size: 180 },
   { id: "memocard-devin-v3-body", name: "阿迪 Devin · 全身", description: "点击轮换 20 组动作", directions: devinBodyDirections, reactions: devinBodyReactions, size: 180 },
+  { id: "memocard-devin-q", name: "阿迪 Devin · Q 版全身", description: "点击轮换 20 组动作", directions: devinQDirections, reactions: devinQReactions, size: 180 },
   { id: "memocard-mia-portrait", name: "米娅 Mia · 头像", description: "点击轮换 6 种表情", directions: miaPortraitDirections, reactions: miaPortraitReactions, size: 180 },
   { id: "memocard-yubai", name: "米娅 Mia", description: "精致、优雅、有亲和力", directions: yubaiDirections, reactions: yubaiReactions, size: 160 },
   { id: "memocard-coco-portrait", name: "可可 Coco · 新版头像", description: "点击轮换 7 种表情", directions: cocoPortraitDirections, reactions: cocoPortraitReactions, size: 180 },

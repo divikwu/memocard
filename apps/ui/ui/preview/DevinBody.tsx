@@ -1,52 +1,57 @@
 import { useEffect, useRef, useState } from "react";
-import { bodyActions, type Pose, type Sequence } from "./devinBodyClips";
+import { bodyActions, chibiActions, type Pose, type Sequence } from "./devinBodyClips";
 import { EmoteMark } from "./Zhixing";
 
-const sheets = Object.entries(import.meta.glob<string>("../../mascot-fixtures/memocard-devin-v3-body-*.webp",
-  { eager: true, import: "default" })).map(([path, url]) => ({
-  name: path.split("-body-")[1].split(".")[0], url,
-}));
+const atlases = Object.entries(import.meta.glob<string>([
+  "../../mascot-fixtures/memocard-devin-v3-body-*.webp",
+  "../../mascot-fixtures/memocard-devin-q-*.webp",
+], { eager: true, import: "default" }));
+
+function sheetsFor(id: string) {
+  const prefix = `../../mascot-fixtures/${id}-`;
+  return atlases.filter(([path]) => path.startsWith(prefix))
+    .map(([path, url]) => ({ name: path.slice(prefix.length, -".webp".length), url }));
+}
+
+const originalSheets = sheetsFor("memocard-devin-v3-body");
+const chibiSheets = sheetsFor("memocard-devin-q");
 const clockwise = [5, 8, 7, 6, 3, 0, 1, 2];
 const front: Pose = ["directions", 4, 0];
 const tapWindow = 185;
-const rests = bodyActions.filter(a => ["sip", "push", "sleep", "think", "review", "strap", "watch", "stretch", "sketch"].includes(a.name));
 
-function returnPath(clip: Sequence, index: number) {
+function returnPath(clip: Sequence, index: number, chibi: boolean) {
   // Reverse an incomplete reach. After contact, follow the actual put-away poses.
   const poses = index < clip.peak ? clip.frames.slice(0, index + 1).reverse() : clip.frames.slice(index);
   const path: Pose[] = [];
   for (const [sheet, cell] of poses) {
     const repeat = path.findIndex(p => p[0] === sheet && p[1] === cell);
     if (repeat >= 0) path.length = repeat;
-    path.push([sheet, cell, 60]);
+    path.push([sheet, cell, chibi ? 45 : 60]);
+  }
+  if (chibi) {
+    // Rewinding a reach ends with the hand outside the pocket. Settle before the next clip.
+    const [sheet, cell] = path[path.length - 1];
+    if (sheet !== "sample" || cell !== 0) path.push(["sample", 0, 45]);
+    return path.slice(1);
   }
   return path.slice(1).filter((_, i) => path.length <= 6 || i % 2 === 0 || i === path.length - 2);
 }
 
-export function DevinBody({ label }: { label: string }) {
+export function DevinBody({ label, chibi = false }: { label: string; chibi?: boolean }) {
+  const sheets = chibi ? chibiSheets : originalSheets;
   const button = useRef<HTMLButtonElement>(null);
   const [[sheet, cell, duration, mark], show] = useState<Pose>(front);
   useEffect(() => {
     const element = button.current!;
+    const actions = chibi ? chibiActions : bodyActions;
+    const rests = actions.filter(a => ["sip", "push", "sleep", "think", "review", "strap", "watch", "stretch", "sketch"].includes(a.name));
     const reduced = matchMedia("(prefers-reduced-motion: reduce)");
     let pointer: PointerEvent | undefined;
     let target = 4, next = 0, index = 0;
     let timer: number, blinkTimer: number, idleTimer: number, lifeTimer: number;
     let taps: number | undefined, pending: Sequence | undefined, playing: Sequence | undefined;
-    let phase: "follow" | "blink" | "idle" | "action" | "release" = "follow";
+    let phase: "follow" | "turn" | "blink" | "breath" | "idle" | "action" | "release" = "follow";
     let recent: Sequence[] = [];
-
-    function follow(lead = true) {
-      clearTimeout(timer);
-      phase = "follow";
-      if (lead && target !== 4 && !reduced.matches) {
-        show(["gaze", target, 100]);
-        timer = window.setTimeout(() => {
-          show(["turn", target, 70]);
-          timer = window.setTimeout(() => show(["directions", target, 0]), 70);
-        }, 100);
-      } else show(["directions", target, 0]);
-    }
 
     function run(frames: Pose[], done: () => void) {
       clearTimeout(timer);
@@ -57,6 +62,17 @@ export function DevinBody({ label }: { label: string }) {
         timer = window.setTimeout(() => step(i + 1), frames[i][2]);
       }
       step(0);
+    }
+
+    function follow(lead = true) {
+      if (lead && target !== 4 && !reduced.matches) {
+        phase = "turn";
+        run([["gaze", target, 100], ["turn", target, 70]], () => follow(false));
+      } else {
+        clearTimeout(timer);
+        phase = "follow";
+        show(["directions", target, 0]);
+      }
     }
 
     function finish() {
@@ -85,15 +101,15 @@ export function DevinBody({ label }: { label: string }) {
     }
 
     function release() {
-      const path = playing ? returnPath(playing, index) : [];
+      const path = playing ? returnPath(playing, index, chibi) : [];
       phase = "release";
       playing = undefined;
       run(path, finish);
     }
 
     function click() {
-      pending = bodyActions[next];
-      next = (next + 1) % bodyActions.length;
+      pending = actions[next];
+      next = (next + 1) % actions.length;
       scheduleIdle();
       if (reduced.matches) return play(pending);
       const first = taps === undefined;
@@ -105,7 +121,8 @@ export function DevinBody({ label }: { label: string }) {
       if (!first || phase === "release") return;
       if (playing) return release();
       phase = "blink";
-      run([["half", target, 45], ["closed", 4, 65], ["half", 4, 75]], () => {
+      const entry: Pose = chibi && target !== 4 ? ["turn", target, 45] : ["half", target, 45];
+      run([entry, ["closed", 4, 65], ["half", 4, 75]], () => {
         if (taps !== undefined) show(front);
       });
     }
@@ -114,16 +131,22 @@ export function DevinBody({ label }: { label: string }) {
       if (!pointer) return;
       const box = element.getBoundingClientRect();
       const x = pointer.clientX - box.left - box.width / 2;
-      const y = pointer.clientY - box.top - box.height * 0.255;
+      const y = pointer.clientY - box.top - box.height * (chibi ? 0.29 : 0.255);
       const angle = Math.atan2(y, x);
       const delta = angle - clockwise.indexOf(target) * Math.PI / 4;
       const center = Math.hypot(x, y) < (target === 4 ? 30 : 24);
       if (!center && target !== 4 && Math.cos(delta) > Math.cos(Math.PI / 8 + 0.12)) return;
       const direction = center ? 4 : clockwise[(Math.round(angle * 4 / Math.PI) + 8) % 8];
       if (target === direction) return;
+      const previous = target;
       const lead = target === 4 || Math.cos(delta) < 0;
       target = direction;
-      if (phase === "follow" && !pending) follow(lead);
+      // A new target can redirect a turn, but idle blinks and breathing must wait.
+      if ((phase !== "follow" && phase !== "turn" && phase !== "breath") || pending) return;
+      if (chibi && center && !reduced.matches) {
+        phase = "turn";
+        run([["turn", previous, 70]], () => follow(false));
+      } else follow(lead);
     }
 
     function move(event: PointerEvent) {
@@ -168,6 +191,7 @@ export function DevinBody({ label }: { label: string }) {
             const dir = target === 5 ? 3 : 5;
             run([["gaze", dir, 110], ["directions", dir, 580]], finish);
           } else {
+            if (chibi) phase = "breath";
             run([["exhale", target, 400], ["inhale", target, 520], ["exhale", target, 380]], () => follow(false));
           }
         }
@@ -210,9 +234,9 @@ export function DevinBody({ label }: { label: string }) {
       window.removeEventListener("scroll", aim);
       for (const id of [timer, blinkTimer, idleTimer, lifeTimer, taps]) clearTimeout(id);
     };
-  }, []);
+  }, [chibi]);
 
-  return <button type="button" ref={button} aria-label={label} data-mascot="memocard-devin-v3-body"
+  return <button type="button" ref={button} aria-label={label} data-mascot={chibi ? "memocard-devin-q" : "memocard-devin-v3-body"}
     className="relative block cursor-pointer rounded-element outline-none focus-visible:focus-ring"
     style={{ width: 180, height: 180 }}>
     {sheets.map(({ name, url }) => <span key={name} aria-hidden="true" data-sheet={name}
