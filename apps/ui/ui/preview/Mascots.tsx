@@ -18,6 +18,7 @@ import "./mascot-preview.css";
 function Artwork({ mascot }: { mascot: (typeof mascots)[number] }) {
   if (mascot.id === "memocard-devin-v3-portrait") return <DevinV3 label={mascot.name} />;
   if (mascot.id === "memocard-devin-v3-body") return <DevinBody label={mascot.name} />;
+  if (mascot.id === "memocard-devin-q") return <DevinBody label={mascot.name} chibi />;
   const figure = <Mascot directions={mascot.directions} reactions={mascot.reactions} size={mascot.size ?? 140} label={mascot.name} className="rounded-element outline-none focus-visible:focus-ring" />;
   if (mascot.id === "memocard-mia-portrait") return <MiaPortrait>{figure}</MiaPortrait>;
   if (mascot.id === "memocard-coco-portrait") return <CocoPortrait>{figure}</CocoPortrait>;

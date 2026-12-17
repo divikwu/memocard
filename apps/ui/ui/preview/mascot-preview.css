@@ -230,7 +230,17 @@
   & [data-emote="flash"] { translate: 8px 6px; }
   & [data-emote="glint"] { translate: 0 -32px; }
   & [data-motion="social"] [data-emote="glint"] { translate: 25px -30px; }
-  & [data-motion="signs"] [data-emote="hearts"] { translate: -8px 12px; }
+}
+
+[data-mascot="memocard-devin-q"] {
+  & [data-emote="flash"] { translate: 8px 16px; }
+  & [data-emote="glint"] { translate: 3px -25px; }
+  & [data-motion="social"] [data-emote="glint"] { translate: 24px -16px; }
+}
+
+[data-mascot="memocard-devin-v3-body"],
+[data-mascot="memocard-devin-q"] {
+  & :is([data-motion="signs"], [data-motion="lean"]) [data-emote="hearts"] { translate: -8px 12px; }
   & [data-motion="stretch"] [data-emote="breathe"] { translate: -8px -16px; }
   & [data-motion="depart"] [data-emote="speed"] { translate: 8px 16px; }
 
