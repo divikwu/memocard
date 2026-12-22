@@ -48,7 +48,7 @@ function versionQuery(asset: BodyAsset) {
   return typeof asset.version === 'number' ? '?v=' + asset.version : '';
 }
 
-export async function verifyViewerAsset(asset: BodyAsset, signal: AbortSignal) {
+export async function verifyViewerAsset(asset: Pick<BodyAsset, 'source' | 'binding' | 'version'>, signal: AbortSignal) {
   if (asset.binding) {
     const path = asset.source.slice('memocard-asset://vault/'.length).split('/').map(decodeURIComponent).join('/');
     const { readBrowserAsset } = await import('./browser-runtime');

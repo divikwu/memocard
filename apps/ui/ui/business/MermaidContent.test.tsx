@@ -53,6 +53,7 @@ it('keeps source editable, prevents toolbar editing, and closes fullscreen on it
   expect(screen.getByText('A').getAttribute('contenteditable')).toBe('true');
   fireEvent.click(await screen.findByRole('button', { name: '放大 Mermaid 图表' }));
   const viewer = await screen.findByRole('dialog', { name: 'Mermaid 图表' });
+  expect(screen.queryByRole('button', { name: '照片信息' })).toBeNull();
   fireEvent.click(screen.getByRole('region', { name: 'Mermaid 大图，可滚动' }));
   expect(screen.getByRole('dialog', { name: 'Mermaid 图表' })).toBe(viewer);
   fireEvent.click(viewer);

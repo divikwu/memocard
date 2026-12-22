@@ -31,7 +31,7 @@ type Options = {
   parseCompatible?: typeof parseObsidianNote;
 };
 const propertyOperations = ["getNoteProperties", "updateNoteProperty", "setNoteCreatedAt"];
-const operations = ["getStatus", "queryNotes", "getNote", "saveNote", ...propertyOperations, "getPropertyLabels", "renamePropertyLabel", "getPropertyLayout", "setPropertyLayout", "getPropertyIcons", "setPropertyIcon", "getNotePins", "setNotePinned", "getTagPreferences", "setTagPreferences", "listTags", "listFolders", "resolveLink", "saveDraft", "getDrafts", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "importAttachment"];
+const operations = ["getStatus", "queryNotes", "getNote", "saveNote", ...propertyOperations, "getPropertyLabels", "renamePropertyLabel", "getPropertyLayout", "setPropertyLayout", "getPropertyIcons", "setPropertyIcon", "getNotePins", "setNotePinned", "getTagPreferences", "setTagPreferences", "listTags", "listFolders", "resolveLink", "getPhotoInfo", "saveDraft", "getDrafts", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "importAttachment"];
 const coverageEmpty = (): Coverage => ({ complete: false, indexed: 0, pending: 0, issues: 0, indexedAt: null });
 const now = () => new Date().toISOString();
 const textBytes = (text: string) => new TextEncoder().encode(text);
@@ -748,24 +748,23 @@ export class BrowserVault {
     const context = selected ?? this.selection;
     this.requireBinding(context, expectedBinding);
     await this.active(context);
-    safeParts(path, this.compatible ? "vault" : "assets");
-    const motion = path.endsWith('.livephoto/motion.mp4');
-    if (!motion && !/\.(png|jpe?g|webp|gif|heic|heif|dng)$/i.test(path)) throw new BrowserVaultError("PATH_NOT_ALLOWED", "只允许读取笔记库中的图片或实况照片附件。");
-    const file = await (await fileAt(context.handle, path, this.compatible ? "vault" : "assets")).getFile();
-    if (motion) {
-      this.requireBinding(context, expectedBinding);
-      return file.slice(0, file.size, 'video/mp4');
-    }
-    const { readImageFile } = await import('./browser-image-type');
-    return readImageFile(file, path, context.binding, this.scope(context), this.coverVersions,
+    const { readDisplayAsset } = await import('./browser-image-type');
+    return readDisplayAsset(context.handle, this.compatible, path, context.binding, this.scope(context), this.coverVersions,
       () => this.requireBinding(context, expectedBinding), onCoverVersion);
   }
 
   private async perform(operation: string, params: Record<string, unknown>, selected: Binding | undefined): Promise<unknown> {
     if (operation === "getEnvironment") return this.environment();
     if (operation === "getStatus") return this.status(selected);
-    this.requireBinding(selected, params.vaultBinding);
+    this.requireBinding(selected, operation === "getPhotoInfo" ? checkString(params.vaultBinding, "vaultBinding") : params.vaultBinding);
     if (["queryNotes", "listTags", "getNoteProperties", "updateNoteProperty", "setNoteCreatedAt", "getNote", "saveNote", "saveDraft", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "importAttachment"].includes(operation) && params.vaultId !== undefined && params.vaultId !== selected.vaultId) throw new BrowserVaultError('VAULT_CHANGED', '笔记库已切换，请重新打开笔记。');
+    if (operation === "getPhotoInfo") {
+      await this.active(selected);
+      const { browserPhotoInfo } = await import("./browser-photo-info");
+      const info = await browserPhotoInfo(selected.handle, checkString(params.path, "path"), this.compatible);
+      this.requireBinding(selected);
+      return info;
+    }
     if (operation === "saveDraft") return this.storeDraft(selected, this.saveParams(params));
     if (operation === "getDrafts") {
       const drafts = await this.storage.drafts(this.scope(selected));

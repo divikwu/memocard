@@ -64,6 +64,7 @@
 | `apps/ui/ui/business/TagPropertyEditor.tsx` | 按需标签编辑器适配 | 标签选择、虚拟列表与菜单；局部等待不重建编辑器 | property / overlay / state | `apps/ui/test-support/ui-quality.browser.tsx` | 随属性弹层维护；真实设备另验 |
 | `apps/ui/ui/business/NoteMedia.tsx` | 共享正文媒体呈现 | 本库图片、查看器与 Mermaid；不引入 Markdown 解析管线 | content / overlay / media | `apps/ui/ui/business/NoteImage.test.tsx` | `apps/ui/ui/business/MermaidRendering.test.tsx`；真实文件与设备另验 |
 | `apps/ui/ui/business/NoteMediaViewer.tsx` | 笔记媒体全屏预览 | 查看原图、播放实况照片及放大 Mermaid 图表 | overlay / media | `apps/ui/ui/business/MermaidContent.test.tsx` | `scripts/test-default-ui.mjs` 验证实况播放与重试 |
+| `apps/ui/ui/business/PhotoInfoPanel.tsx` | 大图照片信息 | 查看原片元数据、拍摄位置和实况资源大小 | overlay / media | `scripts/test-default-ui.mjs` | `apps/apple/Tests/service-host.test.mjs` 验证本机桥接 |
 | `apps/ui/ui/business/ZoomablePhoto.tsx` | 正文图片缩放 | 复用正文首帧，按缩放和设备像素密度请求清晰图 | overlay / media | `scripts/test-default-ui.mjs` | 覆盖放大、升级失败重试、关闭与附件替换 |
 | `apps/ui/ui/business/NoteMarkdown.tsx` | 按需正文渲染 | 共享清洗管线、本库链接、表格和数学；媒体由 NoteMedia 复用 | typeset / content / overlay | `apps/ui/ui/business/note-content.test.tsx`；`apps/ui/ui/business/NoteImage.test.tsx`；`apps/ui/ui/business/MermaidRendering.test.tsx` | 真实文件路径、超大图和全部图表语法另验 |
 | `apps/ui/ui/business/NotePreview.tsx` | 当前笔记摘要 | 安全正文预览、标签独立选择、溢出省略 | editor / preview / type | `apps/ui/ui/business/NoteCollection.recipe.test.tsx`；`apps/ui/ui/stories/business-note-preview.stories.tsx` | 长文、辅助技术与全部嵌套内容未全覆盖 |

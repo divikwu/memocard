@@ -886,6 +886,7 @@ describe("independent browser vault", () => {
     expect((await call<{ drafts: BrowserDraft[] }>(h.core, "getDrafts")).drafts).toEqual([]);
     await expect(call(h.core, "saveDraft", { id: secondId, body: "stale", tags: [], baseHash: null, vaultBinding: firstBinding })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     await expect(h.core.asset("assets/a.png", firstBinding!)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(call(h.core, "getPhotoInfo", { path: "assets/a.png", vaultBinding: firstBinding })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     h.choose(h.root); await call(h.core, "selectVault");
     expect((await call<{ drafts: BrowserDraft[] }>(h.core, "getDrafts")).drafts[0]?.body).toBe("first folder");
   });
@@ -1084,6 +1085,21 @@ describe("independent browser vault", () => {
     expect((await h.core.asset(attachment.relativePath)).type).toBe("image/png");
     await expect(h.core.asset("assets/../.memocard/vault.json")).rejects.toMatchObject({ code: "PATH_NOT_ALLOWED" });
     await expect(call(h.core, "importAttachment", { name: "fake.png", base64: btoa("not an image"), noteId })).rejects.toMatchObject({ code: "INVALID_ATTACHMENT" });
+  });
+
+  it("requires a current binding and an available original for photo metadata", async () => {
+    const h = await open();
+    const vaultBinding = h.core.binding;
+    const assets = await h.root.getDirectoryHandle("assets");
+    const pair = await assets.getDirectoryHandle("test.livephoto", { create: true });
+    pair.children.set("cover.jpg", new TestFile("cover.jpg", "preview"));
+    pair.children.set(".original.heic.icloud", new TestFile(".original.heic.icloud", ""));
+    const path = "assets/test.livephoto/cover.jpg";
+    await expect(call(h.core, "getPhotoInfo", { path })).rejects.toMatchObject({ code: "INVALID_PARAMS" });
+    await expect(call(h.core, "getPhotoInfo", { path, vaultBinding })).rejects.toMatchObject({ code: "FILE_PENDING" });
+    for (const denied of ["assets/../photo.jpg", "assets/.private/photo.jpg", "assets/test.livephoto/motion.mp4"]) {
+      await expect(call(h.core, "getPhotoInfo", { path: denied, vaultBinding })).rejects.toMatchObject({ code: "PATH_NOT_ALLOWED" });
+    }
   });
 
   it("reads only the web rendition of a Live Photo as video from the selected vault", async () => {

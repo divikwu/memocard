@@ -2756,13 +2756,14 @@ for (const mode of ["light", "dark"] as const) test(`mobile Web action groups cr
         expect(style.borderTopWidth).toBe("0px");
         expect(style.backgroundColor).not.toBe(getComputedStyle(canvas.getByTestId("page-color")).backgroundColor);
       };
-      const checkClose = (close: HTMLElement, previousSize: number) => {
+      const checkClose = (close: HTMLElement, previousSize: number, actionCount = 1) => {
         const group = close.closest<HTMLElement>('[data-slot="action-group"]');
         expect(close.getBoundingClientRect().width, `${scenario.name} close`).toBe(grouped ? 36 : previousSize);
         expect(close.getBoundingClientRect().height).toBe(grouped ? 36 : previousSize);
         if (!grouped) { expect(group).toBeNull(); return; }
         expect(group).not.toBeNull();
-        expect(group!.getBoundingClientRect().width).toBe(40);
+        expect(group!.querySelectorAll("button")).toHaveLength(actionCount);
+        expect(group!.getBoundingClientRect().width).toBe(36 * actionCount + 4);
         expect(group!.getBoundingClientRect().height).toBe(40);
         expect(getComputedStyle(group!).padding).toBe("2px");
         checkFrame(group!);
@@ -2814,7 +2815,15 @@ for (const mode of ["light", "dark"] as const) test(`mobile Web action groups cr
         await userEvent.keyboard("{Enter}");
         const imageViewer = await body.findByRole("dialog", {name: "内存封面"});
         const imageClose = within(imageViewer).getByRole("button", {name: "关闭图片"});
-        await waitFor(() => checkClose(imageClose, 44));
+        const imageInfo = within(imageViewer).getByRole("button", {name: "照片信息"});
+        await waitFor(() => {
+          checkClose(imageClose, 44, 2);
+          const info = imageInfo.getBoundingClientRect(), close = imageClose.getBoundingClientRect();
+          expect(info.width).toBe(close.width);
+          expect(info.height).toBe(close.height);
+          expect(info.top).toBe(close.top);
+          expect(info.right).toBeLessThanOrEqual(close.left);
+        });
         await userEvent.click(imageClose);
         await waitFor(() => { expect(imageViewer.isConnected).toBe(false); expect(document.activeElement).toBe(imageTrigger); });
         const tablist = canvas.getByRole("tablist", {name: "Mermaid 显示模式"});

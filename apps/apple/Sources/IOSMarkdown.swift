@@ -141,7 +141,7 @@ struct IOSMarkdown: View {
             }
         )
         .fullScreenCover(item: $fullImage) { image in
-            IOSFullScreenImagePreview {
+            IOSFullScreenImagePreview(host: host, source: IOSPhotoSource(markdown: image.id, path: path)) {
                 let link = MarkdownTarget.link(image.id)
                 IOSResolvedImage(host: host, target: link.target, source: path, wiki: link.wiki, onBlackBackground: true)
             }

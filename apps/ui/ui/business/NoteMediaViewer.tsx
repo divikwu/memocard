@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { getBrowserVaultBinding, readBrowserAsset } from "../../src/browser-runtime";
 import { isBrowserVault } from "../../src/client-mode";
 import { ZoomablePhoto } from './ZoomablePhoto';
@@ -9,18 +9,49 @@ import { ActionGroup, useMobileActionGroup } from "../components/action-group";
 import { CloseIcon } from "../icons";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "../components/dialog";
 
+import { HugeiconsIcon } from '@hugeicons/react';
+import InformationCircleIcon from '@hugeicons/core-free-icons/InformationCircleIcon';
+import { useTagVaultBinding } from '../../src/TagColorProvider';
+import { PhotoInfoPanel } from './PhotoInfoPanel';
+import { useIsMobile } from '../../src/hooks/use-mobile';
+import { Drawer, DrawerClose, DrawerContent, DrawerHeader, DrawerTitle } from '../components/drawer';
 import "./note-viewer.css";
 
-function ViewerClose({ label }: { label: string }) {
+function ViewerActions({ label, children }: { label: string; children?: ReactNode }) {
   const grouped = useMobileActionGroup();
-  const close = <DialogClose render={<Button variant={grouped ? "ghost" : "outline"} size={grouped ? "icon" : "icon-lg"} className={grouped ? undefined : "note-viewer-close"} aria-label={label} />}><CloseIcon aria-hidden="true" /></DialogClose>;
-  return grouped ? <ActionGroup className="note-viewer-close" aria-label="查看器操作">{close}</ActionGroup> : close;
+  const close = <DialogClose render={<Button variant={grouped ? "ghost" : "outline"} size={grouped ? "icon" : "icon-lg"} aria-label={label} />}><CloseIcon aria-hidden="true" /></DialogClose>;
+  return grouped
+    ? <ActionGroup className="note-viewer-actions" aria-label="查看器操作">{children}{close}</ActionGroup>
+    : <div className="note-viewer-actions">{children}{close}</div>;
 }
 
 export default function NoteMediaViewer({ source, origin, alt, closeLabel, onClose, children }: {
   source?: string; origin?: HTMLImageElement | null; alt: string; closeLabel: string; onClose: () => void; children?: ReactNode;
 }) {
-  let content = children;
+  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
+    <DialogContent className="ui-note-viewer" data-photo={source ? '' : undefined} aria-describedby={undefined} showCloseButton={false}
+      onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
+      <DialogTitle className="sr-only">{alt}</DialogTitle>
+      {source ? <PhotoStage source={source} origin={origin} alt={alt} closeLabel={closeLabel} onClose={onClose} />
+        : <><ViewerActions label={closeLabel} />{children}</>}
+    </DialogContent>
+  </Dialog>;
+}
+
+function PhotoStage({ source, origin, alt, closeLabel, onClose }: {
+  source: string; origin?: HTMLImageElement | null; alt: string; closeLabel: string; onClose: () => void;
+}) {
+  const binding = useTagVaultBinding() ?? getBrowserVaultBinding() ?? undefined;
+  const mobile = useIsMobile();
+  const grouped = useMobileActionGroup();
+  const closeInfo = <DrawerClose render={<Button variant="ghost" size="icon" aria-label="关闭照片信息" />}>
+    <CloseIcon aria-hidden="true" />
+  </DrawerClose>;
+  const [showInfo, setShowInfo] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const touch = useRef<{x: number; y: number} | null>(null);
+  const version = origin ? bodyAssets.get(origin)?.version : undefined;
+  let content: ReactNode;
   if (origin !== undefined) {
     const asset = origin && bodyAssets.get(origin);
     if (origin && asset && origin.complete && origin.naturalWidth && asset.source === source) {
@@ -28,14 +59,40 @@ export default function NoteMediaViewer({ source, origin, alt, closeLabel, onClo
         ? <LivePhotoPlayer key={source} cover={source} poster={origin.currentSrc} alt={alt} />
         : <ZoomablePhoto key={source + asset.version} origin={origin} alt={alt} />;
     } else content = <p role="status">{origin?.closest('[data-image-state="failed"]') ? '图片暂时无法读取，请关闭后重试。' : '正在读取图片…'}</p>;
-  } else if (source) content = <ExpandedImage key={source} source={source} alt={alt} />;
-  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
-    <DialogContent className="ui-note-viewer" aria-describedby={undefined} showCloseButton={false} onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
-      <DialogTitle className="sr-only">{alt}</DialogTitle>
-      <ViewerClose label={closeLabel} />
+  } else content = <ExpandedImage key={source} source={source} alt={alt} />;
+  return <>
+    <div className="photo-stage"
+      onTouchStart={event => {
+        const target = event.target as HTMLElement;
+        touch.current = event.touches.length === 1 && !target.closest('button,video,[data-zoomed]')
+          ? { x: event.touches[0].clientX, y: event.touches[0].clientY } : null;
+      }}
+      onTouchEnd={event => {
+        if (!touch.current) return;
+        const { clientX, clientY } = event.changedTouches[0];
+        const dy = touch.current.y - clientY, dx = clientX - touch.current.x;
+        touch.current = null;
+        if (dy >= Math.max(60, 1.5 * Math.abs(dx))) setShowInfo(true);
+      }}
+      onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
+      <ViewerActions label={closeLabel}>
+        <Button ref={toggle} className="photo-info-toggle" variant={grouped ? "ghost" : "outline"} size={grouped ? "icon" : "icon-lg"}
+          aria-label="照片信息" aria-haspopup="dialog" aria-expanded={showInfo} onClick={() => setShowInfo(true)}>
+          <HugeiconsIcon icon={InformationCircleIcon} aria-hidden="true" />
+        </Button>
+      </ViewerActions>
       {content}
-    </DialogContent>
-  </Dialog>;
+    </div>
+    <Drawer open={showInfo} onOpenChange={setShowInfo} swipeDirection={mobile ? "down" : "right"} showSwipeHandle={mobile}>
+      <DrawerContent className="photo-info-dialog" finalFocus={() => toggle.current} aria-describedby={undefined}>
+        <DrawerHeader className="flex-row items-center justify-between gap-2 px-4 py-1 text-start md:pl-6 md:pr-3.5 md:pt-4 md:pb-0">
+          <DrawerTitle className="min-w-0 text-base font-semibold md:text-xl md:font-medium">照片信息</DrawerTitle>
+          {grouped ? <ActionGroup>{closeInfo}</ActionGroup> : closeInfo}
+        </DrawerHeader>
+        <PhotoInfoPanel key={JSON.stringify([binding, source, version])} binding={binding} source={source} version={version} />
+      </DrawerContent>
+    </Drawer>
+  </>;
 }
 
 function ExpandedImage({ source, alt }: { source: string; alt: string }) {
