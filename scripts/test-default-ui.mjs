@@ -123,6 +123,108 @@ test('quick capture keeps successful images in order when one file in a mixed DN
   } finally { await browser.close(); }
 });
 
+for (const interfaceTheme of ['minimal', 'classic']) {
+  test(`photo info reads the existing attachment only on demand on desktop and H5 in ${interfaceTheme}`, { timeout: 45_000 },
+    () => checkPhotoInfo(interfaceTheme));
+}
+
+async function checkPhotoInfo(interfaceTheme) {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ colorScheme: 'light' });
+    const workers = [];
+    page.on('worker', worker => workers.push(worker.url()));
+    await page.addInitScript(interfaceTheme => {
+      localStorage.setItem('memocard-web-appearance-v1', JSON.stringify({ interfaceTheme, theme: 'system' }));
+      window.showDirectoryPicker = () => navigator.storage.getDirectory();
+    }, interfaceTheme);
+    await page.goto(baseURL + '/#/notes');
+    let original = await readFile(new URL('../tests/fixtures/images/info.jpg', import.meta.url));
+    if (interfaceTheme === 'classic') {
+      // Large APP segments can push the frame dimensions past the initial 256 KiB read.
+      const frame = original.indexOf(Buffer.from([0xff, 0xc0]));
+      assert.ok(frame > 0);
+      const app = Buffer.alloc(65537);
+      app.set([0xff, 0xe2, 0xff, 0xff]);
+      original = Buffer.concat([original.subarray(0, frame), ...Array(5).fill(app), original.subarray(frame)]);
+    }
+    const file = await page.evaluateHandle(async bytes => {
+      const root = await navigator.storage.getDirectory();
+      const dir = await root.getDirectoryHandle('相片', { create: true });
+      const file = await dir.getFileHandle('R0009313.jpg', { create: true });
+      const image = await file.createWritable();
+      await image.write(new Uint8Array(bytes)); await image.close();
+      const note = await (await root.getFileHandle('旧图.md', { create: true })).createWritable();
+      await note.write('![](相片/R0009313.jpg)'); await note.close();
+      return file;
+    }, Array.from(original));
+    await page.getByRole('button', { name: '打开已有笔记库', exact: true }).click();
+    await page.getByRole('button', { name: '打开 旧图', exact: true }).click();
+    await page.getByRole('button', { name: '查看大图', exact: true }).click();
+    const dialog = page.locator('.ui-note-viewer');
+    const stage = dialog.locator('.photo-stage');
+    const toggle = dialog.getByRole('button', { name: '照片信息' });
+    const modal = page.getByRole('dialog', { name: '照片信息', exact: true });
+    const panel = modal.locator('.photo-info');
+    await toggle.waitFor();
+    assert.ok(!workers.some(url => url.includes('photo-info.worker')));
+    for (const width of [1280, 375]) {
+      await page.setViewportSize({ width, height: 760 });
+      await page.waitForFunction(w => {
+        const frame = document.querySelector('.photo-stage').getBoundingClientRect();
+        return frame.width === w && frame.height === 760;
+      }, width);
+      const closeButton = stage.getByRole('button', { name: '关闭图片', exact: true });
+      await closeButton.waitFor({ state: 'visible', timeout: 3000 });
+      await toggle.click({ trial: true });
+      const button = await toggle.boundingBox();
+      const close = await closeButton.boundingBox();
+      assert.ok(button.y < 64 && Math.abs(button.y - close.y) < 1 && button.x + button.width <= close.x);
+      const bounds = await stage.boundingBox();
+      await toggle.click();
+      await panel.getByText('RICOH GR IIIx HDF', { exact: true }).waitFor({timeout: 6000});
+      const content = await panel.innerText();
+      assert.doesNotMatch(content, /无法读取/);
+      for (const text of ['R0009313', '2026年12月12日', '15:44', '96 × 128', '无镜头信息', 'ISO 250', '40 mm', '0.3 ev', 'ƒ2.8', '1/40 s']) assert.ok(content.includes(text), content);
+      assert.equal(await panel.getByText('查看拍摄坐标').count(), 0);
+      assert.deepEqual(await stage.boundingBox(), bounds);
+      assert.ok(await panel.evaluate(node => node.scrollWidth === node.clientWidth));
+      assert.equal(await modal.getAttribute('data-slot'), 'drawer-popup');
+      assert.equal(await modal.getAttribute('data-swipe-direction'), width === 375 ? 'down' : 'right');
+      assert.equal(await modal.locator('[data-slot="drawer-swipe-handle"]').count(), width === 375 ? 1 : 0);
+      const colors = () => modal.evaluate(node => ({
+        sheet: getComputedStyle(node).backgroundColor,
+        card: getComputedStyle(node.querySelector('.photo-info-card')).backgroundColor,
+        text: getComputedStyle(node.querySelector('.photo-info')).color,
+      }));
+      const light = await colors();
+      assert.equal(await modal.getAttribute('data-interface-theme'), interfaceTheme);
+      assert.notEqual(light.sheet, light.card);
+      assert.equal(interfaceTheme === 'minimal' ? light.card : light.sheet, 'rgb(255, 255, 255)');
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await page.locator('.photo-info-dialog[data-ui-theme=dark]').waitFor();
+      const dark = await colors();
+      assert.notEqual(dark.sheet, light.sheet);
+      assert.notEqual(dark.card, light.card);
+      assert.notEqual(dark.text, light.text);
+      await page.emulateMedia({ colorScheme: 'light' });
+      await page.locator('.photo-info-dialog[data-ui-theme=light]').waitFor();
+      assert.deepEqual(await colors(), light);
+      await page.keyboard.press('Tab');
+      assert.ok(await modal.evaluate(node => node.contains(document.activeElement)));
+      if (width === 375) await modal.getByRole('button', { name: '关闭照片信息' }).click();
+      else await page.keyboard.press('Escape');
+      await modal.waitFor({ state: 'hidden', timeout: 2000 });
+      await page.waitForFunction(() => document.activeElement?.classList.contains('photo-info-toggle'), null, { timeout: 2000 });
+      const zoom = dialog.locator('.note-viewer-zoom button');
+      if (await zoom.count()) assert.equal(await zoom.evaluateAll(buttons => new Set(buttons.map(node => node.offsetTop)).size), 1);
+    }
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    assert.deepEqual(Buffer.from(await file.evaluate(async handle => Array.from(new Uint8Array(await (await handle.getFile()).arrayBuffer())))), original);
+  } finally { await browser.close(); }
+}
+
 test('a note imported on iOS plays its Live Photo and keeps the cover when motion is missing', { timeout: 30_000 }, async () => {
   const browser = await chromium.launch();
   try {
@@ -151,6 +253,19 @@ test('a note imported on iOS plays its Live Photo and keeps the cover when motio
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('alert').filter({ hasText: '实况视频暂时无法播放' }).waitFor();
     assert.ok(await dialog.getByRole('img').isVisible());
+    await directory.evaluate(async (pair, bytes) => {
+      const file = await (await pair.getFileHandle('original.heic', { create: true })).createWritable();
+      await file.write(new Uint8Array(bytes)); await file.close();
+    }, Array.from(await readFile(new URL('../info.heic', fixture))));
+    const info = dialog.getByRole('button', { name: '照片信息' });
+    await info.click();
+    const panel = page.getByRole('dialog', { name: '照片信息' }).locator('.photo-info');
+    await panel.getByText('Apple iPhone 16 Pro').waitFor({ timeout: 6000 });
+    for (const text of ['HEIF', '实况', 'ISO 800', '24 mm', '0 ev', 'ƒ1.78', '1/58 s']) assert.ok((await panel.innerText()).includes(text));
+    await panel.getByText('查看拍摄坐标').click();
+    await panel.getByText('-1.250000, -2.500000').waitFor();
+    await page.getByRole('button', { name: '关闭照片信息' }).click();
+    await panel.waitFor({ state: 'hidden' });
     await directory.evaluate(async (pair, bytes) => {
       const file = await (await pair.getFileHandle('motion.mp4', { create: true })).createWritable();
       await file.write(new Uint8Array(bytes));
@@ -194,6 +309,9 @@ test('DNG with no embedded preview renders from the original file', { timeout: 3
       const img = document.querySelector('[role="dialog"] img');
       return img?.naturalWidth === 64 && img.naturalHeight === 48;
     });
+    await page.getByRole('button', { name: '照片信息' }).click();
+    await page.locator('.photo-info').getByText('MemoCard QA').waitFor({ timeout: 6000 });
+    assert.doesNotMatch(await page.locator('.photo-info').innerText(), /64 × 48/);
     const saved = await page.evaluate(async () => {
       const assets = await (await navigator.storage.getDirectory()).getDirectoryHandle('assets');
       const file = await (await assets.getFileHandle('gradient.DNG')).getFile();
@@ -938,7 +1056,14 @@ test('folder viewer shares upgrades, releases late results and drops a replaced 
     const z=page.getByRole('button',{name:'放大图片'});
     await z.evaluate(btn=>{btn.click();btn.click()});
     await page.waitForFunction(()=>document.querySelector('[role=dialog] .note-zoom-image')?.naturalWidth>960);
-    await page.evaluate(async()=>{await window.replaceZoomPhoto();window.dispatchEvent(new Event('focus'))});
+    await page.evaluate(()=>window.replaceZoomPhoto());
+    await page.getByRole('button', { name: '照片信息' }).click();
+    const info = page.getByRole('dialog', { name: '照片信息' }).locator('.photo-info');
+    await info.locator('[role=status]').filter({ hasText: '图片或笔记库授权已变更' }).waitFor({timeout: 4000});
+    assert.equal(await info.locator('.photo-info-heading').count(), 0);
+    await page.keyboard.press('Escape');
+    await info.waitFor({state: 'hidden'});
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
     await page.getByRole('alert').filter({hasText:'图片或笔记库授权已变更'}).waitFor();
     assert.equal(await popup.count(),0);
     await page.keyboard.press('Escape');

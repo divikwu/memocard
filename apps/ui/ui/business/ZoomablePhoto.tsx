@@ -142,8 +142,8 @@ export function ZoomablePhoto({ origin, alt }: { origin: HTMLImageElement; alt: 
 
   if (error === 'stale') return <p role="alert">图片或笔记库授权已变更，请关闭后重新打开。</p>;
   return <>
-    <img ref={img} className="note-viewer-image note-zoom-image" src={photo.url} alt={alt} draggable={false}
-      style={{ width: `min(960px, 85%, ${76 * seed.ratio}dvh, ${seed.asset.originalWidth ?? 65535}px)`,
+    <img ref={img} data-zoomed={view.scale > 1 || undefined} className="note-viewer-image note-zoom-image" src={photo.url} alt={alt} draggable={false}
+      style={{ width: `min(960px, 85%, ${76 * seed.ratio}cqh, ${seed.asset.originalWidth ?? 65535}px)`,
         transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
       onDoubleClick={e => changeView(view.scale === 1 ? 2 : 1, { x: e.clientX, y: e.clientY })}
       onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); livePointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY }); }}

@@ -19,6 +19,8 @@ export default defineConfig({
     name: "app-content-policy",
     apply: "build",
     generateBundle() {
+      this.emitFile({ type: "asset", fileName: "licenses/exifr.txt",
+        source: readFileSync(new URL("../LICENSE", import.meta.resolve("exifr")), "utf8") });
       const notices = new URL("./licenses/", import.meta.resolve("@wasmedia/wlibraw"));
       const files = ["../../LICENSE", "../../LICENSE-libraw", ...readdirSync(notices).sort()];
       const source = files.map(name => name.split("/").at(-1) + "\n" +

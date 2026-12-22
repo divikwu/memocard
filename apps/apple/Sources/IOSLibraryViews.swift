@@ -1165,7 +1165,9 @@ struct IOSNoteImages: View {
             guard pageIDs.indices.contains(page) else { return }
             shareID = pageIDs[page]
         }
-        let preview = IOSFullScreenImagePreview(pageCountText: images.count > 1 ? pageCountText : "",
+        let preview = IOSFullScreenImagePreview(host: host,
+                                  source: images.indices.contains(page) ? IOSPhotoSource(markdown: images[page], path: path) : nil,
+                                  pageCountText: images.count > 1 ? pageCountText : "",
                                   caption: captions.indices.contains(page) ? captions[page] : nil,
                                   sourceFrame: sourceFrame, sourceRadius: host.appearance.corners.compact,
                                   thumbnail: images.indices.contains(page) ? inlinePhotos.object(forKey: images[page] as NSString)?.image : nil,
@@ -1424,6 +1426,7 @@ private struct PhotoDeletionActions: View {
 
 private struct IOSFullBleedPhotoPager<Content: View>: UIViewRepresentable {
     let showsContent: Bool
+    let swipeUp: () -> Void
     let tap: () -> Void
     var hold: (() -> Void)?
     var currentPhoto: (() -> UIImageView?)?
@@ -1441,6 +1444,10 @@ private struct IOSFullBleedPhotoPager<Content: View>: UIViewRepresentable {
         let recognizer = UITapGestureRecognizer(target: canvas, action: #selector(Canvas.tapped))
         recognizer.cancelsTouchesInView = false
         canvas.addGestureRecognizer(recognizer)
+        let swipe = UISwipeGestureRecognizer(target: canvas, action: #selector(Canvas.swipedUp))
+        swipe.direction = .up
+        swipe.delegate = canvas
+        canvas.addGestureRecognizer(swipe)
         let hold = UILongPressGestureRecognizer(target: canvas, action: #selector(Canvas.held(_:)))
         hold.delegate = canvas
         recognizer.require(toFail: hold)
@@ -1455,6 +1462,7 @@ private struct IOSFullBleedPhotoPager<Content: View>: UIViewRepresentable {
 
     func updateUIView(_ canvas: Canvas, context: Context) {
         canvas.tap = tap
+        canvas.swipeUp = swipeUp
         canvas.hold = hold
         canvas.currentPhoto = currentPhoto
         canvas.longPress?.isEnabled = hold != nil
@@ -1466,9 +1474,19 @@ private struct IOSFullBleedPhotoPager<Content: View>: UIViewRepresentable {
     final class Canvas: UIView, UIGestureRecognizerDelegate {
         var tap: (() -> Void)?
         var hold: (() -> Void)?
+        var swipeUp: (() -> Void)?
+        @objc func swipedUp() { swipeUp?() }
         weak var longPress: UILongPressGestureRecognizer?
         var currentPhoto: (() -> UIImageView?)?
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if gestureRecognizer is UISwipeGestureRecognizer {
+                var ancestor = touch.view
+                while let view = ancestor, view !== self {
+                    if let scroll = view as? UIScrollView, scroll.zoomScale > 1 || scroll.isZooming { return false }
+                    ancestor = view.superview
+                }
+                return true
+            }
             guard let view = currentPhoto?(), view.window != nil else { return true }
             return view.bounds.contains(touch.location(in: view))
         }
@@ -1490,6 +1508,14 @@ struct IOSFullScreenImagePreview<Content: View>: View {
     @State private var pagerVisible = false
     @State private var transitionRevision = 0
     @State private var returningPhoto: (image: UIImage, frame: CGRect)?
+    @ObservedObject var host: NativeHost
+    let source: IOSPhotoSource?
+    @State private var showingInfo = false
+    private struct InfoKey: Hashable {
+        let binding: UUID
+        let source: IOSPhotoSource
+        let revision: Int
+    }
     var pageCountText = ""
     var caption: String?
     var sourceFrame: CGRect?
@@ -1503,12 +1529,46 @@ struct IOSFullScreenImagePreview<Content: View>: View {
     private var showingControls: Bool { sourceFrame == nil || unfolded }
 
     var body: some View {
+        photoStage
+            .environment(\.colorScheme, .dark)
+            .background(Color.black.opacity(showingControls ? 1 : 0).ignoresSafeArea())
+            .presentationBackground(.clear)
+            .statusBarHidden(true)
+            .persistentSystemOverlays(.hidden)
+            .accessibilityAction(.escape, back)
+            .background {
+                Button(action: back) { EmptyView() }.keyboardShortcut(.cancelAction).accessibilityHidden(true)
+            }
+            .sheet(isPresented: $showingInfo) {
+                if let source, let vault = host.vault {
+                    IOSGroupedSheet(appearance: host.appearance, title: "照片信息", detents: [.medium, .large]) {
+                        IOSPhotoInfoPanel(source: source, vault: vault, thumbnail: currentPhoto?()?.image ?? thumbnail)
+                            .id(InfoKey(binding: vault.binding, source: source, revision: host.revision))
+                    }
+                }
+            }
+            .onChange(of: host.vault?.binding) { dismiss() }
+            .onAppear {
+                if sourceFrame != nil, transitionRevision == 0 { setExpanded(true) }
+            }
+    }
+
+    private func showInfo() {
+        if source != nil, host.vault != nil { showingInfo = true }
+    }
+
+    private func back() {
+        if showingInfo { showingInfo = false } else { close() }
+    }
+
+    private var photoStage: some View {
         ZStack(alignment: .bottom) {
             GeometryReader { viewport in
                 let bounds = viewport.frame(in: .global)
                 let photo = returningPhoto ?? thumbnail.map { (image: $0, frame: AVMakeRect(aspectRatio: $0.size, insideRect: bounds)) }
                 let usesSnapshot = sourceFrame != nil && !reduceMotion && photo != nil
-                IOSFullBleedPhotoPager(showsContent: !usesSnapshot || pagerVisible, tap: { setExpanded(!unfolded) }, hold: openPhotoActions, currentPhoto: currentPhoto) {
+                IOSFullBleedPhotoPager(showsContent: !usesSnapshot || pagerVisible, swipeUp: showInfo,
+                                       tap: back, hold: openPhotoActions, currentPhoto: currentPhoto) {
                     content.environment(\.livePhotoPlaybackAllowed, sourceFrame == nil || pagerVisible)
                 }
                     .frame(width: bounds.width, height: bounds.height)
@@ -1526,16 +1586,32 @@ struct IOSFullScreenImagePreview<Content: View>: View {
                 Text(caption).font(.subheadline).foregroundStyle(.white)
                     .multilineTextAlignment(.center).padding(8)
                     .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
-                    .padding(8)
-                    .opacity(showingControls ? 1 : 0)
+                    .padding(8).opacity(showingControls ? 1 : 0)
                     .allowsHitTesting(false)
             }
         }
         .overlay(alignment: .top) {
-            HStack {
+            HStack(spacing: 6) {
                 NativeCloseButton(label: "关闭图片", size: 44) { close() }
-                Spacer()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !pageCountText.isEmpty {
+                    Text(verbatim: pageCountText).font(.headline.monospacedDigit())
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.6), radius: 1)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("full-screen-photo-page")
+                        .allowsHitTesting(false)
+                }
                 HStack(spacing: 0) {
+                    if source != nil {
+                        Button(action: showInfo) {
+                            Image(systemName: showingInfo ? "info.circle.fill" : "info.circle")
+                                .font(.system(size: 21, weight: .medium))
+                                .frame(width: 44, height: 44).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("照片信息")
+                    }
                     if let sort {
                         Button(action: sort) {
                             Image("Property-sort").renderingMode(.template).resizable().scaledToFit()
@@ -1554,35 +1630,18 @@ struct IOSFullScreenImagePreview<Content: View>: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.white)
-                .padding(.horizontal, sort != nil && openPhotoActions != nil ? 4 : 0)
+                .padding(.horizontal, sort != nil || openPhotoActions != nil ? 4 : 0)
                 .editorGlass(in: Capsule())
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
-                .padding(.horizontal, 16)
-                .overlay {
-                    if !pageCountText.isEmpty {
-                        Text(verbatim: pageCountText).font(.headline.monospacedDigit())
-                            .foregroundStyle(.white)
-                            .shadow(color: .black.opacity(0.6), radius: 1)
-                            .accessibilityAddTraits(.isHeader)
-                            .accessibilityIdentifier("full-screen-photo-page")
-                            .allowsHitTesting(false)
-                    }
-                }
-                .opacity(showingControls ? 1 : 0)
-        }
-        .background(Color.black.opacity(showingControls ? 1 : 0).ignoresSafeArea())
-        .presentationBackground(.clear)
-        .preferredColorScheme(.dark)
-        .statusBarHidden(true)
-        .persistentSystemOverlays(.hidden)
-        .accessibilityAction(.escape, close)
-        .onAppear {
-            if sourceFrame != nil, transitionRevision == 0 { setExpanded(true) }
+            .padding(.horizontal, 16)
+            .opacity(showingControls ? 1 : 0)
         }
     }
 
     private func close() {
         setExpanded(false)
+        showingInfo = false
     }
 
     private func setExpanded(_ open: Bool) {
@@ -1806,11 +1865,26 @@ struct IOSZoomableNoteImage: UIViewRepresentable {
             let fit = min(widthScale, bounds.height / image.size.height)
             let size = CGSize(width: image.size.width * fit, height: image.size.height * fit)
             if viewport != bounds.size || (zoomScale == 1 && photo.bounds.size != size) {
+                // Keep the same point centered when the preview changes size while zoomed in.
+                let old = viewport
                 viewport = bounds.size
-                if zoomScale != 1 { setZoomScale(1, animated: false) }
-                photo.frame = CGRect(origin: .zero, size: size)
-                contentSize = size
-                centerRestingImage()
+                if zoomScale == 1 {
+                    photo.frame = CGRect(origin: .zero, size: size)
+                    contentSize = size
+                    centerRestingImage()
+                } else {
+                    func offset(_ position: CGFloat, _ previous: CGFloat, _ extent: CGFloat, _ next: CGFloat, _ fitted: CGFloat) -> CGFloat {
+                        let fraction = (position + previous / 2) / max(previous, extent, 1)
+                        return min(max(0, fitted - next), max(0, fraction * fitted - next / 2))
+                    }
+                    let scaled = CGSize(width: size.width * zoomScale, height: size.height * zoomScale)
+                    let x = offset(contentOffset.x, old.width, contentSize.width, bounds.width, scaled.width)
+                    let y = offset(contentOffset.y, old.height, contentSize.height, bounds.height, scaled.height)
+                    photo.bounds.size = size
+                    contentSize = scaled
+                    centerPhoto()
+                    contentOffset = CGPoint(x: x, y: y)
+                }
             }
         }
 

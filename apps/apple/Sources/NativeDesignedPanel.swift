@@ -181,18 +181,9 @@ struct NativeDesignedPanel: View {
         .fileImporter(isPresented: $host.showPicker, allowedContentTypes: host.pickerTypes) { host.finishPicker($0) }
         .fullScreenCover(item: $preview) { item in
             if let path = item.imagePath {
-                GeometryReader { geometry in
-                    ZStack {
-                        Color.clear.contentShape(Rectangle()).onTapGesture { preview = nil }
-                        NativeAssetImage(host: host, path: path, maxPixels: 2048).scaledToFit()
-                            .frame(width: geometry.size.width * 0.85, height: geometry.size.height * 0.8).onTapGesture {}
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(alignment: .topTrailing) {
-                        NativeCloseButton(label: "关闭图片", size: 44) { preview = nil }.padding(16)
-                    }
+                IOSFullScreenImagePreview(host: host, source: .attachment(path)) {
+                    NativeAssetImage(host: host, path: path, maxPixels: 2048).scaledToFit()
                 }
-                .presentationBackground(.ultraThinMaterial)
             }
         }
         .onAppear { if id == "search" { searchFocused = true } }

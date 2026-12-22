@@ -20,15 +20,18 @@ export async function isAnimated(blob: Blob) {
   return false;
 }
 
-export async function imageGeometry(original: Blob) {
-  // Supported attachments are size-limited when read. Most headers fit in the first slice.
-  const header = new Uint8Array(await original.slice(0, 256 * 1024).arrayBuffer());
-  let info;
-  try { info = imageSize(header); }
+// A JPEG can have multiple APP segments before its frame header.
+export async function encodedImageSize(original: Blob, header: Uint8Array) {
+  try { return imageSize(header); }
   catch (error) {
     if (header.length === original.size) throw error;
-    info = imageSize(new Uint8Array(await original.arrayBuffer()));
+    return imageSize(new Uint8Array(await original.arrayBuffer()));
   }
+}
+
+export async function imageGeometry(original: Blob) {
+  const header = new Uint8Array(await original.slice(0, 256 * 1024).arrayBuffer());
+  const info = await encodedImageSize(original, header);
   const source = (info.orientation ?? 1) >= 5 ? { width: info.height, height: info.width } : info;
   const highDepth = (original.type === 'image/png' && header[24] === 16) || original.type === 'image/heic';
   return { width: source.width, height: source.height, highDepth };

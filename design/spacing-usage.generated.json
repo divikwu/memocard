@@ -285,6 +285,7 @@
         "apps/ui/ui/business/DatePropertyPicker.tsx",
         "apps/ui/ui/business/NoteCollectionFilterChips.tsx",
         "apps/ui/ui/business/NoteCollectionFilterDrawer.tsx",
+        "apps/ui/ui/business/NoteMediaViewer.tsx",
         "apps/ui/ui/business/NoteSearchDialog.tsx",
         "apps/ui/ui/business/PropertyIconPicker.tsx",
         "apps/ui/ui/business/TagsLoading.tsx",
@@ -656,6 +657,7 @@
       "value": "0",
       "consumers": [
         "apps/ui/ui/business/NoteCollectionFilterDrawer.tsx",
+        "apps/ui/ui/business/NoteMediaViewer.tsx",
         "apps/ui/ui/web/WebMoreDrawer.tsx"
       ]
     },
@@ -697,6 +699,7 @@
       "value": "6",
       "consumers": [
         "apps/ui/ui/business/NoteCollectionFilterDrawer.tsx",
+        "apps/ui/ui/business/NoteMediaViewer.tsx",
         "apps/ui/ui/web/WebMoreDrawer.tsx"
       ]
     },
@@ -706,6 +709,7 @@
       "value": "3.5",
       "consumers": [
         "apps/ui/ui/business/NoteCollectionFilterDrawer.tsx",
+        "apps/ui/ui/business/NoteMediaViewer.tsx",
         "apps/ui/ui/web/WebMoreDrawer.tsx"
       ]
     },
@@ -731,6 +735,7 @@
       "value": "4",
       "consumers": [
         "apps/ui/ui/business/NoteCollectionFilterDrawer.tsx",
+        "apps/ui/ui/business/NoteMediaViewer.tsx",
         "apps/ui/ui/web/WebMoreDrawer.tsx"
       ]
     },
@@ -1238,6 +1243,7 @@
       "value": "4",
       "consumers": [
         "apps/ui/ui/business/NoteCollectionFilterDrawer.tsx",
+        "apps/ui/ui/business/NoteMediaViewer.tsx",
         "apps/ui/ui/business/NoteSearchDialog.tsx",
         "apps/ui/ui/components/accordion.tsx",
         "apps/ui/ui/components/button.tsx",
@@ -1281,6 +1287,7 @@
       "consumers": [
         "apps/ui/src/PropertyOptionMenu.core.tsx",
         "apps/ui/ui/business/NoteCollectionFilterDrawer.tsx",
+        "apps/ui/ui/business/NoteMediaViewer.tsx",
         "apps/ui/ui/components/dropdown-menu.tsx",
         "apps/ui/ui/components/input.tsx",
         "apps/ui/ui/components/native-select.tsx",

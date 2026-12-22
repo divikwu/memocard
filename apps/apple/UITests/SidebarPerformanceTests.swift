@@ -1439,6 +1439,12 @@ final class SidebarPerformanceTests: XCTestCase {
         single.tap()
         XCTAssertTrue(app.buttons["关闭图片"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["调整图片顺序"].exists)
+        let info = app.buttons["照片信息"]
+        XCTAssertEqual(info.frame.midY, app.buttons["关闭图片"].frame.midY, accuracy: 2)
+        info.tap()
+        XCTAssertTrue(app.staticTexts["repeat"].waitForExistence(timeout: 5))
+        app.navigationBars["照片信息"].buttons["完成"].tap()
+        XCTAssertTrue(app.buttons["关闭图片"].waitForExistence(timeout: 3))
     }
 
     func testPickingTwoPhotosInJournalKeepsSeparateRowsAfterReopening() throws {
@@ -1528,6 +1534,123 @@ final class SidebarPerformanceTests: XCTestCase {
             XCTAssertEqual(preview.value as? String, "第 2 张图片，共 5 张")
             XCTAssertEqual(preview.frame, source)
         }
+    }
+
+    func testPhotoInfoFollowsThemeChanges() throws {
+        try XCTSkipUnless(phone, "Uses the iPhone settings and notes tabs.")
+        let id = UUID().uuidString.lowercased()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        app.launchArguments = try fixtureVaultArguments(folder: folder, vaultID: id, layout: "cards")
+        try XCTUnwrap(UIImage(systemName: "globe")?.pngData()).write(to: folder.appendingPathComponent("globe.png"))
+        try "![](globe.png)".write(to: folder.appendingPathComponent("Theme Photo.md"), atomically: true, encoding: .utf8)
+        launchToNavigation()
+        var previous: [[UInt8]]?
+        for (mode, style) in [("深色", ""), ("浅色", "经典"), ("浅色", "轻简")] {
+            selectPhoneDestination("settings")
+            app.buttons["settings-theme"].tap()
+            app.buttons[mode].tap()
+            if !style.isEmpty {
+                app.buttons["settings-interfaceTheme"].tap()
+                app.buttons[style].tap()
+            }
+            app.buttons["tab-notes"].tap()
+            app.buttons["筛选笔记"].tap()
+            let reference = try surfaces(at: app.buttons["filter-category-features"], name: mode + style + "-filter")
+            XCTAssertNotEqual(reference, previous)
+            previous = reference
+            dismissFilterSheet()
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "打开 Theme Photo")).firstMatch.tap()
+            app.buttons["预览图片"].firstMatch.tap()
+            app.buttons["照片信息"].tap()
+            let identity = app.descendants(matching: .any)["photo-info-identity"].firstMatch
+            XCTAssertEqual(try surfaces(at: identity, name: mode + style + "-photo"), reference)
+            app.navigationBars["照片信息"].buttons["完成"].tap()
+            app.buttons["关闭图片"].tap()
+            app.buttons["返回"].tap()
+        }
+    }
+
+    func testPhotoInfoFollowsTheVisibleAttachment() throws {
+        let id = UUID().uuidString.lowercased()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        app.launchArguments = try fixtureVaultArguments(folder: folder, vaultID: id, layout: "cards") + ["-ios.collection.gridColumns", "2"]
+        let assets = folder.appendingPathComponent("assets")
+        try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: false)
+        let config = UIImage.SymbolConfiguration(pointSize: 160)
+        let globe = UIImage(systemName: "globe", withConfiguration: config)
+        try XCTUnwrap(globe?.withTintColor(.systemOrange).pngData()).write(to: assets.appendingPathComponent("globe.png"))
+        let sun = try XCTUnwrap(UIImage(systemName: "sun.max.fill", withConfiguration: config))
+        let image = UIGraphicsImageRenderer(size: sun.size).image { _ in sun.withTintColor(.systemOrange).draw(at: .zero) }
+        let url = assets.appendingPathComponent("sun.max.fill.jpg")
+        let output = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil))
+        CGImageDestinationAddImage(output, try XCTUnwrap(image.cgImage), [
+            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFModel: "RICOH GR IIIx HDF"],
+            kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2026:12:13 09:44:00",
+                                            kCGImagePropertyExifISOSpeedRatings: [250], kCGImagePropertyExifFNumber: 2.8,
+                                            kCGImagePropertyExifFocalLength: 26.1, kCGImagePropertyExifFocalLenIn35mmFilm: 40,
+                                            kCGImagePropertyExifExposureBiasValue: 0.3, kCGImagePropertyExifExposureTime: 0.025]
+        ] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(output))
+        let note = folder.appendingPathComponent("Photo Info.md")
+        let body = "![](assets/globe.png)\n\n![](assets/sun.max.fill.jpg)"
+        try body.write(to: note, atomically: true, encoding: .utf8)
+        launchToNavigation()
+        var filterColors: [[UInt8]]?
+        if phone {
+            app.buttons["tab-notes"].tap()
+            app.buttons["筛选笔记"].tap()
+            filterColors = try surfaces(at: app.buttons["filter-category-features"], name: "photo-filter-reference")
+            dismissFilterSheet()
+        }
+        let card = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "打开 Photo Info")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 6))
+        card.tap()
+        let preview = app.buttons["预览图片"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 6))
+        preview.tap()
+        let toggle = app.buttons["照片信息"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        let sort = app.buttons["调整图片顺序"]
+        XCTAssertTrue(sort.waitForExistence(timeout: 3))
+        XCTAssertEqual(toggle.frame.midY, sort.frame.midY, accuracy: 1)
+        XCTAssertLessThanOrEqual(toggle.frame.maxX, sort.frame.minX + 1)
+        XCTAssertGreaterThan(toggle.frame.minX, app.staticTexts["full-screen-photo-page"].frame.maxX)
+        XCTAssertFalse(app.staticTexts["globe"].exists)
+        let first = app.descendants(matching: .any)["第 1 张图片，共 2 张"].firstMatch
+        let originalFrame = first.frame
+        toggle.tap()
+        let closeInfo = app.navigationBars["照片信息"].buttons["完成"]
+        XCTAssertTrue(closeInfo.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["globe"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["这张照片没有可读取的拍摄信息。"].exists)
+        if let filterColors {
+            let identity = app.descendants(matching: .any)["photo-info-identity"].firstMatch
+            XCTAssertEqual(try surfaces(at: identity, name: "photo-info-file"), filterColors)
+        }
+        closeInfo.tap()
+        XCTAssertTrue(closeInfo.waitForNonExistence(timeout: 3))
+        XCTAssertEqual(first.frame, originalFrame)
+        first.swipeLeft()
+        XCTAssertTrue(app.staticTexts["full-screen-photo-page"].wait(for: \.label, toEqual: "2/2", timeout: 3))
+        toggle.tap()
+        XCTAssertTrue(app.staticTexts["sun.max.fill"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["globe"].exists)
+        XCTAssertTrue(app.staticTexts["RICOH GR IIIx HDF"].exists)
+        XCTAssertTrue(app.staticTexts["ISO 250"].exists)
+        keepScreenshot("photo-info-exposure")
+        closeInfo.tap()
+        XCTAssertTrue(app.staticTexts["sun.max.fill"].waitForNonExistence(timeout: 3))
+        let second = app.descendants(matching: .any)["第 2 张图片，共 2 张"].firstMatch
+        second.swipeUp()
+        XCTAssertTrue(app.staticTexts["sun.max.fill"].waitForExistence(timeout: 3))
+        let bar = app.navigationBars["照片信息"]
+        let start = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
+        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.96))
+        start.press(forDuration: 0.1, thenDragTo: bottom, withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(app.staticTexts["sun.max.fill"].waitForNonExistence(timeout: 3))
+        app.buttons["关闭图片"].tap()
+        XCTAssertTrue(toggle.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(try String(contentsOf: note, encoding: .utf8), body)
     }
 
     func testDetailGalleryPinchAndPan() throws {

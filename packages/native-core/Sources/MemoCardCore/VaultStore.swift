@@ -161,6 +161,60 @@ public actor VaultStore {
         }
     }
 
+    public func photoInfo(relativePath: String, expectedBinding: UUID) async throws -> PhotoInfo {
+        try requireBinding(expectedBinding)
+        let (root, _) = try active()
+        let url = try attachmentURL(relativePath, root: root)
+        do {
+            let info = try await readPhotoInfo(url, inside: root, live: Self.isLivePhotoCover(relativePath))
+            try Task.checkCancellation()
+            try requireBinding(expectedBinding)
+            return info
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            throw VaultError(code: "FILE_MISSING", message: "照片文件不存在。", retryable: true)
+        } catch let error as CocoaError where error.code == .fileReadNoPermission {
+            throw VaultError(code: "NO_PERMISSION", message: "没有权限读取这张照片。", retryable: true)
+        }
+    }
+
+    private nonisolated func readPhotoInfo(_ url: URL, inside root: URL, live: Bool) async throws -> PhotoInfo {
+        try Task.checkCancellation()
+        try validate(url, inside: root)
+        if !live, (try? fileType(url)) == nil {
+            let marker = url.deletingLastPathComponent().appendingPathComponent("." + url.lastPathComponent + ".icloud")
+            if (try? fileType(marker)) == .typeRegular {
+                try? FileManager.default.startDownloadingUbiquitousItem(at: url)
+                throw VaultError(code: "FILE_PENDING", message: "原片尚未下载。", retryable: true)
+            }
+        }
+        return try coordinateRead(live ? url.deletingLastPathComponent() : url, inside: root) { item in
+            try Task.checkCancellation()
+            var original = item
+            var pairedSize: Int?
+            if live {
+                let names = try FileManager.default.contentsOfDirectory(atPath: item.path)
+                let name = Self.liveStillName(in: names)
+                original = item.appendingPathComponent(name)
+                try self.validate(original, inside: root)
+                if !names.contains(name), names.contains("." + name + ".icloud") {
+                    try? FileManager.default.startDownloadingUbiquitousItem(at: original)
+                    throw VaultError(code: "FILE_PENDING", message: "原片尚未下载。", retryable: true)
+                }
+                let video = item.appendingPathComponent("paired.mov")
+                if names.contains("paired.mov"), (try? self.validate(video, inside: root)) != nil,
+                   (try? self.fileType(video)) == .typeRegular {
+                    pairedSize = try? video.resourceValues(forKeys: [.fileSizeKey]).fileSize
+                }
+            }
+            try self.requireReadableAttachment(original)
+            return try PhotoInfo(url: original, live: live, pairedByteCount: pairedSize)
+        }
+    }
+
+    private static func liveStillName(in names: [String]) -> String {
+        ["original.heic", "original.heif"].first { names.contains($0) || names.contains("." + $0 + ".icloud") } ?? "cover.jpg"
+    }
+
     private func attachmentURL(_ relativePath: String, root: URL) throws -> URL {
         let components = relativePath.split(separator: "/", omittingEmptySubsequences: false)
         guard !components.isEmpty, (compatible || (components.count >= 2 && components.first == "assets")),
@@ -728,6 +782,11 @@ public actor VaultStore {
                 let scope = try decode(Scope.self, params)
                 try requireBinding(scope.vaultBinding)
                 if let vaultId = scope.vaultId, vaultId != (try active()).1.vaultId { throw VaultError(code: "VAULT_CHANGED", message: "笔记库已切换，请重新打开笔记。") }
+            }
+            if operation == "getPhotoInfo" {
+                struct Request: Decodable { let path: String; let vaultBinding: UUID }
+                let request = try decode(Request.self, params)
+                return try await encode(photoInfo(relativePath: request.path, expectedBinding: request.vaultBinding))
             }
             let operationBinding = binding
             if let task = sourceIndexTask {
@@ -1340,7 +1399,7 @@ public actor VaultStore {
                 try values.encode(capabilities, forKey: .capabilities)
             }
         }
-        let capabilities = ["getStatus", "queryNotes", "getNote", "saveNote", "getNoteProperties", "updateNoteProperty", "setNoteCreatedAt", "getPropertyLabels", "renamePropertyLabel", "getPropertyLayout", "setPropertyLayout", "getPropertyIcons", "setPropertyIcon", "getNotePins", "setNotePinned", "getTagPreferences", "setTagPreferences", "listTags", "listFolders", "resolveLink", "saveDraft", "getDrafts", "dismissDraftReminder", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "importAttachment"]
+        let capabilities = ["getStatus", "queryNotes", "getNote", "saveNote", "getNoteProperties", "updateNoteProperty", "setNoteCreatedAt", "getPropertyLabels", "renamePropertyLabel", "getPropertyLayout", "setPropertyLayout", "getPropertyIcons", "setPropertyIcon", "getNotePins", "setNotePinned", "getTagPreferences", "setTagPreferences", "listTags", "listFolders", "resolveLink", "getPhotoInfo", "saveDraft", "getDrafts", "dismissDraftReminder", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "importAttachment"]
         guard let root, let metadata else {
             return try encode(Status(connected: false, vaultId: nil, vaultName: nil,
                 coverage: Coverage(complete: false, indexed: 0, pending: 0, issues: 0, indexedAt: nil),
@@ -2762,7 +2821,7 @@ public actor VaultStore {
         return try coordinateRead(folder, inside: root) { directory in
             let names = try self.fm.contentsOfDirectory(atPath: directory.path)
             // JPEG originals double as the cover. Other originals retain their format and pairing metadata.
-            let photo = ["original.heic", "original.heif"].first { names.contains($0) || names.contains("." + $0 + ".icloud") } ?? "cover.jpg"
+            let photo = Self.liveStillName(in: names)
             let urls = [photo, "paired.mov"].map { directory.appendingPathComponent($0) }
             for url in urls {
                 try self.validate(url, inside: root)

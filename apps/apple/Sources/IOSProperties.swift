@@ -120,6 +120,7 @@ struct IOSProperties: View {
     @State private var editing: PropertyEntry?
     @State private var pendingBodyTag: String?
     @State private var photoField: PropertyEntry?
+    @State private var previewField: PropertyEntry?
     @State private var choosingPhoto = false
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var hash = ""
@@ -266,6 +267,13 @@ struct IOSProperties: View {
             }
         }
         .presentationDragIndicator(.visible)
+        .fullScreenCover(item: $previewField) { field in
+            let target = displayValue(field)
+            let path = session.path ?? ""
+            IOSFullScreenImagePreview(host: host, source: .link(target: target, path: path, wiki: false)) {
+                IOSResolvedImage(host: host, target: target, source: path, onBlackBackground: true)
+            }
+        }
         .photosPicker(isPresented: $choosingPhoto, selection: $selectedPhoto, matching: .images, preferredItemEncoding: .current)
         .onChange(of: selectedPhoto) { _, item in
             guard let item, let field = photoField else { return }
@@ -368,6 +376,13 @@ struct IOSProperties: View {
                 fieldValue(field, value: value, pills: pills, readOnly: true)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
+            }
+            if alignThumbnail {
+                Button { previewField = field } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right").frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("查看大图 " + title)
             }
         }
     }

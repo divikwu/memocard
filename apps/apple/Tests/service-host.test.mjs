@@ -120,6 +120,22 @@ async function webSession(launchUrl) {
   return (operation, params = {}) => post('/api/bridge', { version: 1, requestId: randomUUID(), operation, params }, cookie);
 }
 
+test('local Web reads original photo metadata only for the authorized vault', async t => {
+  const f = await fixture(t);
+  const request = await webSession((await f.host.command('web-launch')).data.url);
+  const { vaultBinding } = (await (await request('getEnvironment')).json()).data;
+  const path = 'assets/photo.jpg';
+  await mkdir(join(f.root, 'Vault A/assets'), { recursive: true });
+  await copyFile(join(repository, 'tests/fixtures/images/info.jpg'), join(f.root, 'Vault A', path));
+  const info = await (await request('getPhotoInfo', { path, vaultBinding })).json();
+  assert.ok(info.ok, JSON.stringify(info.error));
+  assert.equal(info.data.model, 'RICOH GR IIIx HDF');
+  assert.equal(info.data.width, 96);
+  assert.equal(info.data.equivalent, 40);
+  assert.equal(info.data.lens, undefined);
+  assert.equal((await (await request('getPhotoInfo', { path, vaultBinding: randomUUID() })).json()).error.code, 'UNAUTHORIZED');
+});
+
 test('local Web saves creation time through the shared native store', async t => {
   const f = await fixture(t);
   const request = await webSession((await f.host.command('web-launch')).data.url);

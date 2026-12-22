@@ -36,3 +36,13 @@ export type NoteProperty = {name:string; type:PropertyType | 'unsupported'; valu
 export type NoteProperties = {properties:NoteProperty[]; tagProperty?:NoteProperty; contentHash:string; writable:boolean; definitionHash?:string};
 export type PropertyUpdateResult = Note & {propertyData?:NoteProperties};
 export type PropertyChange = {definition?:boolean; definitionHash?:string; optionRename?:{from:string;to:string}; name:string; renameTo?:string; copyFrom?:string; type?:PropertyType; value?:string | string[] | boolean; remove?:boolean; create?:boolean; options?:PropertyOption[]};
+
+// getPhotoInfo({path, vaultBinding}) reads the original attachment on demand.
+// Camera wall time (YYYY:MM:DD HH:mm:ss) and UTC offset stay separate.
+export type PhotoInfo = {
+  format?: string; filename?: string; byteCount?: number; live: boolean; pairedByteCount?: number;
+  issue?: "unsupported" | "unreadable"; width?: number; height?: number;
+  capturedAt?: string; offset?: string; make?: string; model?: string; lens?: string;
+  focalLength?: number; equivalent?: number; aperture?: number; iso?: number; compensation?: number;
+  seconds?: number; latitude?: number; longitude?: number; place?: string;
+};

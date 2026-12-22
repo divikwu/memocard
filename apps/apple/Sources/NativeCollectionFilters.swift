@@ -25,6 +25,7 @@ struct IOSGroupedSheet<Content: View>: View {
     @Environment(\.dismiss) private var dismiss
     let appearance: IOSAppearance
     let title: String?
+    var detents: Set<PresentationDetent> = [.large]
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -47,7 +48,7 @@ struct IOSGroupedSheet<Content: View>: View {
         .environment(\.iosAppearance, appearance)
         .tint(appearance.tint)
         .presentationBackground(appearance.background)
-        .presentationDetents([.large])
+        .presentationDetents(detents)
         .presentationDragIndicator(.visible)
     }
 }

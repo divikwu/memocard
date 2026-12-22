@@ -1,13 +1,23 @@
-import { BrowserVaultError } from "./browser-file-io";
+import { BrowserVaultError, fileAt, safeParts, type BrowserDirectoryHandle } from "./browser-file-io";
+import { imageType } from "./image-signature";
 
-export function imageType(bytes: Uint8Array): { extension: string; mime: string } | null {
-  const ascii = (start: number, end: number) => String.fromCharCode(...bytes.slice(start, end));
-  if (bytes.length > 24 && bytes.slice(0, 8).every((b, i) => b === [137, 80, 78, 71, 13, 10, 26, 10][i]) && ascii(12, 16) === "IHDR") return { extension: "png", mime: "image/png" };
-  if (bytes.length > 4 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return { extension: "jpg", mime: "image/jpeg" };
-  if (bytes.length > 10 && ["GIF87a", "GIF89a"].includes(ascii(0, 6))) return { extension: "gif", mime: "image/gif" };
-  if (bytes.length > 16 && ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return { extension: "webp", mime: "image/webp" };
-  if (bytes.length > 16 && ascii(4, 8) === "ftyp" && ["heic", "heix", "hevc", "hevx", "mif1", "msf1"].includes(ascii(8, 12))) return { extension: "heic", mime: "image/heic" };
-  return null;
+export function imageScope(path: string, compatible: boolean, allowMotion = false) {
+  const scope = compatible ? 'vault' : 'assets';
+  const allowed = /\.(png|jpe?g|webp|gif|heic|heif|dng)$/i.test(path) || (allowMotion && path.endsWith('.livephoto/motion.mp4'));
+  if (!allowed || safeParts(path, scope).some(part => part.startsWith('.'))) {
+    throw new BrowserVaultError('PATH_NOT_ALLOWED', '只允许读取笔记库中的图片或实况照片附件。');
+  }
+  return scope;
+}
+
+export async function readDisplayAsset(root: BrowserDirectoryHandle, compatible: boolean, path: string, binding: string, scope: string,
+  versions: Map<string, string>, checkBinding: () => void, onCoverVersion?: (version: string) => Promise<Blob | undefined>) {
+  const file = await (await fileAt(root, path, imageScope(path, compatible, true))).getFile();
+  if (path.endsWith('.livephoto/motion.mp4')) {
+    checkBinding();
+    return file.slice(0, file.size, 'video/mp4');
+  }
+  return readImageFile(file, path, binding, scope, versions, checkBinding, onCoverVersion);
 }
 
 export async function readImageFile(file: File, path: string, binding: string, scope: string,

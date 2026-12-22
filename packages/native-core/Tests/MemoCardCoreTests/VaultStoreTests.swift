@@ -3409,6 +3409,101 @@ final class VaultStoreTests: XCTestCase {
         }
     }
 
+    func testDNGHeaderUsesMainCropAndSkipsPreview() throws {
+        let file = temporary.appendingPathComponent("sample.dng")
+        var bytes = Data([0x49, 0x49, 42, 0, 8, 0, 0, 0, 2, 0,
+                          0x12, 0xc6, 1, 0, 4, 0, 0, 0, 1, 4, 0, 0,
+                          74, 1, 4, 0, 1, 0, 0, 0, 38, 0, 0, 0, 0, 0, 0, 0,
+                          2, 0, 254, 0, 4, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+                          0x20, 0xc6, 3, 0, 2, 0, 0, 0, 112, 23, 160, 15, 0, 0, 0, 0])
+        try bytes.write(to: file)
+        let header = try XCTUnwrap(DNGPhotoHeader(url: file))
+        XCTAssertEqual(header.crop?.0, 6000)
+        XCTAssertEqual(header.crop?.1, 4000)
+        bytes[48] = 1
+        try bytes.write(to: file)
+        XCTAssertNil(try DNGPhotoHeader(url: file)?.crop)
+        try bytes.prefix(32).write(to: file)
+        XCTAssertNil(try DNGPhotoHeader(url: file))
+    }
+
+    func testPhotoInfoReadsOriginalWithoutMutatingOldLinksOrAttachments() async throws {
+        let core = try await store()
+        let binding = UUID()
+        try await core.open(url: vault, create: false, binding: binding)
+        let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let images = package.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("tests/fixtures/images")
+        let jpeg = try Data(contentsOf: images.appendingPathComponent("info.jpg"))
+        let heic = try Data(contentsOf: images.appendingPathComponent("info.heic"))
+        let dng = try Data(contentsOf: images.appendingPathComponent("gradient.dng"))
+        try dng.write(to: vault.appendingPathComponent("assets/gradient.dng"))
+        let raw = try await core.photoInfo(relativePath: "assets/gradient.dng", expectedBinding: binding)
+        XCTAssertEqual(raw.format, "DNG")
+        XCTAssertEqual(raw.model, "QA")
+        XCTAssertNil(raw.width)
+        XCTAssertEqual(raw.byteCount, dng.count)
+        let path = "assets/旧图.jpg"
+        let file = vault.appendingPathComponent(path)
+        try jpeg.write(to: file)
+        let resolved = try await core.noteImagePath(target: "../assets/旧图.jpg", sourcePath: "notes/原文.md", wiki: false, expectedBinding: binding)
+        XCTAssertEqual(resolved, path)
+        let old = try await core.photoInfo(relativePath: path, expectedBinding: binding)
+        XCTAssertEqual(old.filename, "旧图")
+        XCTAssertEqual(old.model, "RICOH GR IIIx HDF")
+        XCTAssertEqual(old.width, 96)
+        XCTAssertEqual(old.height, 128)
+        XCTAssertEqual(old.iso, 250)
+        XCTAssertNil(old.latitude)
+        XCTAssertNil(old.lens)
+        XCTAssertEqual(try Data(contentsOf: file), jpeg)
+        let imported = try await core.importAttachment(heic, noteID: nil, requestedPath: nil, expectedBinding: binding)
+        let fresh = try await core.photoInfo(relativePath: imported.relativePath, expectedBinding: binding)
+        XCTAssertNil(fresh.filename)
+        XCTAssertEqual(fresh.make, "Apple")
+        XCTAssertEqual(fresh.capturedAt, "2026:12:12 15:44:11")
+        XCTAssertEqual(fresh.offset, "+08:00")
+        XCTAssertEqual(fresh.compensation, 0)
+        XCTAssertEqual(fresh.equivalent, 24)
+        XCTAssertEqual(fresh.aperture, 1.78)
+        XCTAssertEqual(fresh.latitude, -1.25)
+        XCTAssertEqual(fresh.longitude, -2.5)
+        try Data([0,1,2]).write(to: file)
+        let replaced = try await core.photoInfo(relativePath: path, expectedBinding: binding)
+        XCTAssertEqual(replaced.issue, "unreadable")
+        XCTAssertNil(replaced.model)
+        let dir = vault.appendingPathComponent("assets/sample.livephoto")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        try jpeg.write(to: dir.appendingPathComponent("cover.jpg"))
+        let original = dir.appendingPathComponent("original.heic")
+        let cover = "assets/sample.livephoto/cover.jpg"
+        try Data().write(to: dir.appendingPathComponent(".original.heic.icloud"))
+        try Data().write(to: vault.appendingPathComponent("assets/.cloud.jpg.icloud"))
+        for pending in [cover, "assets/cloud.jpg"] {
+            do {
+                _ = try await core.photoInfo(relativePath: pending, expectedBinding: binding)
+                XCTFail("Must not display a derived cover while the original is pending")
+            } catch let error as VaultError { XCTAssertEqual(error.code, "FILE_PENDING") }
+        }
+        try FileManager.default.removeItem(at: dir.appendingPathComponent(".original.heic.icloud"))
+        try heic.write(to: original)
+        let live = try await core.photoInfo(relativePath: cover, expectedBinding: binding)
+        XCTAssertTrue(live.live)
+        XCTAssertEqual(live.format, "HEIF")
+        XCTAssertEqual(live.byteCount, heic.count)
+        XCTAssertNil(live.pairedByteCount)
+        try Data([1,2,3,4]).write(to: dir.appendingPathComponent("paired.mov"))
+        let paired = try await core.photoInfo(relativePath: cover, expectedBinding: binding)
+        XCTAssertEqual(paired.pairedByteCount, 4)
+        try FileManager.default.removeItem(at: original)
+        try FileManager.default.createSymbolicLink(at: original, withDestinationURL: file)
+        for blocked in [cover, "assets/../file.jpg", "assets/.private/a.jpg", "assets/file.md"] {
+            do {
+                _ = try await core.photoInfo(relativePath: blocked, expectedBinding: binding)
+                XCTFail("Unexpected access")
+            } catch let error as VaultError { XCTAssertTrue(["PATH_NOT_ALLOWED", "SYMLINK_NOT_ALLOWED"].contains(error.code)) }
+        }
+    }
+
     func testNoteImageAspectRatioUsesOrientedDimensions() async throws {
         let core = try await store()
         let binding = UUID()
