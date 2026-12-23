@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 
 final class SidebarPerformanceTests: XCTestCase {
@@ -1694,7 +1695,8 @@ final class SidebarPerformanceTests: XCTestCase {
         XCTAssertTrue(closeInfo.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["globe"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["这张照片没有可读取的拍摄信息。"].exists)
-        XCTAssertTrue(app.buttons["photo-recovery-picker"].exists)
+        XCTAssertFalse(app.buttons["photo-info-map"].exists)
+        XCTAssertEqual(app.buttons["photo-recovery-picker"].label, "补全照片信息")
         if let filterColors {
             let identity = app.descendants(matching: .any)["photo-info-identity"].firstMatch
             XCTAssertEqual(try surfaces(at: identity, name: "photo-info-file"), filterColors)
@@ -1710,6 +1712,7 @@ final class SidebarPerformanceTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["RICOH GR IIIx HDF"].exists)
         XCTAssertTrue(app.staticTexts["ISO 250"].exists)
         keepScreenshot("photo-info-exposure")
+        XCTAssertFalse(app.buttons["photo-recovery-picker"].exists)
         closeInfo.tap()
         XCTAssertTrue(app.staticTexts["sun.max.fill"].waitForNonExistence(timeout: 3))
         let second = app.descendants(matching: .any)["第 2 张图片，共 2 张"].firstMatch
@@ -1723,6 +1726,94 @@ final class SidebarPerformanceTests: XCTestCase {
         app.buttons["关闭图片"].tap()
         XCTAssertTrue(toggle.waitForNonExistence(timeout: 5))
         XCTAssertEqual(try String(contentsOf: note, encoding: .utf8), body)
+    }
+
+    func testPhotoMapOpensTheCaptureLocationInMaps() throws {
+        let id = UUID().uuidString.lowercased()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        app.launchArguments = try fixtureVaultArguments(folder: folder, vaultID: id)
+        let file = folder.appendingPathComponent("Harbour.jpg")
+        let output = try XCTUnwrap(CGImageDestinationCreateWithURL(file as CFURL, "public.jpeg" as CFString, 1, nil))
+        let icon = try XCTUnwrap(UIImage(systemName: "sailboat.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 120)))
+        let image = UIGraphicsImageRenderer(size: icon.size).image { context in
+            UIColor.systemBlue.setFill()
+            context.fill(CGRect(origin: .zero, size: icon.size))
+            icon.withTintColor(.white).draw(at: .zero)
+        }
+        CGImageDestinationAddImage(output, try XCTUnwrap(image.cgImage), [
+            kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 33.8568, kCGImagePropertyGPSLatitudeRef: "S",
+                                           kCGImagePropertyGPSLongitude: 151.2153, kCGImagePropertyGPSLongitudeRef: "E"],
+            kCGImagePropertyIPTCDictionary: [kCGImagePropertyIPTCSubLocation: "Sydney Opera House", kCGImagePropertyIPTCCity: "Sydney"],
+            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFModel: "iPhone 16 Pro"],
+            kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2026:12:12 15:44:11",
+                                            kCGImagePropertyExifISOSpeedRatings: [800], kCGImagePropertyExifFNumber: 1.78,
+                                            kCGImagePropertyExifFocalLenIn35mmFilm: 24, kCGImagePropertyExifExposureTime: 0.017]
+        ] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(output))
+        try "![](Harbour.jpg)".write(to: folder.appendingPathComponent("Harbour.md"), atomically: true, encoding: .utf8)
+        launchToNavigation()
+        app.buttons["打开 Harbour"].tap()
+        let preview = app.buttons["预览图片"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        preview.tap()
+        app.buttons["照片信息"].tap()
+        let map = app.buttons["photo-info-map"]
+        XCTAssertTrue(map.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertEqual(map.label, "Sydney Opera House")
+        XCTAssertFalse(app.buttons["加载地图"].exists)
+        XCTAssertGreaterThan(map.frame.height, 160)
+        XCTAssertLessThanOrEqual(map.frame.maxY, app.frame.maxY)
+        keepScreenshot("photo-info-map")
+        let maps = XCUIApplication(bundleIdentifier: "com.apple.Maps")
+        for y in [0.35, 0.9] {
+            map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y)).tap()
+            XCTAssertTrue(maps.wait(for: .runningForeground, timeout: 10))
+            app.activate()
+            XCTAssertTrue(map.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        }
+        map.press(forDuration: 0.8)
+        let copy = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "复制坐标")).firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 3))
+        copy.tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 3))
+    }
+
+    func testCompletedPhotoRecoveryKeepsUndoAndRestoresPickerAfterUndo() throws {
+        let id = UUID().uuidString.lowercased()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        app.launchArguments = try fixtureVaultArguments(folder: folder, vaultID: id)
+        let path = "globe.png"
+        let image = try XCTUnwrap(UIImage(systemName: "globe")?.pngData())
+        try image.write(to: folder.appendingPathComponent(path))
+        try "![](\(path))".write(to: folder.appendingPathComponent("Recovered.md"), atomically: true, encoding: .utf8)
+        func digest(_ data: Data) -> String {
+            SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        }
+        let fields: [String: Any] = ["capturedAt": "2026:12:12 15:44:11", "model": "iPhone 16 Pro",
+                                     "iso": 800, "seconds": 0.017, "aperture": 1.78, "equivalent": 24,
+                                     "latitude": 48.8584, "longitude": 2.2945]
+        let record = try JSONSerialization.data(withJSONObject: ["version": 1, "digest": digest(image), "fields": fields])
+        try record.write(to: folder.appendingPathComponent(".memocard/photo-info-\(digest(Data(path.utf8))).json"))
+        launchToNavigation()
+        app.buttons["打开 Recovered"].tap()
+        let preview = app.buttons["预览图片"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        preview.tap()
+        app.buttons["照片信息"].tap()
+        let picker = app.buttons["photo-recovery-picker"]
+        let map = app.buttons["photo-info-map"]
+        XCTAssertTrue(map.waitForExistence(timeout: 5))
+        if !app.buttons["撤销补全"].isHittable { app.navigationBars["照片信息"].swipeUp() }
+        XCTAssertTrue(app.staticTexts["已从系统相册补全"].waitForExistence(timeout: 5))
+        XCTAssertFalse(picker.exists)
+        keepScreenshot("photo-info-recovered")
+        app.buttons["撤销补全"].tap()
+        app.alerts.buttons["撤销补全"].tap()
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        XCTAssertFalse(map.exists)
+        XCTAssertFalse(app.buttons["撤销补全"].exists)
+        XCTAssertFalse(app.staticTexts["已从系统相册补全"].exists)
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(path)), image)
     }
 
     func testDetailGalleryPinchAndPan() throws {

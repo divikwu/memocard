@@ -5131,7 +5131,7 @@
         },
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 1997
+          "line": 1996
         },
         {
           "source": "apps/apple/Sources/IOSMarkdown.swift",
@@ -5139,7 +5139,7 @@
         },
         {
           "source": "apps/apple/Sources/IOSPhotoInfo.swift",
-          "line": 159
+          "line": 168
         },
         {
           "source": "apps/apple/Sources/IOSPropertyOptions.swift",
@@ -5165,7 +5165,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSPhotoInfo.swift",
-          "line": 223
+          "line": 232
         }
       ]
     },
@@ -5220,16 +5220,12 @@
           "line": 1131
         },
         {
-          "source": "apps/apple/Sources/IOSPhotoInfo.swift",
-          "line": 266
+          "source": "apps/apple/Sources/IOSPhotoRecoveryViews.swift",
+          "line": 198
         },
         {
           "source": "apps/apple/Sources/IOSPhotoRecoveryViews.swift",
-          "line": 188
-        },
-        {
-          "source": "apps/apple/Sources/IOSPhotoRecoveryViews.swift",
-          "line": 375
+          "line": 385
         },
         {
           "source": "apps/apple/Sources/IOSPropertyOptions.swift",
@@ -5257,6 +5253,10 @@
       "property": "font",
       "value": ".footnote.weight(.semibold)",
       "locations": [
+        {
+          "source": "apps/apple/Sources/IOSPhotoInfo.swift",
+          "line": 282
+        },
         {
           "source": "apps/apple/Sources/IOSTags.swift",
           "line": 432
@@ -5295,7 +5295,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 1616
+          "line": 1615
         }
       ]
     },
@@ -5317,11 +5317,11 @@
         },
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 1604
+          "line": 1603
         },
         {
           "source": "apps/apple/Sources/IOSPhotoInfo.swift",
-          "line": 210
+          "line": 219
         },
         {
           "source": "apps/apple/Sources/NativeCollectionFilters.swift",
@@ -5393,7 +5393,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 1643
+          "line": 1642
         }
       ]
     },
@@ -5421,7 +5421,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSLibraryViews.swift",
-          "line": 1628
+          "line": 1627
         }
       ]
     },

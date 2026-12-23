@@ -32,34 +32,43 @@ struct IOSPhotoInfoPanel: View {
     let source: IOSPhotoSource
     let vault: IOSVault
     let thumbnail: UIImage?
-    @Environment(\.iosAppearance) private var theme
+    let theme: IOSAppearance
     @State private var path = ""
     @State private var info: PhotoInfo?
     @State private var error: String?
     @State private var attempt = 0
 
+    private var coordinate: CLLocationCoordinate2D? {
+        guard let latitude = info?.latitude, let longitude = info?.longitude else { return nil }
+        let point = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+        return CLLocationCoordinate2DIsValid(point) ? point : nil
+    }
+
     var body: some View {
-        IOSForm {
-            if let info {
-                PhotoDetails(info: info, retry: retry)
-                if let lat = info.latitude, let lon = info.longitude {
-                    PhotoLocation(place: info.place, latitude: lat, longitude: lon, thumbnail: thumbnail)
-                } else if let place = info.place {
-                    IOSFormSection { Text(place).iosFormRow() }
-                }
-                IOSPhotoRecoveryActions(vault: vault, path: path, info: info, reload: retry)
-            } else {
-                IOSFormSection {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(error ?? "正在读取照片信息…").foregroundStyle(theme.secondaryText)
-                        if error != nil { Button("重试", action: retry).frame(minHeight: 44) }
-                    }.iosFormRow(verticalPadding: 12)
+        let coordinate = self.coordinate
+        IOSGroupedSheet(appearance: theme, title: "照片信息", detents: [coordinate == nil ? .medium : .height(560), .large]) {
+            IOSForm {
+                if let info {
+                    PhotoDetails(info: info, retry: retry)
+                    if let coordinate {
+                        PhotoLocation(place: info.place, coordinate: coordinate, thumbnail: thumbnail)
+                    } else if let place = info.place {
+                        IOSFormSection { Text(place).iosFormRow() }
+                    }
+                    IOSPhotoRecoveryActions(vault: vault, path: path, info: info, reload: retry)
+                } else {
+                    IOSFormSection {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(error ?? "正在读取照片信息…").foregroundStyle(theme.secondaryText)
+                            if error != nil { Button("重试", action: retry).frame(minHeight: 44) }
+                        }.iosFormRow(verticalPadding: 12)
+                    }
                 }
             }
+            .foregroundStyle(theme.primaryText)
+            .scrollBounceBehavior(.basedOnSize)
+            .accessibilityIdentifier("photo-info-panel")
         }
-        .foregroundStyle(theme.primaryText)
-        .scrollBounceBehavior(.basedOnSize)
-        .accessibilityIdentifier("photo-info-panel")
         .task(id: attempt) {
             do {
                 let relativePath = try await source.resolve(in: vault)
@@ -239,35 +248,87 @@ private struct PhotoDetails: View {
 private struct PhotoLocation: View {
     @Environment(\.iosAppearance) private var theme
     let place: String?
-    let latitude, longitude: Double
+    let coordinate: CLLocationCoordinate2D
     let thumbnail: UIImage?
-    @State private var expanded = false
-    @State private var showMap = false
+    @State private var resolvedPlace: String?
+    @State private var openFailed = false
+
+    private var coordinates: String {
+        String(format: "%.6f, %.6f", coordinate.latitude, coordinate.longitude)
+    }
+
+    private var location: CLLocation {
+        CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+    }
 
     var body: some View {
+        let title = place ?? resolvedPlace ?? coordinates
         IOSFormSection {
-            if showMap {
-                let coordinate = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
-                Map(initialPosition: .region(MKCoordinateRegion(center: coordinate, latitudinalMeters: 750, longitudinalMeters: 750)),
-                    interactionModes: []) {
-                    if let thumbnail {
-                        Annotation("拍摄地点", coordinate: coordinate) {
-                            Image(uiImage: thumbnail).resizable().scaledToFill().frame(width: 44, height: 44)
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white, lineWidth: 3)).shadow(radius: 3)
-                        }.annotationTitles(.hidden)
-                    } else { Marker("拍摄地点", coordinate: coordinate) }
-                }.frame(height: 160)
-            }
-            DisclosureGroup(place ?? "查看拍摄坐标", isExpanded: $expanded) {
-                VStack(alignment: .leading) {
-                    Text(verbatim: String(format: "%.6f, %.6f", latitude, longitude)).textSelection(.enabled)
-                    if !showMap {
-                        Text("加载地图会向 Apple 地图请求此区域。").font(.footnote).foregroundStyle(theme.secondaryText)
-                        Button("加载地图") { showMap = true }.frame(minHeight: 44)
+            Button(action: openMap) {
+                VStack(spacing: 0) {
+                    Map(initialPosition: .region(MKCoordinateRegion(center: coordinate, latitudinalMeters: 750, longitudinalMeters: 750)),
+                        interactionModes: []) {
+                        if let thumbnail {
+                            Annotation("拍摄地点", coordinate: coordinate) {
+                                Image(uiImage: thumbnail).resizable().scaledToFill().frame(width: 44, height: 44)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white, lineWidth: 3)).shadow(radius: 3)
+                            }.annotationTitles(.hidden)
+                        } else { Marker("拍摄地点", coordinate: coordinate) }
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            }.iosFormRow()
+                    .frame(height: 160)
+                    HStack(spacing: 6) {
+                        Text(verbatim: title).lineLimit(2)
+                        Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold))
+                    }
+                    .foregroundStyle(theme.tint)
+                    .iosFormRow()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: title))
+            .accessibilityHint("在地图中查看拍摄地点")
+            .accessibilityIdentifier("photo-info-map")
+            .contextMenu {
+                Button {
+                    UIPasteboard.general.string = coordinates
+                } label: {
+                    Label("复制坐标", systemImage: "doc.on.doc")
+                    Text(verbatim: coordinates)
+                }
+            }
         }
+        .task {
+            guard place == nil, resolvedPlace == nil else { return }
+            let name = try? await lookupPlace()
+            if !Task.isCancelled { resolvedPlace = name }
+        }
+        .alert("无法打开地图", isPresented: $openFailed) {
+            Button("复制坐标") { UIPasteboard.general.string = coordinates }
+            Button("取消", role: .cancel) {}
+        } message: { Text(verbatim: coordinates) }
+    }
+
+    private func lookupPlace() async throws -> String? {
+        if #available(iOS 26, *) {
+            guard let request = MKReverseGeocodingRequest(location: location),
+                  let item = try await request.mapItems.first else { return nil }
+            return item.name ?? item.address?.shortAddress ?? item.addressRepresentations?.cityName
+        }
+        let result = try await CLGeocoder().reverseGeocodeLocation(location).first
+        return result?.areasOfInterest?.first ?? result?.name ?? result?.thoroughfare ?? result?.locality
+    }
+
+    private func openMap() {
+        // Reverse geocoding can snap to a nearby address. Keep the pin on the photo's coordinates.
+        let item: MKMapItem
+        if #available(iOS 26, *) {
+            item = MKMapItem(location: location, address: nil)
+        } else {
+            item = MKMapItem(placemark: MKPlacemark(coordinate: coordinate))
+        }
+        item.name = place ?? resolvedPlace ?? "拍摄地点"
+        openFailed = !item.openInMaps(launchOptions: nil)
     }
 }

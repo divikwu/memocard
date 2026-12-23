@@ -40,6 +40,7 @@ const layoutSvgs = {
   "PhotoShare-Delete02": renderGlyph(require("@hugeicons/core-free-icons/Delete02Icon"), 48, 4),
   "PhotoShare-Download01": renderGlyph(require("@hugeicons/core-free-icons/Download01Icon"), 48, 4),
   "PhotoShare-Copy01": renderGlyph(require("@hugeicons/core-free-icons/Copy01Icon"), 48, 4),
+  "Sidebar-image-recovery": renderGlyph(require("@hugeicons/core-free-icons/ImageCounterClockwiseIcon")),
   "Sidebar-emoji-smile": renderGlyph(require("@hugeicons/core-free-icons/SmileIcon")),
   "Sidebar-emoji-spoon-and-fork": renderGlyph(require("@hugeicons/core-free-icons/SpoonAndForkIcon")),
   "Sidebar-emoji-shapes": renderGlyph(require("@hugeicons/core-free-icons/ShapesIcon")),

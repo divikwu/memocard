@@ -13,7 +13,7 @@ async function digest(file: File) {
 }
 
 function text(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0 && value.length <= 256 && !/\p{Cc}/u.test(value);
+  return typeof value === 'string' && value.length <= 256 && value.trim().length > 0 && !/\p{Cc}/u.test(value);
 }
 
 // A vault may be edited outside MemoCard. Only fill capture fields, never replace
