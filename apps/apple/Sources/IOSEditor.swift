@@ -501,14 +501,18 @@ final class IOSEditSession: Identifiable {
             let directory = try await IOSLivePhotoImport.prepare(live)
             defer { try? FileManager.default.removeItem(at: directory) }
             try Task.checkCancellation()
-            return try await vault.core.importLivePhoto(from: directory, noteID: noteID, requestedPath: path, expectedBinding: vault.binding)
+            let imported = try await vault.core.importLivePhoto(from: directory, noteID: noteID, requestedPath: path, expectedBinding: vault.binding)
+            if preview == nil { IOSPhotoLink.remember(item, root: vault.url, path: imported.relativePath) }
+            return imported
         }
         let still = preview == nil ? try await item.loadTransferable(type: PickedPhoto.self) : try await capturePhoto
         try Task.checkCancellation()
         guard let photo = still else {
             throw VaultError(code: "INVALID_ATTACHMENT", message: "未能从相册读取这张图片，请重新选择。")
         }
-        return try await vault.core.importAttachment(photo.bytes, noteID: noteID, requestedPath: path, expectedBinding: vault.binding)
+        let imported = try await vault.core.importAttachment(photo.bytes, noteID: noteID, requestedPath: path, expectedBinding: vault.binding)
+        if preview == nil { IOSPhotoLink.remember(item, root: vault.url, path: imported.relativePath) }
+        return imported
     }
     func cancelPhoto(_ photo: PendingCapturePhoto) {
         photos.removeAll { $0.pending === photo }
@@ -529,6 +533,7 @@ final class IOSEditSession: Identifiable {
                         return
                     }
                     if let index = photos.firstIndex(where: { $0.id == photo.id }) {
+                        IOSPhotoLink.remember(photo.item, root: vault.url, path: imported.relativePath)
                         photos[index] = .ready(Attachment(id: photo.id, path: imported.relativePath,
                                                          markdown: "![](" + imported.markdownPath + ")", thumbnail: photo.thumbnail))
                     }
@@ -588,7 +593,7 @@ struct IOSPhotoButton: View {
     let host: NativeHost
     @State private var photos: [PhotosPickerItem] = []
     var body: some View {
-        PhotosPicker(selection: $photos, selectionBehavior: .ordered, matching: .images, preferredItemEncoding: .current) {
+        PhotosPicker(selection: $photos, selectionBehavior: .ordered, matching: .images, preferredItemEncoding: .current, photoLibrary: .shared()) {
             Image("Sidebar-tag-image").renderingMode(.template).resizable().scaledToFit().frame(width: 20, height: 20).frame(
                 width: 44, height: 44)
         }
@@ -1169,7 +1174,7 @@ private struct IOSEditorContent: View {
 
     var body: some View {
         editorSurface
-        .photosPicker(isPresented: $choosingPhoto, selection: $photos, selectionBehavior: .ordered, matching: .images, preferredItemEncoding: .current)
+        .photosPicker(isPresented: $choosingPhoto, selection: $photos, selectionBehavior: .ordered, matching: .images, preferredItemEncoding: .current, photoLibrary: .shared())
         .onChange(of: photos) { _, items in
             guard !items.isEmpty else { return }
             photos = []

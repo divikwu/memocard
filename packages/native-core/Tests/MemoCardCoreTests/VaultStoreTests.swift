@@ -3427,6 +3427,165 @@ final class VaultStoreTests: XCTestCase {
         XCTAssertNil(try DNGPhotoHeader(url: file))
     }
 
+    func testPhotoRecoveryPreservesSourceConsentAndConcurrentChanges() async throws {
+        let core = try await store()
+        let binding = UUID()
+        try await core.open(url: vault, create: false, binding: binding)
+        let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let images = package.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("tests/fixtures/images")
+        let source = images.appendingPathComponent("info.heic")
+        let original = try PhotoOriginal(url: source, filename: "IMG_6963.HEIC")
+        let path = "assets/旧图.jpg"
+        let file = vault.appendingPathComponent(path)
+        let note = vault.appendingPathComponent("notes/旧图.md")
+        let markdown = Data("![](../assets/旧图.jpg)".utf8)
+        try markdown.write(to: note)
+        let encoded = try XCTUnwrap(CGImageSourceCreateWithURL(source as CFURL, nil))
+        let pixels = try XCTUnwrap(CGImageSourceCreateThumbnailAtIndex(encoded, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 144] as CFDictionary))
+        let output = try XCTUnwrap(CGImageDestinationCreateWithURL(file as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(output, pixels, [kCGImagePropertyExifDictionary: [kCGImagePropertyExifISOSpeedRatings: [100]]] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(output))
+        let before = try Data(contentsOf: file)
+        let paths = try await core.photoRecoveryPaths(expectedBinding: binding)
+        XCTAssertEqual(paths, [path])
+        let pending = try await core.photoRecoveryTarget(path, expectedBinding: binding, missingOnly: true)
+        let target = try XCTUnwrap(pending)
+        XCTAssertEqual(target.match(original), .review)
+        XCTAssertFalse(target.changes(from: original, includeLocation: false).hasLocation)
+        XCTAssertTrue(target.changes(from: original, includeLocation: true).hasLocation)
+        let other = try PhotoOriginal(url: images.appendingPathComponent("large-monochrome.png"), filename: nil)
+        await expectCode("PHOTO_MISMATCH") { _ = try await core.recoverPhoto(target, from: other, includeLocation: true) }
+        let first = try await core.recoverPhoto(target, from: original, includeLocation: false)
+        XCTAssertEqual(first.added.originalFilename, "IMG_6963.HEIC")
+        XCTAssertFalse(first.added.hasLocation)
+        let record = vault.appendingPathComponent(".memocard/" + PhotoSupplement.filename(path))
+        let saved = try JSONDecoder().decode(PhotoSupplement.self, from: Data(contentsOf: record))
+        XCTAssertNil(saved.fields.latitude)
+        XCTAssertNil(saved.fields.longitude)
+        XCTAssertNil(saved.fields.iso)
+        let newRead = try await core.photoRecoveryTarget(path, expectedBinding: binding)
+        let next = try XCTUnwrap(newRead)
+        XCTAssertEqual(next.info.model, original.fields.model)
+        XCTAssertEqual(next.info.iso, 100)
+        XCTAssertEqual(next.info.compensation, 0)
+        XCTAssertEqual(next.info.format, "JPEG")
+        XCTAssertEqual(next.info.filename, "旧图")
+        XCTAssertEqual(next.info.originalFilename, "IMG_6963.HEIC")
+        XCTAssertNil(next.info.latitude)
+        await expectCode("HASH_CONFLICT") { _ = try await core.recoverPhoto(target, from: original, includeLocation: true) }
+        let second = try await core.recoverPhoto(next, from: original, includeLocation: true)
+        let withLocation = try await core.photoInfo(relativePath: path, expectedBinding: binding)
+        XCTAssertEqual(withLocation.latitude, -1.25)
+        await expectCode("HASH_CONFLICT") { try await core.undoPhotoRecovery(first) }
+        try await core.undoPhotoRecovery(second)
+        let restored = try await core.photoInfo(relativePath: path, expectedBinding: binding)
+        XCTAssertEqual(restored.supplementHash, next.info.supplementHash)
+        try await core.removePhotoSupplement(path, hash: XCTUnwrap(restored.supplementHash), expectedBinding: binding)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: record.path))
+        XCTAssertEqual(try Data(contentsOf: file), before)
+        XCTAssertEqual(try Data(contentsOf: note), markdown)
+        _ = try await core.recoverPhoto(target, from: original, includeLocation: false)
+        try Data(contentsOf: images.appendingPathComponent("info.jpg")).write(to: file)
+        let replacement = try await core.photoInfo(relativePath: path, expectedBinding: binding)
+        XCTAssertNil(replacement.originalFilename)
+        XCTAssertEqual(replacement.supplementUnavailable, true)
+        await expectCode("HASH_CONFLICT") { try await core.undoPhotoRecovery(first) }
+        try before.write(to: file)
+        try await core.open(url: vault, create: false, binding: UUID())
+        await expectCode("UNAUTHORIZED") { try await core.undoPhotoRecovery(first) }
+    }
+
+    func testPhotoRecoveryIgnoresHiddenFilesAndBlocksUnavailableSidecars() async throws {
+        let core = try await store()
+        let binding = UUID()
+        try await core.open(url: vault, create: false, binding: binding)
+        let path = "assets/旧图.jpg"
+        let fm = FileManager.default
+        let file = vault.appendingPathComponent(path)
+        let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let fixture = package.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("tests/fixtures/images/info.jpg")
+        try fm.copyItem(at: fixture, to: file)
+        try fm.copyItem(at: fixture, to: vault.appendingPathComponent("assets/.hidden.jpg"))
+        try fm.createSymbolicLink(at: vault.appendingPathComponent("assets/alias.jpg"), withDestinationURL: file)
+        let bundle = vault.appendingPathComponent("assets/demo.livephoto")
+        try fm.createDirectory(at: bundle, withIntermediateDirectories: true)
+        try fm.copyItem(at: file, to: bundle.appendingPathComponent("cover.jpg"))
+        try fm.copyItem(at: file, to: bundle.appendingPathComponent("original.heic"))
+        try Data().write(to: vault.appendingPathComponent("assets/.cloud.jpg.icloud"))
+        try Data().write(to: vault.appendingPathComponent("assets/.other.md.icloud"))
+        let paths = try await core.photoRecoveryPaths(expectedBinding: binding)
+        XCTAssertEqual(paths, ["assets/cloud.jpg", "assets/demo.livephoto/cover.jpg", path])
+        await expectCode("FILE_PENDING") {
+            _ = try await core.photoRecoveryTarget("assets/cloud.jpg", expectedBinding: binding, missingOnly: true)
+        }
+        let name = PhotoSupplement.filename(path)
+        let sidecar = vault.appendingPathComponent(".memocard/" + name)
+        let marker = vault.appendingPathComponent(".memocard/." + name + ".icloud")
+        try Data().write(to: marker)
+        await expectCode("FILE_PENDING") { _ = try await core.photoRecoveryTarget(path, expectedBinding: binding) }
+        try fm.removeItem(at: marker)
+        try fm.createSymbolicLink(at: sidecar, withDestinationURL: file)
+        await expectCode("SYMLINK_NOT_ALLOWED") { _ = try await core.photoRecoveryTarget(path, expectedBinding: binding) }
+        try fm.removeItem(at: sidecar)
+        let source = try PhotoOriginal(url: fixture, filename: "R0009313.JPG", latitude: 1, longitude: 2)
+        let digest = try PhotoSupplement.digest(file)
+        for fields in [["latitude": 30], ["unknownField": 42]] {
+            let partial = try JSONSerialization.data(withJSONObject: ["version": 1, "digest": digest, "fields": fields])
+            try partial.write(to: sidecar)
+            let read = try await core.photoRecoveryTarget(path, expectedBinding: binding)
+            let target = try XCTUnwrap(read)
+            await expectCode("INVALID_SUPPLEMENT") {
+                _ = try await core.recoverPhoto(target, from: source, includeLocation: true)
+            }
+            XCTAssertEqual(try Data(contentsOf: sidecar), partial)
+        }
+        let invalid = Data("invalid record".utf8)
+        try invalid.write(to: sidecar)
+        let read = try await core.photoInfo(relativePath: path, expectedBinding: binding)
+        XCTAssertEqual(read.model, "RICOH GR IIIx HDF")
+        XCTAssertEqual(read.supplementUnavailable, true)
+        await expectCode("INVALID_SUPPLEMENT") { _ = try await core.photoRecoveryTarget(path, expectedBinding: binding) }
+        XCTAssertEqual(try Data(contentsOf: sidecar), invalid)
+    }
+
+    func testPhotoRecoveryRejectsImpossibleTimesAndAllowsRepair() throws {
+        let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let fixture = package.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("tests/fixtures/images/info.jpg")
+        var info = try PhotoInfo(url: fixture, live: false, pairedByteCount: nil)
+        info.capturedAt = nil
+        info.offset = nil
+        let invalid = PhotoFields(capturedAt: "2025:02:29 18:14:56", offset: "+99:99")
+        XCTAssertTrue(invalid.missing(in: info, includeLocation: false).isEmpty)
+        info.capturedAt = "0000:00:00 00:00:00"
+        info.offset = "+26:01"
+        XCTAssertTrue(info.needsRecovery)
+        info.apply(PhotoFields(capturedAt: "2024:02:29 18:14:56", offset: "+08:00"))
+        XCTAssertEqual(info.capturedAt, "2024:02:29 18:14:56")
+        XCTAssertEqual(info.offset, "+08:00")
+    }
+
+    func testPhotoRecoveryDigestAndMetadataValidation() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let block = Data(repeating: 7, count: 8 * 1024 * 1024)
+        let tail = Data([1, 2])
+        try (block + tail).write(to: url)
+        XCTAssertEqual(try PhotoSupplement.digest(url), sha256(Data((sha256(block) + sha256(tail)).utf8)))
+        XCTAssertEqual(PhotoSupplement.filename("assets/e\u{301}.jpg"), PhotoSupplement.filename("assets/é.jpg"))
+        var info = try PhotoInfo(url: url, live: false, pairedByteCount: nil)
+        info.capturedAt = "2026:12:12 15:44:11"
+        info.compensation = 0
+        info.apply(PhotoFields(originalFilename: "../IMG.jpg", offset: "+08:00", aperture: -3,
+                               compensation: 0.5, latitude: 0, longitude: 200))
+        XCTAssertNil(info.originalFilename)
+        XCTAssertEqual(info.offset, "+08:00")
+        XCTAssertEqual(info.compensation, 0)
+        XCTAssertNil(info.aperture)
+        XCTAssertNil(info.latitude)
+    }
+
     func testPhotoInfoReadsOriginalWithoutMutatingOldLinksOrAttachments() async throws {
         let core = try await store()
         let binding = UUID()

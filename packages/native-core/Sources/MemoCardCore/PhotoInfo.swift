@@ -6,6 +6,9 @@ import UniformTypeIdentifiers
 public struct PhotoInfo: Encodable, Sendable {
     public var format: String?
     public var filename: String?
+    public var originalFilename: String?
+    public var supplementHash: String?
+    public var supplementUnavailable: Bool?
     public var byteCount: Int?
     public var pairedByteCount: Int?
     public var live = false
@@ -26,6 +29,26 @@ public struct PhotoInfo: Encodable, Sendable {
     public var latitude: Double?
     public var longitude: Double?
     public var place: String?
+
+    private static let cameraClock: DateFormatter = {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.timeZone = TimeZone(secondsFromGMT: 0)
+        format.dateFormat = "yyyy:MM:dd HH:mm:ss"
+        return format
+    }()
+
+    static func validTime(_ value: String?) -> String? {
+        guard let value, value.utf8.count == 19, let date = cameraClock.date(from: value),
+              cameraClock.string(from: date) == value else { return nil }
+        return value
+    }
+
+    static func validOffset(_ value: String?) -> String? {
+        guard let value, value.utf8.count == 6,
+              value.range(of: #"^[+-]((0[0-9]|1[0-3]):[0-5][0-9]|14:00)$"#, options: .regularExpression) != nil else { return nil }
+        return value
+    }
 
     init(url: URL, live: Bool, pairedByteCount: Int?) throws {
         self.live = live
@@ -69,8 +92,8 @@ public struct PhotoInfo: Encodable, Sendable {
             guard let n = (value as? NSNumber)?.doubleValue, n.isFinite, signed || n > 0 else { return nil }
             return n
         }
-        capturedAt = text(exif[kCGImagePropertyExifDateTimeOriginal])
-        offset = text(exif[kCGImagePropertyExifOffsetTimeOriginal])
+        capturedAt = Self.validTime(text(exif[kCGImagePropertyExifDateTimeOriginal]))
+        offset = Self.validOffset(text(exif[kCGImagePropertyExifOffsetTimeOriginal]))
         make = text(tiff[kCGImagePropertyTIFFMake]) ?? dngHeader?.make
         model = text(tiff[kCGImagePropertyTIFFModel]) ?? dngHeader?.model
         lens = text(exif[kCGImagePropertyExifLensModel])

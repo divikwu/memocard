@@ -40,6 +40,7 @@ export type PropertyChange = {definition?:boolean; definitionHash?:string; optio
 // getPhotoInfo({path, vaultBinding}) reads the original attachment on demand.
 // Camera wall time (YYYY:MM:DD HH:mm:ss) and UTC offset stay separate.
 export type PhotoInfo = {
+  originalFilename?: string; supplementHash?: string; supplementUnavailable?: boolean;
   format?: string; filename?: string; byteCount?: number; live: boolean; pairedByteCount?: number;
   issue?: "unsupported" | "unreadable"; width?: number; height?: number;
   capturedAt?: string; offset?: string; make?: string; model?: string; lens?: string;

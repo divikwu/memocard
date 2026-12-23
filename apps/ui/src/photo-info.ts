@@ -1,4 +1,5 @@
 import type { PhotoInfo } from '@memocard/contracts';
+import { cameraDate } from './photo-date';
 import { request } from './bridge';
 import type { ResolvedLink } from './vault-links';
 
@@ -40,10 +41,8 @@ export function photoError(error: unknown) {
 }
 
 function cameraTime(value?: string) {
-  if (!value || !/^\d{4}:\d\d:\d\d \d\d:\d\d:\d\d$/.test(value)) return;
-  const iso = value.slice(0, 10).replaceAll(':', '-') + 'T' + value.slice(11);
-  const date = new Date(iso + 'Z');
-  if (!Number.isFinite(+date) || !date.toISOString().startsWith(iso)) return;
+  const date = cameraDate(value);
+  if (!date) return;
   return new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'UTC', year: 'numeric', month: 'long', day: 'numeric', weekday: 'long', hour: '2-digit', minute: '2-digit',
   }).format(date).replace('日星期', '日 星期');

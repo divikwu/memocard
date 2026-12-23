@@ -5,6 +5,7 @@
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>MemoCard note</string><key>CFBundleURLSchemes</key><array><string>memocard</string></array></dict></array>
 <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
 <key>LSSupportsOpeningDocumentsInPlace</key><true/>
+<key>NSPhotoLibraryUsageDescription</key><string>在本机比对笔记照片与相册原图，经你确认后补全拍摄信息。也可以只允许访问部分照片。</string>
 <key>NSPhotoLibraryAddUsageDescription</key><string>将你选择的笔记图片保存到系统相册。</string>
 <key>UIAppFonts</key><array>
 <string>NoteFonts/NotoSerif.ttf</string>

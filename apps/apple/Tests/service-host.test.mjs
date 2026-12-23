@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { requestNativeWithBinding } from '../../mcp/src/native-client.ts';
 
@@ -133,6 +133,17 @@ test('local Web reads original photo metadata only for the authorized vault', as
   assert.equal(info.data.width, 96);
   assert.equal(info.data.equivalent, 40);
   assert.equal(info.data.lens, undefined);
+  const hash = value => createHash('sha256').update(value).digest('hex');
+  const record = join(f.root, 'Vault A/.memocard', 'photo-info-' + hash(path) + '.json');
+  const digest = hash(await readFile(join(f.root, 'Vault A', path)));
+  await writeFile(record, JSON.stringify({ version: 1, digest, fields: { iso: 42, lens: 'Recovered', originalFilename: 'R0009313.JPG' } }));
+  const recovered = (await (await request('getPhotoInfo', { path, vaultBinding })).json()).data;
+  assert.equal(recovered.lens, 'Recovered');
+  assert.equal(recovered.iso, 250);
+  assert.equal(recovered.originalFilename, 'R0009313.JPG');
+  assert.ok(recovered.supplementHash);
+  await rm(record);
+  assert.equal((await (await request('getPhotoInfo', { path, vaultBinding })).json()).data.lens, undefined);
   assert.equal((await (await request('getPhotoInfo', { path, vaultBinding: randomUUID() })).json()).error.code, 'UNAUTHORIZED');
 });
 

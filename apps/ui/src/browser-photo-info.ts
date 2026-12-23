@@ -1,3 +1,4 @@
+import { supplementedPhoto } from './browser-photo-supplement';
 import { imageScope } from './browser-image-type';
 import type { PhotoInfo } from '@memocard/contracts';
 import { BrowserVaultError, type BrowserDirectoryHandle } from './browser-file-io';
@@ -30,13 +31,14 @@ export async function browserPhotoInfo(root: BrowserDirectoryHandle, path: strin
   const worker = new Worker(new URL('./photo-info.worker.ts', import.meta.url), { type: 'module' });
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await new Promise<PhotoInfo>((resolve, reject) => {
+    const info = await new Promise<PhotoInfo>((resolve, reject) => {
       const fail = () => reject(new BrowserVaultError('IO_ERROR', '无法读取照片信息。', true));
       timer = setTimeout(fail, 15000);
       worker.onerror = fail;
       worker.onmessage = ({ data }: MessageEvent<PhotoInfo>) => resolve(data);
       worker.postMessage({ file, live, pairedByteCount: video?.size });
     });
+    return supplementedPhoto(root, path, file, info);
   } finally {
     clearTimeout(timer);
     worker.terminate();

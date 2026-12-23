@@ -12,7 +12,7 @@ enum IOSPhotoSource: Hashable {
         self = .link(target: link.target, path: path, wiki: link.wiki)
     }
 
-    func read(from vault: IOSVault) async throws -> PhotoInfo {
+    func resolve(in vault: IOSVault) async throws -> String {
         let relativePath: String
         switch self {
         case .attachment(let path): relativePath = path
@@ -24,7 +24,7 @@ enum IOSPhotoSource: Hashable {
             relativePath = resolved
         }
         try Task.checkCancellation()
-        return try await vault.core.photoInfo(relativePath: relativePath, expectedBinding: vault.binding)
+        return relativePath
     }
 }
 
@@ -33,6 +33,7 @@ struct IOSPhotoInfoPanel: View {
     let vault: IOSVault
     let thumbnail: UIImage?
     @Environment(\.iosAppearance) private var theme
+    @State private var path = ""
     @State private var info: PhotoInfo?
     @State private var error: String?
     @State private var attempt = 0
@@ -46,6 +47,7 @@ struct IOSPhotoInfoPanel: View {
                 } else if let place = info.place {
                     IOSFormSection { Text(place).iosFormRow() }
                 }
+                IOSPhotoRecoveryActions(vault: vault, path: path, info: info, reload: retry)
             } else {
                 IOSFormSection {
                     VStack(alignment: .leading, spacing: 8) {
@@ -60,8 +62,9 @@ struct IOSPhotoInfoPanel: View {
         .accessibilityIdentifier("photo-info-panel")
         .task(id: attempt) {
             do {
-                let result = try await source.read(from: vault)
-                if !Task.isCancelled { info = result }
+                let relativePath = try await source.resolve(in: vault)
+                let result = try await vault.core.photoInfo(relativePath: relativePath, expectedBinding: vault.binding)
+                if !Task.isCancelled { path = relativePath; info = result }
             } catch {
                 guard !Task.isCancelled else { return }
                 switch (error as? VaultError)?.code {
@@ -82,6 +85,30 @@ struct IOSPhotoInfoPanel: View {
     }
 }
 
+enum IOSPhotoFormat {
+    static func date(_ value: String?, precise: Bool = false) -> String? {
+        guard let value else { return nil }
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.timeZone = TimeZone(secondsFromGMT: 0)
+        format.dateFormat = "yyyy:MM:dd HH:mm:ss"
+        guard let date = format.date(from: value), format.string(from: date) == value else { return nil }
+        format.locale = Locale(identifier: "zh_CN")
+        format.dateFormat = precise ? "yyyy年M月d日 HH:mm:ss" : "yyyy年M月d日 EEEE HH:mm"
+        return format.string(from: date)
+    }
+
+    static func decimal(_ value: Double, _ digits: Int = 2) -> String {
+        value.formatted(.number.locale(Locale(identifier: "en_US_POSIX")).grouping(.never).precision(.fractionLength(0...digits)))
+    }
+
+    static func shutter(_ seconds: Double) -> String {
+        let reciprocal = (1 / seconds).rounded()
+        return seconds <= 0.5 && abs(reciprocal * seconds - 1) < 0.02
+            ? "1/" + decimal(reciprocal) + " s" : decimal(seconds, 4) + " s"
+    }
+}
+
 private struct PhotoDetails: View {
     @Environment(\.iosAppearance) private var theme
     let info: PhotoInfo
@@ -94,45 +121,25 @@ private struct PhotoDetails: View {
         return [info.make, info.model].compactMap { $0 }.joined(separator: " ")
     }
 
-    private var date: String? {
-        guard let value = info.capturedAt else { return nil }
-        let format = DateFormatter()
-        format.locale = Locale(identifier: "en_US_POSIX")
-        format.timeZone = TimeZone(secondsFromGMT: 0)
-        format.dateFormat = "yyyy:MM:dd HH:mm:ss"
-        guard let date = format.date(from: value), format.string(from: date) == value else { return nil }
-        format.locale = Locale(identifier: "zh_CN")
-        format.dateFormat = "yyyy年M月d日 EEEE HH:mm"
-        return format.string(from: date)
-    }
-
-    private func decimal(_ value: Double, _ digits: Int = 2) -> String {
-        value.formatted(.number.locale(Locale(identifier: "en_US_POSIX")).grouping(.never).precision(.fractionLength(0...digits)))
-    }
-
-    private var equivalent: String? { info.equivalent.map { decimal($0) + " mm" } }
-    private var aperture: String? { info.aperture.map { "ƒ" + decimal($0) } }
+    private var equivalent: String? { info.equivalent.map { IOSPhotoFormat.decimal($0) + " mm" } }
+    private var aperture: String? { info.aperture.map { "ƒ" + IOSPhotoFormat.decimal($0) } }
 
     private var exposure: [String] {
-        let shutter = info.seconds.map { seconds in
-            let reciprocal = (1 / seconds).rounded()
-            return seconds <= 0.5 && abs(reciprocal * seconds - 1) < 0.02
-                ? "1/" + decimal(reciprocal) + " s" : decimal(seconds, 4) + " s"
-        }
-        return [info.iso.map { "ISO " + decimal($0) }, equivalent,
-                info.compensation.map { decimal($0, 1) + " ev" }, aperture, shutter].compactMap { $0 }
+        let shutter = info.seconds.map(IOSPhotoFormat.shutter)
+        return [info.iso.map { "ISO " + IOSPhotoFormat.decimal($0) }, equivalent,
+                info.compensation.map { IOSPhotoFormat.decimal($0, 1) + " ev" }, aperture, shutter].compactMap { $0 }
     }
 
     private func size(_ bytes: Int) -> String {
         let divisor = bytes >= 1_000_000 ? 1_000_000 : bytes >= 1000 ? 1000 : 1
-        return decimal(Double(bytes) / Double(divisor), 1) + (divisor == 1 ? " B" : divisor == 1000 ? " KB" : " MB")
+        return IOSPhotoFormat.decimal(Double(bytes) / Double(divisor), 1) + (divisor == 1 ? " B" : divisor == 1000 ? " KB" : " MB")
     }
 
     private var file: String {
         var parts = [String]()
         if let width = info.width, let height = info.height {
             let mp = Double(width * height) / 1_000_000
-            if mp >= 0.01 { parts.append(decimal(mp, mp < 1 ? 2 : 0) + " MP") }
+            if mp >= 0.01 { parts.append(IOSPhotoFormat.decimal(mp, mp < 1 ? 2 : 0) + " MP") }
             parts.append("\(width) × \(height)")
         }
         if let bytes = info.byteCount { parts.append((info.live ? "静态 " : "") + size(bytes)) }
@@ -157,7 +164,7 @@ private struct PhotoDetails: View {
     }
 
     var body: some View {
-        let time = date
+        let time = IOSPhotoFormat.date(info.capturedAt)
         let parameters = exposure
         let hasIdentity = time != nil || info.filename != nil
         IOSFormSection {
@@ -188,7 +195,7 @@ private struct PhotoDetails: View {
                 if let lens {
                     if let actual = info.focalLength {
                         DisclosureGroup(isExpanded: $showLens) {
-                            Text("实际焦距 " + decimal(actual, 3) + " mm").frame(maxWidth: .infinity, alignment: .leading)
+                            Text("实际焦距 " + IOSPhotoFormat.decimal(actual, 3) + " mm").frame(maxWidth: .infinity, alignment: .leading)
                         } label: { Text(lens) }.tint(theme.secondaryIcon)
                     } else { Text(lens) }
                 }

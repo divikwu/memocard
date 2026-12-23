@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { supplementFields } from './browser-photo-supplement';
 import { photoRows } from './photo-info';
 
 describe('photo info cards', () => {
@@ -23,6 +24,27 @@ describe('photo info cards', () => {
     expect(empty.file).toBe('1 × 1');
     expect(photoRows({ live: false, issue: 'unreadable' }).message).toContain('无法读取');
   });
+});
+
+it('supplements only missing capture fields and keeps GPS pairs and date offsets together', () => {
+  const info = { live: false, capturedAt: '2026:12:12 15:44:11', filename: '旧图', iso: 250, compensation: 0 };
+  expect(supplementFields(info, {
+    live: true, format: 'DNG', width: 4000, filename: 'other', iso: 800, compensation: -0.3,
+    capturedAt: '2026:12:13 09:11:11', offset: '+08:00', originalFilename: '../IMG.HEIC',
+    seconds: -5, latitude: 1, longitude: 192, make: 'Apple', model: 'iPhone 16 Pro', lens: 'x'.repeat(257),
+  })).toEqual({ ...info, make: 'Apple', model: 'iPhone 16 Pro' });
+  expect(supplementFields(info, { offset: '+08:00' })).toEqual({ ...info, offset: '+08:00' });
+  const fields = { capturedAt: info.capturedAt, offset: '+08:00', latitude: 0, longitude: 0, originalFilename: 'IMG.HEIC' };
+  expect(supplementFields(info, fields)).toEqual({ ...info, ...fields });
+});
+
+it('repairs invalid EXIF dates without accepting impossible supplement dates or offsets', () => {
+  const fields = { capturedAt: '2024:02:29 09:11:11', offset: '+08:00' };
+  expect(supplementFields({ live: false, capturedAt: '0000:00:00 00:00:00', offset: '+25:55' }, fields))
+    .toEqual({ live: false, ...fields });
+  expect(supplementFields({ live: false }, { capturedAt: '2025:02:29 09:11:11', offset: '+08:00' })).toEqual({ live: false });
+  expect(supplementFields({ live: false }, { capturedAt: fields.capturedAt, offset: '+25:55' }))
+    .toEqual({ live: false, capturedAt: fields.capturedAt });
 });
 
 it('takes DNG dimensions from the main SubIFD and ignores the embedded preview', async () => {

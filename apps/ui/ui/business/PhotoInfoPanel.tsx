@@ -46,6 +46,12 @@ function PhotoCards({ info, retry }: { info: PhotoInfo; retry: () => void }) {
       {!!exposure.length && <div className="photo-exposure">{exposure.map(value => <span key={String(value)}>{value}</span>)}</div>}
       {message && <div><p>{message}</p>{info.issue === 'unreadable' && <Button onClick={retry}>重试</Button>}</div>}
     </div>
+    {info.supplementHash && <div className="photo-info-card"><div>
+      <p>已从系统相册补全</p>{info.originalFilename && <p>原文件名 {info.originalFilename}</p>}
+    </div></div>}
+    {info.supplementUnavailable && <div className="photo-info-card"><div>
+      <p>暂时无法应用补全记录，当前仅显示附件信息。</p><Button onClick={retry}>重试</Button>
+    </div></div>}
     <LocationCard info={info} />
   </>;
 }

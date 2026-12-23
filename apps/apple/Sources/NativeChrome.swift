@@ -367,7 +367,7 @@ private struct NativeMainChrome: View {
                     .accessibilityHidden(settingsState.surface != nil)
                     .allowsHitTesting(settingsState.surface == nil)
                 if let settings = settingsState.surface {
-                    NativeSettingsPage(surface: settings, appIcon: host.appIcon) { action, value in
+                    NativeSettingsPage(surface: settings, appIcon: host.appIcon, vault: host.vault) { action, value in
                         host.nativeAction(settings, action, value: value)
                     }
                 }
