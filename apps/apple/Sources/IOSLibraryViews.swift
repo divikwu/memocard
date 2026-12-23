@@ -1511,6 +1511,8 @@ struct IOSFullScreenImagePreview<Content: View>: View {
     @ObservedObject var host: NativeHost
     let source: IOSPhotoSource?
     @State private var showingInfo = false
+    // The sheet binding can reset before the dismissal animation finishes.
+    @State private var infoSheetActive = false
     private struct InfoKey: Hashable {
         let binding: UUID
         let source: IOSPhotoSource
@@ -1530,6 +1532,19 @@ struct IOSFullScreenImagePreview<Content: View>: View {
 
     var body: some View {
         photoStage
+            .allowsHitTesting(!infoSheetActive)
+            .accessibilityHidden(infoSheetActive)
+            .overlay {
+                // Own outside taps until onDismiss. A second tap on the system
+                // dimming view can dismiss the cover without its photo transition.
+                Color.black.opacity(showingInfo ? 0.2 : 0)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture { showingInfo = false }
+                    .allowsHitTesting(infoSheetActive)
+                    .accessibilityHidden(true)
+                    .animation(reduceMotion ? nil : .default, value: showingInfo)
+            }
             .environment(\.colorScheme, .dark)
             .background(Color.black.opacity(showingControls ? 1 : 0).ignoresSafeArea())
             .presentationBackground(.clear)
@@ -1539,12 +1554,13 @@ struct IOSFullScreenImagePreview<Content: View>: View {
             .background {
                 Button(action: back) { EmptyView() }.keyboardShortcut(.cancelAction).accessibilityHidden(true)
             }
-            .sheet(isPresented: $showingInfo) {
+            .sheet(isPresented: $showingInfo, onDismiss: { infoSheetActive = false }) {
                 if let source, let vault = host.vault {
                     IOSGroupedSheet(appearance: host.appearance, title: "照片信息", detents: [.medium, .large]) {
                         IOSPhotoInfoPanel(source: source, vault: vault, thumbnail: currentPhoto?()?.image ?? thumbnail)
                             .id(InfoKey(binding: vault.binding, source: source, revision: host.revision))
                     }
+                    .presentationBackgroundInteraction(.enabled)
                 }
             }
             .onChange(of: host.vault?.binding) { dismiss() }
@@ -1554,11 +1570,13 @@ struct IOSFullScreenImagePreview<Content: View>: View {
     }
 
     private func showInfo() {
-        if source != nil, host.vault != nil { showingInfo = true }
+        guard !infoSheetActive, source != nil, host.vault != nil else { return }
+        infoSheetActive = true
+        showingInfo = true
     }
 
     private func back() {
-        if showingInfo { showingInfo = false } else { close() }
+        if infoSheetActive { showingInfo = false } else { setExpanded(false) }
     }
 
     private var photoStage: some View {
@@ -1568,7 +1586,7 @@ struct IOSFullScreenImagePreview<Content: View>: View {
                 let photo = returningPhoto ?? thumbnail.map { (image: $0, frame: AVMakeRect(aspectRatio: $0.size, insideRect: bounds)) }
                 let usesSnapshot = sourceFrame != nil && !reduceMotion && photo != nil
                 IOSFullBleedPhotoPager(showsContent: !usesSnapshot || pagerVisible, swipeUp: showInfo,
-                                       tap: back, hold: openPhotoActions, currentPhoto: currentPhoto) {
+                                       tap: { setExpanded(!unfolded) }, hold: openPhotoActions, currentPhoto: currentPhoto) {
                     content.environment(\.livePhotoPlaybackAllowed, sourceFrame == nil || pagerVisible)
                 }
                     .frame(width: bounds.width, height: bounds.height)
@@ -1592,7 +1610,7 @@ struct IOSFullScreenImagePreview<Content: View>: View {
         }
         .overlay(alignment: .top) {
             HStack(spacing: 6) {
-                NativeCloseButton(label: "关闭图片", size: 44) { close() }
+                NativeCloseButton(label: "关闭图片", size: 44) { back() }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if !pageCountText.isEmpty {
                     Text(verbatim: pageCountText).font(.headline.monospacedDigit())
@@ -1637,11 +1655,6 @@ struct IOSFullScreenImagePreview<Content: View>: View {
             .padding(.horizontal, 16)
             .opacity(showingControls ? 1 : 0)
         }
-    }
-
-    private func close() {
-        setExpanded(false)
-        showingInfo = false
     }
 
     private func setExpanded(_ open: Bool) {
