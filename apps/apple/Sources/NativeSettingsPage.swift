@@ -4,6 +4,7 @@ import SwiftUI
 struct NativeSettingsPage: View {
     let surface: NativeSurface
     let appIcon: IOSAppIconSelection
+    let vault: IOSVault?
     let send: (String, String?) -> Void
 
     @Environment(\.iosAppearance) private var theme
@@ -18,7 +19,7 @@ struct NativeSettingsPage: View {
     private static let labelSpacing: CGFloat = 14
     static let rowIcons = [
         "choose": "Sidebar-tag-folder", "reauthorize": "Sidebar-tag-shield", "refresh": "Settings-Refresh01",
-        "status": "Sidebar-tag-database", "indexed": "Sidebar-tag-files", "pending": "Sidebar-tag-clock",
+        "photoRecovery": "Sidebar-tag-image", "status": "Sidebar-tag-database", "indexed": "Sidebar-tag-files", "pending": "Sidebar-tag-clock",
         "issues": "Settings-AlertCircle", "indexedAt": "Sidebar-tag-calendar",
         "interfaceTheme": "Settings-Layout01", "theme": "Settings-DarkMode", "palette": "Settings-PaintBoard",
         "neutralPalette": "Settings-Colors",
@@ -69,6 +70,23 @@ struct NativeSettingsPage: View {
             if section.id == "vault" {
                 actions(section, followedByStatus: !fields.isEmpty)
                 if !fields.isEmpty { fileStatus(fields) }
+                if let vault {
+                    rowDivider
+                    NavigationLink {
+                        IOSPhotoRecoveryBatch(vault: vault)
+                            .id(vault.binding)
+                    } label: {
+                        row {
+                            HStack {
+                                rowLabel("补全历史照片信息", id: "photoRecovery")
+                                Spacer()
+                                Image(systemName: "chevron.forward").font(.footnote.weight(.semibold))
+                                    .foregroundStyle(theme.controlText).accessibilityHidden(true)
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("settings-photo-recovery")
+                }
             } else {
                 ForEach(fields) { field in
                     fieldRow(field)

@@ -168,6 +168,19 @@ async function checkPhotoInfo(interfaceTheme) {
     const panel = modal.locator('.photo-info');
     await toggle.waitFor();
     assert.ok(!workers.some(url => url.includes('photo-info.worker')));
+    await file.evaluate(async handle => {
+      const root = await navigator.storage.getDirectory();
+      const dir = await root.getDirectoryHandle('.memocard', { create: true });
+      const hex = async data => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)),
+        byte => byte.toString(16).padStart(2, '0')).join('');
+      const name = 'photo-info-' + await hex(new TextEncoder().encode('相片/R0009313.jpg')) + '.json';
+      const writer = await (await dir.getFileHandle(name, { create: true })).createWritable();
+      const digest = await hex(await (await handle.getFile()).arrayBuffer());
+      await writer.write(JSON.stringify({ version: 1, digest, fields: {
+        originalFilename: 'R0009313.JPG', iso: 42, model: 'ignored', latitude: 19, width: 4,
+      } }));
+      await writer.close();
+    });
     for (const width of [1280, 375]) {
       await page.setViewportSize({ width, height: 760 });
       await page.waitForFunction(w => {
@@ -185,7 +198,7 @@ async function checkPhotoInfo(interfaceTheme) {
       await panel.getByText('RICOH GR IIIx HDF', { exact: true }).waitFor({timeout: 6000});
       const content = await panel.innerText();
       assert.doesNotMatch(content, /无法读取/);
-      for (const text of ['R0009313', '2026年12月12日', '15:44', '96 × 128', '无镜头信息', 'ISO 250', '40 mm', '0.3 ev', 'ƒ2.8', '1/40 s']) assert.ok(content.includes(text), content);
+      for (const text of ['已从系统相册补全', '原文件名 R0009313.JPG', '2026年12月12日', '15:44', '96 × 128', '无镜头信息', 'ISO 250', '40 mm', '0.3 ev', 'ƒ2.8', '1/40 s']) assert.ok(content.includes(text), content);
       assert.equal(await panel.getByText('查看拍摄坐标').count(), 0);
       assert.deepEqual(await stage.boundingBox(), bounds);
       assert.ok(await panel.evaluate(node => node.scrollWidth === node.clientWidth));

@@ -274,7 +274,7 @@ struct IOSProperties: View {
                 IOSResolvedImage(host: host, target: target, source: path, onBlackBackground: true)
             }
         }
-        .photosPicker(isPresented: $choosingPhoto, selection: $selectedPhoto, matching: .images, preferredItemEncoding: .current)
+        .photosPicker(isPresented: $choosingPhoto, selection: $selectedPhoto, matching: .images, preferredItemEncoding: .current, photoLibrary: .shared())
         .onChange(of: selectedPhoto) { _, item in
             guard let item, let field = photoField else { return }
             selectedPhoto = nil

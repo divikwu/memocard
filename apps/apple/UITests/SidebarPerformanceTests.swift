@@ -1536,6 +1536,31 @@ final class SidebarPerformanceTests: XCTestCase {
         }
     }
 
+    func testPhotoRecoveryStartsOnlyOnRequestAndSkipsEmptyLibrary() throws {
+        let id = UUID().uuidString.lowercased()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        app.launchArguments = try fixtureVaultArguments(folder: folder, vaultID: id)
+        launchToNavigation()
+        if phone { selectPhoneDestination("settings") }
+        else {
+            app.buttons["笔记库菜单"].tap()
+            let settings = app.buttons["设置"]
+            XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            settings.tap()
+            XCTAssertTrue(app.scrollViews["settings-form"].waitForExistence(timeout: 5))
+        }
+        let entry = app.buttons["settings-photo-recovery"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        entry.tap()
+        let start = app.buttons["photo-recovery-start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["重新扫描"].exists)
+        keepScreenshot("photo-recovery-start")
+        start.tap()
+        XCTAssertTrue(app.staticTexts["没有找到需要补全的照片"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["重新扫描"].exists)
+    }
+
     func testPhotoInfoFollowsThemeChanges() throws {
         try XCTSkipUnless(phone, "Uses the iPhone settings and notes tabs.")
         let id = UUID().uuidString.lowercased()
@@ -1623,6 +1648,7 @@ final class SidebarPerformanceTests: XCTestCase {
         XCTAssertTrue(closeInfo.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["globe"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["这张照片没有可读取的拍摄信息。"].exists)
+        XCTAssertTrue(app.buttons["photo-recovery-picker"].exists)
         if let filterColors {
             let identity = app.descendants(matching: .any)["photo-info-identity"].firstMatch
             XCTAssertEqual(try surfaces(at: identity, name: "photo-info-file"), filterColors)

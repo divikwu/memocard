@@ -1,5 +1,6 @@
 import type { PhotoInfo } from '@memocard/contracts';
 import { encodedImageSize } from './browser-cover-bitmap';
+import { cameraDate, validOffset } from './photo-date';
 import { parse } from 'exifr';
 import { imageType } from './image-signature';
 import { dngCrop, isDngFile } from './dng-file';
@@ -59,8 +60,9 @@ async function read(file: File, info: PhotoInfo) {
   info.make = text(tags.Make);
   info.model = text(tags.Model);
   info.lens = text(tags.LensModel);
-  info.capturedAt = text(tags.DateTimeOriginal);
-  info.offset = text(tags.OffsetTimeOriginal);
+  const time = text(tags.DateTimeOriginal), offset = text(tags.OffsetTimeOriginal);
+  if (cameraDate(time)) info.capturedAt = time;
+  if (validOffset(offset)) info.offset = offset;
   info.iso = number(tags.ISO);
   info.seconds = number(tags.ExposureTime);
   info.aperture = number(tags.FNumber);

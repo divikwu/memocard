@@ -102,6 +102,7 @@ enum NativeSurfaceSubscriptionProbe {
         verifyFilteredCardTransitionSource()
         verifyBodySourceEdits()
         verifyPhotoNoteGallery()
+        verifyRecoveryCandidates()
         guard try! await verifyBodyFocusScheduling() else { return false }
         guard try! await verifyLibraryLoading() else { return false }
         try! await verifyCardImageRefresh()
@@ -143,6 +144,15 @@ enum NativeSurfaceSubscriptionProbe {
     }
 
     #if !SURFACE_SUBSCRIPTION_BASELINE
+    private static func verifyRecoveryCandidates() {
+        var candidates = IOSPhotoCandidates()
+        for i in 0..<8 { candidates.consider("weak-\(i)", linked: false, match: .review) }
+        candidates.consider("strong", linked: false, match: .strong)
+        candidates.consider("linked", linked: true, match: nil)
+        candidates.consider("other", linked: false, match: nil)
+        precondition(candidates.ids == ["linked", "strong", "weak-0", "weak-1", "weak-2"])
+    }
+
     private static func verifyPhotoNoteGallery() {
         let document = IOSNoteBlocks()
         let source = """

@@ -162,14 +162,39 @@ public actor VaultStore {
     }
 
     public func photoInfo(relativePath: String, expectedBinding: UUID) async throws -> PhotoInfo {
+        try await readPhoto(relativePath, expectedBinding, recovery: false).info
+    }
+
+    public func photoRecoveryTarget(_ path: String, expectedBinding: UUID, missingOnly: Bool = false) async throws -> PhotoRecoveryTarget? {
+        try await readPhoto(path, expectedBinding, recovery: true, missingOnly: missingOnly).target
+    }
+
+    private typealias PhotoRead = (info: PhotoInfo, target: PhotoRecoveryTarget?)
+
+    private func readPhoto(_ path: String, _ expectedBinding: UUID, recovery: Bool, missingOnly: Bool = false) async throws -> PhotoRead {
         try requireBinding(expectedBinding)
         let (root, _) = try active()
-        let url = try attachmentURL(relativePath, root: root)
+        let url = try attachmentURL(path, root: root)
+        let record = root.appendingPathComponent(".memocard/" + PhotoSupplement.filename(path))
         do {
-            let info = try await readPhotoInfo(url, inside: root, live: Self.isLivePhotoCover(relativePath))
+            var previous: Data?
+            var unavailable = false
+            do {
+                try validate(record, inside: root)
+                if try supplementExists(record) {
+                    previous = try coordinateRead(record, inside: root) { try self.supplementBytes($0) }
+                }
+            } catch {
+                if recovery { throw error }
+                unavailable = true
+            }
+            let result = try await readPhotoInfo(url, inside: root, path: path, binding: expectedBinding,
+                                                 previous: previous, recovery: recovery, missingOnly: missingOnly)
             try Task.checkCancellation()
             try requireBinding(expectedBinding)
-            return info
+            var info = result.info
+            if unavailable { info.supplementUnavailable = true }
+            return (info, result.target)
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
             throw VaultError(code: "FILE_MISSING", message: "照片文件不存在。", retryable: true)
         } catch let error as CocoaError where error.code == .fileReadNoPermission {
@@ -177,38 +202,182 @@ public actor VaultStore {
         }
     }
 
-    private nonisolated func readPhotoInfo(_ url: URL, inside root: URL, live: Bool) async throws -> PhotoInfo {
+    private func supplementExists(_ url: URL) throws -> Bool {
+        let marker = url.deletingLastPathComponent().appendingPathComponent("." + url.lastPathComponent + ".icloud")
+        if fm.fileExists(atPath: marker.path) {
+            try? fm.startDownloadingUbiquitousItem(at: url)
+            throw VaultError(code: "FILE_PENDING", message: "照片补全信息尚未下载。", retryable: true)
+        }
+        do { return try fileType(url) != nil }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return false }
+    }
+
+    private func supplementBytes(_ url: URL) throws -> Data? {
+        guard try supplementExists(url) else { return nil }
+        try requireNoConflict(url)
+        try requireReadableAttachment(url)
+        guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 32768 else {
+            throw VaultError(code: "INVALID_SUPPLEMENT", message: "照片补全信息无效。")
+        }
+        return try Data(contentsOf: url)
+    }
+
+    private nonisolated func readPhotoInfo(_ url: URL, inside root: URL, path: String, binding: UUID,
+                                          previous: Data?, recovery: Bool, missingOnly: Bool) async throws -> PhotoRead {
         try Task.checkCancellation()
+        let live = Self.isLivePhotoCover(path)
         try validate(url, inside: root)
         if !live, (try? fileType(url)) == nil {
             let marker = url.deletingLastPathComponent().appendingPathComponent("." + url.lastPathComponent + ".icloud")
             if (try? fileType(marker)) == .typeRegular {
-                try? FileManager.default.startDownloadingUbiquitousItem(at: url)
+                if !missingOnly { try? FileManager.default.startDownloadingUbiquitousItem(at: url) }
                 throw VaultError(code: "FILE_PENDING", message: "原片尚未下载。", retryable: true)
             }
         }
         return try coordinateRead(live ? url.deletingLastPathComponent() : url, inside: root) { item in
             try Task.checkCancellation()
-            var original = item
-            var pairedSize: Int?
-            if live {
-                let names = try FileManager.default.contentsOfDirectory(atPath: item.path)
-                let name = Self.liveStillName(in: names)
-                original = item.appendingPathComponent(name)
-                try self.validate(original, inside: root)
-                if !names.contains(name), names.contains("." + name + ".icloud") {
-                    try? FileManager.default.startDownloadingUbiquitousItem(at: original)
-                    throw VaultError(code: "FILE_PENDING", message: "原片尚未下载。", retryable: true)
+            let (original, pairedSize) = try self.photoFiles(item, live: live, root: root)
+            var info = try PhotoInfo(url: original, live: live, pairedByteCount: pairedSize)
+            if previous == nil && (!recovery || (missingOnly && !info.needsRecovery)) { return (info, nil) }
+            let digest = try PhotoSupplement.digest(original)
+            if let previous {
+                guard let saved = try? JSONDecoder().decode(PhotoSupplement.self, from: previous),
+                      saved.version == 1, saved.digest == digest else {
+                    if recovery { throw VaultError(code: "INVALID_SUPPLEMENT", message: "补全记录与当前照片不符，已保留原记录。") }
+                    info.supplementUnavailable = true
+                    return (info, nil)
                 }
-                let video = item.appendingPathComponent("paired.mov")
-                if names.contains("paired.mov"), (try? self.validate(video, inside: root)) != nil,
-                   (try? self.fileType(video)) == .typeRegular {
-                    pairedSize = try? video.resourceValues(forKeys: [.fileSizeKey]).fileSize
+                info.apply(saved.fields)
+                info.supplementHash = sha256(previous)
+            }
+            guard recovery, !missingOnly || info.needsRecovery else { return (info, nil) }
+            let image = try PhotoFingerprint(url: original, width: info.width, height: info.height)
+            return (info, PhotoRecoveryTarget(path: path, info: info, image: image, digest: digest,
+                                              previous: previous, binding: binding))
+        }
+    }
+
+    private nonisolated func photoFiles(_ item: URL, live: Bool, root: URL) throws -> (URL, Int?) {
+        var original = item
+        var pairedSize: Int?
+        if live {
+            let names = try FileManager.default.contentsOfDirectory(atPath: item.path)
+            let name = Self.liveStillName(in: names)
+            original = item.appendingPathComponent(name)
+            try validate(original, inside: root)
+            if !names.contains(name), names.contains("." + name + ".icloud") {
+                try? FileManager.default.startDownloadingUbiquitousItem(at: original)
+                throw VaultError(code: "FILE_PENDING", message: "原片尚未下载。", retryable: true)
+            }
+            let video = item.appendingPathComponent("paired.mov")
+            if names.contains("paired.mov"), (try? validate(video, inside: root)) != nil,
+               (try? fileType(video)) == .typeRegular {
+                pairedSize = try? video.resourceValues(forKeys: [.fileSizeKey]).fileSize
+            }
+        }
+        try requireReadableAttachment(original)
+        return (original, pairedSize)
+    }
+
+    public func photoRecoveryPaths(expectedBinding: UUID) throws -> [String] {
+        try requireBinding(expectedBinding)
+        let (root, _) = try active()
+        let start = compatible ? root : root.appendingPathComponent("assets")
+        try validate(start, inside: root)
+        guard fm.fileExists(atPath: start.path) else { return [] }
+        var paths = Set<String>()
+        var folders = [start]
+        while let folder = folders.popLast() {
+            try Task.checkCancellation()
+            try validate(folder, inside: root)
+            for url in try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isHiddenKey]) {
+                try Task.checkCancellation()
+                let name = url.lastPathComponent
+                if name.hasPrefix(".") {
+                    // Count cloud-only images as unavailable, without opening hidden files.
+                    guard name.hasSuffix(".icloud"), name.count > 8, try fileType(url) == .typeRegular else { continue }
+                    let original = folder.appendingPathComponent(String(name.dropFirst().dropLast(7)))
+                    let path = relative(original, root: root)
+                    if (try? attachmentURL(path, root: root)) != nil, !fm.fileExists(atPath: original.path) {
+                        paths.insert(path)
+                    }
+                    continue
+                }
+                let type = try fileType(url)
+                guard type != .typeSymbolicLink, try url.resourceValues(forKeys: [.isHiddenKey]).isHidden != true else { continue }
+                if type == .typeDirectory {
+                    if url.pathExtension == "livephoto" {
+                        paths.insert(relative(url.appendingPathComponent("cover.jpg"), root: root))
+                    } else { folders.append(url) }
+                } else if type == .typeRegular {
+                    let path = relative(url, root: root)
+                    if (try? attachmentURL(path, root: root)) != nil { paths.insert(path) }
                 }
             }
-            try self.requireReadableAttachment(original)
-            return try PhotoInfo(url: original, live: live, pairedByteCount: pairedSize)
         }
+        return paths.sorted()
+    }
+
+    public func recoverPhoto(_ target: PhotoRecoveryTarget, from original: PhotoOriginal, includeLocation: Bool) throws -> PhotoRecoveryChange {
+        try requireBinding(target.binding)
+        guard target.match(original) != nil else { throw VaultError(code: "PHOTO_MISMATCH", message: "原图与笔记中的照片不匹配。") }
+        let changes = target.changes(from: original, includeLocation: includeLocation)
+        guard !changes.isEmpty else { throw VaultError(code: "NOTHING_TO_ADD", message: "没有可补全的信息。") }
+        var fields = try target.previous.map(PhotoSupplement.fieldsForUpdate) ?? PhotoFields()
+        fields.add(changes)
+        let data = try encode(PhotoSupplement(version: 1, digest: target.digest, fields: fields))
+        try replaceSupplement(target.path, digest: target.digest, baseHash: target.info.supplementHash, data: data)
+        return PhotoRecoveryChange(added: changes, path: target.path, digest: target.digest, previous: target.previous,
+                                   hash: sha256(data), binding: target.binding)
+    }
+
+    public func undoPhotoRecovery(_ change: PhotoRecoveryChange) throws {
+        try requireBinding(change.binding)
+        try replaceSupplement(change.path, digest: change.digest, baseHash: change.hash, data: change.previous)
+    }
+
+    public func removePhotoSupplement(_ path: String, hash: String, expectedBinding: UUID) async throws {
+        guard let target = try await photoRecoveryTarget(path, expectedBinding: expectedBinding),
+              target.info.supplementHash == hash else { throw Self.photoChanged }
+        try requireBinding(expectedBinding)
+        try replaceSupplement(path, digest: target.digest, baseHash: hash, data: nil)
+    }
+
+    private static var photoChanged: VaultError {
+        VaultError(code: "HASH_CONFLICT", message: "照片或补全信息已变化，请重新读取后再试。", retryable: true)
+    }
+
+    // Hold both coordinated URLs until the attachment digest and the previous record
+    // have been verified and the atomic replacement (or undo) has completed.
+    private func replaceSupplement(_ path: String, digest: String, baseHash: String?, data: Data?) throws {
+        try Task.checkCancellation()
+        let (root, _) = try active()
+        let url = try attachmentURL(path, root: root)
+        let live = Self.isLivePhotoCover(path)
+        let record = root.appendingPathComponent(".memocard/" + PhotoSupplement.filename(path))
+        try validate(url, inside: root)
+        try validate(record, inside: root)
+        var coordinationError: NSError?
+        var result: Result<Void, Error>?
+        NSFileCoordinator().coordinate(readingItemAt: live ? url.deletingLastPathComponent() : url, options: [],
+                                       writingItemAt: record, options: data == nil ? .forDeleting : .forReplacing,
+                                       error: &coordinationError) { item, destination in
+            result = Result {
+                try self.validate(item, inside: root)
+                try self.validate(destination, inside: root)
+                guard destination.standardizedFileURL == record.standardizedFileURL else { throw Self.photoChanged }
+                let (original, _) = try self.photoFiles(item, live: live, root: root)
+                try self.requireNoConflict(original)
+                guard try PhotoSupplement.digest(original) == digest,
+                      try self.supplementBytes(destination).map(sha256) == baseHash else { throw Self.photoChanged }
+                try Task.checkCancellation()
+                if let data { try data.write(to: destination, options: .atomic) }
+                else { try self.fm.removeItem(at: destination) }
+            }
+        }
+        if let coordinationError { throw coordinationError }
+        guard let result else { throw Self.photoChanged }
+        try result.get()
     }
 
     private static func liveStillName(in names: [String]) -> String {
