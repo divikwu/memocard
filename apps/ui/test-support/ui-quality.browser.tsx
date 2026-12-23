@@ -1175,11 +1175,15 @@ test("image cards skip broken slides and separate pagination from opening a note
     await userEvent.click(ui.getByRole("button", {name:"打开笔记 · 第一张"}));
     expect(onOpen).toHaveBeenCalledWith(note.id);
     view.rerender(collection({ ...note, contentTypeOverride: "text", cardPreview: {images:[], text:"文字摘要"} }));
-    await waitFor(() => {
+    // The single cover remounts and stays hidden until its own image has loaded.
+    const singleCover = await waitFor(() => {
       expect(ui.queryByRole("group", {name:"笔记图片"})).toBeNull();
-      expect(ui.getAllByRole("img")).toEqual([ui.getByRole("img", {name:"第一张"})]);
-    });
-    const cover = ui.getByRole("img", {name:"第一张"}).getBoundingClientRect();
+      const image = ui.getByRole("img", {name:"第一张"});
+      expect(image).toBeVisible();
+      return image;
+    }, { timeout: 5000 });
+    expect(ui.getAllByRole("img")).toEqual([singleCover]);
+    const cover = singleCover.getBoundingClientRect();
     const bounds = view.container.querySelector(".ui-note-card")!.getBoundingClientRect();
     for (const edge of ["top", "left", "right"] as const) expect(cover[edge]).toBeCloseTo(bounds[edge], 0);
     expect(ui.getByText(note.title)).toBeVisible();
