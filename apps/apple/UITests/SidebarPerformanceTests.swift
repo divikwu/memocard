@@ -1595,6 +1595,52 @@ final class SidebarPerformanceTests: XCTestCase {
         }
     }
 
+    func testRapidTapsOutsidePhotoInfoOnlyDismissTheSheet() throws {
+        try XCTSkipUnless(phone, "The medium sheet leaves the upper part of the photo exposed on iPhone.")
+        let id = UUID().uuidString.lowercased()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        app.launchArguments = try fixtureVaultArguments(folder: folder, vaultID: id)
+        let size = CGSize(width: 400, height: 600)
+        let image = UIGraphicsImageRenderer(size: size).pngData { context in
+            UIColor.systemBlue.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            UIColor.magenta.setFill()
+            context.fill(CGRect(x: 40, y: 140, width: 320, height: 80))
+        }
+        try image.write(to: folder.appendingPathComponent("portrait.png"))
+        try "![](portrait.png)".write(to: folder.appendingPathComponent("Portrait.md"), atomically: true, encoding: .utf8)
+        launchToNavigation()
+        app.buttons["打开 Portrait"].tap()
+        let preview = app.buttons["预览图片"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        let source = preview.frame
+        preview.tap()
+        let info = app.buttons["照片信息"]
+        let done = app.navigationBars["照片信息"].buttons["完成"]
+        let marker = CGVector(dx: 0.5, dy: 0.35)
+        let photo = app.coordinate(withNormalizedOffset: marker)
+        func checkDismissal(_ tapOutside: () -> Void) throws {
+            XCTAssertTrue(info.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            info.tap()
+            XCTAssertTrue(done.waitForExistence(timeout: 5))
+            tapOutside()
+            XCTAssertTrue(done.waitForNonExistence(timeout: 3))
+            XCTAssertTrue(app.buttons["关闭图片"].wait(for: \.isHittable, toEqual: true, timeout: 3))
+            let pixels = try XCTUnwrap(app.screenshot().image.cgImage)
+            let point = CGPoint(x: CGFloat(pixels.width) * marker.dx, y: CGFloat(pixels.height) * marker.dy)
+            let color = try rgb(in: pixels, at: point)
+            XCTAssertGreaterThan(color[0], 220)
+            XCTAssertLessThan(color[1], 30)
+            XCTAssertGreaterThan(color[2], 220)
+        }
+        try checkDismissal(photo.tap)
+        for _ in 0..<3 { try checkDismissal(photo.doubleTap) }
+        photo.tap()
+        XCTAssertTrue(info.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(preview.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(preview.frame, source)
+    }
+
     func testPhotoInfoFollowsTheVisibleAttachment() throws {
         let id = UUID().uuidString.lowercased()
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id)
