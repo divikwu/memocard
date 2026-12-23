@@ -10,9 +10,9 @@ public struct PhotoFields: Codable, Equatable, Sendable {
     public var hasLocation: Bool { latitude != nil || place != nil }
     public var isEmpty: Bool { self == PhotoFields() }
 
-    func missing(in info: PhotoInfo, includeLocation: Bool) -> Self {
+    func missing(in info: PhotoFields, includeLocation: Bool) -> Self {
         func text(_ value: String?) -> String? {
-            guard let value, !value.isEmpty, value.utf16.count <= 256,
+            guard let value, value.utf16.count <= 256, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   value.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
             return value
         }
@@ -82,7 +82,7 @@ extension PhotoInfo {
         // An offset can be the only missing part of an existing camera clock.
         var stored = fields
         if stored.offset != nil, stored.capturedAt == nil { stored.capturedAt = capturedAt }
-        merged.add(stored.missing(in: self, includeLocation: true))
+        merged.add(stored.missing(in: merged, includeLocation: true))
         originalFilename = merged.originalFilename
         capturedAt = merged.capturedAt
         offset = merged.offset
@@ -100,10 +100,15 @@ extension PhotoInfo {
         place = merged.place
     }
 
+    /// Either the actual or the 35 mm equivalent focal length is sufficient for a single photo.
+    public var isMissingCoreCaptureInfo: Bool {
+        Self.validTime(capturedAt) == nil || model == nil || iso == nil ||
+            seconds == nil || aperture == nil || (equivalent == nil && focalLength == nil)
+    }
+
+    /// Batch scans also look for optional camera details.
     public var needsRecovery: Bool {
-        Self.validTime(capturedAt) == nil || model == nil || make == nil || lens == nil ||
-            iso == nil || seconds == nil || aperture == nil ||
-            (equivalent == nil && focalLength == nil) || compensation == nil
+        isMissingCoreCaptureInfo || make == nil || lens == nil || compensation == nil
     }
 }
 
@@ -119,11 +124,11 @@ struct PhotoSupplement: Codable {
         let original = try JSONSerialization.jsonObject(with: bytes) as? NSDictionary
         let roundTrip = try JSONSerialization.jsonObject(with: JSONEncoder().encode(saved)) as? NSDictionary
         let fields = saved.fields
-        let validPair = (fields.latitude == nil && fields.longitude == nil) ||
-            (abs(fields.latitude ?? 91) <= 90 && abs(fields.longitude ?? 181) <= 180)
-        guard original == roundTrip, validPair,
-              fields.capturedAt == PhotoInfo.validTime(fields.capturedAt),
-              fields.offset == PhotoInfo.validOffset(fields.offset) else {
+        // A stored value ignored on read would still win over a new value in add(_:).
+        var validated = fields.missing(in: PhotoFields(), includeLocation: true)
+        // The capture time can belong to the attachment and only its offset to the record.
+        validated.offset = PhotoInfo.validOffset(fields.offset)
+        guard original == roundTrip, fields == validated else {
             throw VaultError(code: "INVALID_SUPPLEMENT", message: "补全记录含有无效或无法识别的字段，已保留原记录。")
         }
         return fields
@@ -163,7 +168,7 @@ public struct PhotoRecoveryTarget: Sendable {
     let binding: UUID
 
     public func changes(from original: PhotoOriginal, includeLocation: Bool) -> PhotoFields {
-        original.fields.missing(in: info, includeLocation: includeLocation)
+        original.fields.missing(in: info.fields, includeLocation: includeLocation)
     }
 
     public func match(_ source: PhotoOriginal) -> PhotoMatch? {

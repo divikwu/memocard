@@ -1556,11 +1556,10 @@ struct IOSFullScreenImagePreview<Content: View>: View {
             }
             .sheet(isPresented: $showingInfo, onDismiss: { infoSheetActive = false }) {
                 if let source, let vault = host.vault {
-                    IOSGroupedSheet(appearance: host.appearance, title: "照片信息", detents: [.medium, .large]) {
-                        IOSPhotoInfoPanel(source: source, vault: vault, thumbnail: currentPhoto?()?.image ?? thumbnail)
-                            .id(InfoKey(binding: vault.binding, source: source, revision: host.revision))
-                    }
-                    .presentationBackgroundInteraction(.enabled)
+                    IOSPhotoInfoPanel(source: source, vault: vault, thumbnail: currentPhoto?()?.image ?? thumbnail,
+                                      theme: host.appearance)
+                        .id(InfoKey(binding: vault.binding, source: source, revision: host.revision))
+                        .presentationBackgroundInteraction(.enabled)
                 }
             }
             .onChange(of: host.vault?.binding) { dismiss() }

@@ -38,6 +38,11 @@ it('supplements only missing capture fields and keeps GPS pairs and date offsets
   expect(supplementFields(info, fields)).toEqual({ ...info, ...fields });
 });
 
+it('ignores blank camera and place names in old photo supplements', () => {
+  const info = { live: false, latitude: 1, longitude: 2 };
+  expect(supplementFields(info, { model: '  ', place: ' ' })).toEqual(info);
+});
+
 it('repairs invalid EXIF dates without accepting impossible supplement dates or offsets', () => {
   const fields = { capturedAt: '2024:02:29 09:11:11', offset: '+08:00' };
   expect(supplementFields({ live: false, capturedAt: '0000:00:00 00:00:00', offset: '+25:55' }, fields))

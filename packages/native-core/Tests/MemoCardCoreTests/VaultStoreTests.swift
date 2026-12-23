@@ -3452,21 +3452,35 @@ final class VaultStoreTests: XCTestCase {
         XCTAssertEqual(paths, [path])
         let pending = try await core.photoRecoveryTarget(path, expectedBinding: binding, missingOnly: true)
         let target = try XCTUnwrap(pending)
+        XCTAssertTrue(target.info.isMissingCoreCaptureInfo)
         XCTAssertEqual(target.match(original), .review)
         XCTAssertFalse(target.changes(from: original, includeLocation: false).hasLocation)
         XCTAssertTrue(target.changes(from: original, includeLocation: true).hasLocation)
         let other = try PhotoOriginal(url: images.appendingPathComponent("large-monochrome.png"), filename: nil)
         await expectCode("PHOTO_MISMATCH") { _ = try await core.recoverPhoto(target, from: other, includeLocation: true) }
+        let record = vault.appendingPathComponent(".memocard/" + PhotoSupplement.filename(path))
+        let malformed = try JSONEncoder().encode(PhotoSupplement(version: 1, digest: target.digest,
+                                                                 fields: PhotoFields(aperture: 0)))
+        try malformed.write(to: record)
+        let reread = try await core.photoRecoveryTarget(path, expectedBinding: binding)
+        let damaged = try XCTUnwrap(reread)
+        XCTAssertNil(damaged.info.aperture)
+        XCTAssertNotNil(damaged.changes(from: original, includeLocation: false).aperture)
+        await expectCode("INVALID_SUPPLEMENT") {
+            _ = try await core.recoverPhoto(damaged, from: original, includeLocation: false)
+        }
+        XCTAssertEqual(try Data(contentsOf: record), malformed)
+        try FileManager.default.removeItem(at: record)
         let first = try await core.recoverPhoto(target, from: original, includeLocation: false)
         XCTAssertEqual(first.added.originalFilename, "IMG_6963.HEIC")
         XCTAssertFalse(first.added.hasLocation)
-        let record = vault.appendingPathComponent(".memocard/" + PhotoSupplement.filename(path))
         let saved = try JSONDecoder().decode(PhotoSupplement.self, from: Data(contentsOf: record))
         XCTAssertNil(saved.fields.latitude)
         XCTAssertNil(saved.fields.longitude)
         XCTAssertNil(saved.fields.iso)
         let newRead = try await core.photoRecoveryTarget(path, expectedBinding: binding)
         let next = try XCTUnwrap(newRead)
+        XCTAssertFalse(next.info.isMissingCoreCaptureInfo)
         XCTAssertEqual(next.info.model, original.fields.model)
         XCTAssertEqual(next.info.iso, 100)
         XCTAssertEqual(next.info.compensation, 0)
@@ -3550,6 +3564,33 @@ final class VaultStoreTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: sidecar), invalid)
     }
 
+    func testSinglePhotoRecoveryOnlyRequiresCoreCaptureInfo() throws {
+        let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let fixture = package.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("tests/fixtures/images/info.jpg")
+        var info = try PhotoInfo(url: fixture, live: false, pairedByteCount: nil)
+        info.make = nil
+        info.lens = nil
+        info.compensation = nil
+        info.equivalent = nil
+        XCTAssertFalse(info.isMissingCoreCaptureInfo)
+        XCTAssertTrue(info.needsRecovery, "Batch scanning still checks additional fields.")
+
+        for field in [\PhotoInfo.iso, \.seconds, \.aperture, \.focalLength] {
+            var incomplete = info
+            incomplete[keyPath: field] = nil
+            XCTAssertTrue(incomplete.isMissingCoreCaptureInfo, "Missing \(field)")
+        }
+        info.focalLength = nil
+        info.equivalent = 40
+        XCTAssertFalse(info.isMissingCoreCaptureInfo)
+        info.model = nil
+        XCTAssertTrue(info.isMissingCoreCaptureInfo)
+        info.place = nil
+        info.apply(PhotoFields(model: "  ", place: " "))
+        XCTAssertTrue(info.isMissingCoreCaptureInfo)
+        XCTAssertNil(info.place)
+    }
+
     func testPhotoRecoveryRejectsImpossibleTimesAndAllowsRepair() throws {
         let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let fixture = package.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("tests/fixtures/images/info.jpg")
@@ -3557,16 +3598,20 @@ final class VaultStoreTests: XCTestCase {
         info.capturedAt = nil
         info.offset = nil
         let invalid = PhotoFields(capturedAt: "2025:02:29 18:14:56", offset: "+99:99")
-        XCTAssertTrue(invalid.missing(in: info, includeLocation: false).isEmpty)
+        XCTAssertTrue(invalid.missing(in: info.fields, includeLocation: false).isEmpty)
         info.capturedAt = "0000:00:00 00:00:00"
         info.offset = "+26:01"
         XCTAssertTrue(info.needsRecovery)
+        XCTAssertTrue(info.isMissingCoreCaptureInfo)
         info.apply(PhotoFields(capturedAt: "2024:02:29 18:14:56", offset: "+08:00"))
         XCTAssertEqual(info.capturedAt, "2024:02:29 18:14:56")
         XCTAssertEqual(info.offset, "+08:00")
     }
 
     func testPhotoRecoveryDigestAndMetadataValidation() throws {
+        let partial = PhotoFields(offset: "+08:00", compensation: 0, latitude: 0, longitude: 0)
+        let record = try JSONEncoder().encode(PhotoSupplement(version: 1, digest: sha256(Data()), fields: partial))
+        XCTAssertEqual(try PhotoSupplement.fieldsForUpdate(record), partial)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
         let block = Data(repeating: 7, count: 8 * 1024 * 1024)

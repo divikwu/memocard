@@ -15,60 +15,70 @@ struct IOSPhotoRecoveryActions: View {
     @State private var confirmRemoval = false
 
     var body: some View {
-        IOSFormSection {
-            if info.supplementUnavailable == true {
+        let showPicker = info.isMissingCoreCaptureInfo
+        let hasSupplement = info.supplementHash != nil
+        if info.supplementUnavailable == true {
+            IOSFormSection {
                 Text("暂时无法应用补全记录，当前仅显示附件信息。").iosFormRow()
                 Button("重试", action: reload).buttonStyle(IOSFormActionStyle())
-            } else {
-                if info.supplementHash != nil {
+            }
+        } else if showPicker || hasSupplement {
+            IOSFormSection {
+                if hasSupplement {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("已从系统相册补全")
                         if let name = info.originalFilename { Text("原文件名 " + name).foregroundStyle(theme.secondaryText) }
                     }.iosFormRow()
                     IOSGroupedDivider()
                 }
-                PhotosPicker(selection: $selection, matching: .images, preferredItemEncoding: .current, photoLibrary: .shared()) {
-                    Label("从系统相册补全信息", systemImage: "photo.on.rectangle")
+                if showPicker {
+                    PhotosPicker(selection: $selection, matching: .images, preferredItemEncoding: .current, photoLibrary: .shared()) {
+                        Label {
+                            Text("补全照片信息")
+                        } icon: {
+                            NativeSidebarIcon(symbol: "image-recovery", size: IOSGroupedList.iconSize)
+                        }
+                    }
+                    .buttonStyle(IOSFormActionStyle())
+                    .accessibilityIdentifier("photo-recovery-picker")
+                    if hasSupplement { IOSGroupedDivider() }
                 }
-                .buttonStyle(IOSFormActionStyle())
-                .accessibilityIdentifier("photo-recovery-picker")
-                if info.supplementHash != nil {
-                    IOSGroupedDivider()
+                if hasSupplement {
                     Button("撤销补全", role: .destructive) { confirmRemoval = true }.buttonStyle(IOSFormActionStyle())
                 }
                 if removing || (selection != nil && entry == nil) { ProgressView().iosFormRow() }
                 if let error { Text(error).foregroundStyle(theme.errorText).iosFormRow() }
             }
-        }
-        .disabled(removing)
-        .task(id: selection) {
-            guard selection != nil else { return }
-            error = nil
-            do {
-                guard let target = try await vault.core.photoRecoveryTarget(path, expectedBinding: vault.binding) else { return }
-                try Task.checkCancellation()
-                entry = IOSRecoveryEntry(target: target)
-            } catch {
-                if !Task.isCancelled { self.error = error.localizedDescription; selection = nil }
-            }
-        }
-        .sheet(item: $entry, onDismiss: { selection = nil }) { item in
-            IOSRecoveryReview(vault: vault, entry: item, initial: selection) { _ in reload() }
-        }
-        .alert("撤销这张照片的全部补全信息？", isPresented: $confirmRemoval) {
-            Button("取消", role: .cancel) {}
-            Button("撤销补全", role: .destructive) {
-                guard let hash = info.supplementHash else { return }
-                removing = true
-                Task {
-                    defer { removing = false }
-                    do {
-                        try await vault.core.removePhotoSupplement(path, hash: hash, expectedBinding: vault.binding)
-                        reload()
-                    } catch { self.error = error.localizedDescription }
+            .disabled(removing)
+            .task(id: selection) {
+                guard selection != nil else { return }
+                error = nil
+                do {
+                    guard let target = try await vault.core.photoRecoveryTarget(path, expectedBinding: vault.binding) else { return }
+                    try Task.checkCancellation()
+                    entry = IOSRecoveryEntry(target: target)
+                } catch {
+                    if !Task.isCancelled { self.error = error.localizedDescription; selection = nil }
                 }
             }
-        } message: { Text("同步后所有端都会移除补全记录。原照片和笔记保持不变。") }
+            .sheet(item: $entry, onDismiss: { selection = nil }) { item in
+                IOSRecoveryReview(vault: vault, entry: item, initial: selection) { _ in reload() }
+            }
+            .alert("撤销这张照片的全部补全信息？", isPresented: $confirmRemoval) {
+                Button("取消", role: .cancel) {}
+                Button("撤销补全", role: .destructive) {
+                    guard let hash = info.supplementHash else { return }
+                    removing = true
+                    Task {
+                        defer { removing = false }
+                        do {
+                            try await vault.core.removePhotoSupplement(path, hash: hash, expectedBinding: vault.binding)
+                            reload()
+                        } catch { self.error = error.localizedDescription }
+                    }
+                }
+            } message: { Text("同步后所有端都会移除补全记录。原照片和笔记保持不变。") }
+        }
     }
 }
 

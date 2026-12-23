@@ -15,7 +15,7 @@ test("exports navigation, tag, settings and editor icons with vector template me
   try {
     await buildSidebarIcons({ outputRoot: directory });
     const names = await readdir(join(directory, assets));
-    const sidebar = ["calendar", "right", "down", "home", "notebook", "hash", "search",
+    const sidebar = ["calendar", "right", "down", "home", "notebook", "hash", "search", "image-recovery",
       ...Object.values(propertyIconGroups).flat().map(([name]) => `tag-${name}`)];
     const expected = [
       ...sidebar.map(name => `Sidebar-${name}`),
