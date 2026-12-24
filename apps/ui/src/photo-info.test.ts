@@ -10,7 +10,17 @@ describe('photo info cards', () => {
       model: 'iPhone 16 Pro', lens: '主相机', equivalent: 24, aperture: 1.78, compensation: 0, iso: 800, seconds: 1 / 58,
     })).toMatchObject({ date: '2026年12月12日 星期六 15:44', camera: 'Apple iPhone 16 Pro',
       lens: '主相机 — 24 mm ƒ1.78', exposure: ['ISO 800', '24 mm', '0 ev', 'ƒ1.78', '1/58 s'],
-      file: '24 MP · 4284 × 5712 · 静态 3.5 MB', paired: '配对 MOV 2.2 MB' });
+      file: '24 MP · 4284 × 5712', still: '静态照片 3.5 MB', paired: 'MOV 视频 2.2 MB' });
+  });
+  it('shortens known iPhone camera names without losing the EXIF string or inferring a lens from the zoom', () => {
+    const lens = 'iPhone 16 Pro back triple camera 15.66mm f/2.8';
+    expect(photoRows({ live: true, lens, equivalent: 120, aperture: 2.8, focalLength: 15.66,
+      width: 3024, height: 4032, byteCount: 1300000, pairedByteCount: 3900000,
+    })).toMatchObject({ lens: '后置三摄 · 等效 120 mm · ƒ2.8', originalLens: lens,
+      file: '12 MP · 3024 × 4032', still: '静态照片 1.3 MB', paired: 'MOV 视频 3.9 MB' });
+    expect(photoRows({ live: false, lens })).toMatchObject({ lens: '后置三摄', originalLens: lens });
+    const other = 'Example 120mm f/2.8';
+    expect(photoRows({ live: false, lens: other })).toMatchObject({ lens: other, originalLens: undefined });
   });
   it('keeps a missing lens distinct from exposure and never synthesizes a focal length', () => {
     expect(photoRows({ live: false, make: 'RICOH IMAGING COMPANY, LTD.', model: 'RICOH GR IIIx HDF', seconds: 2.5,

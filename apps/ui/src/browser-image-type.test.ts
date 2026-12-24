@@ -1,4 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
+import { readCoverBitmap } from './browser-cover-bitmap';
 import { readImageFile } from './browser-image-type';
 
 it('coalesces verification for concurrent body and cover misses and streams a later miss from the File', async () => {
@@ -28,4 +30,30 @@ it('rejects RAW covers that cannot fit the decoder before reading the file', asy
   await expect(readImageFile(file, file.name, 'binding', 'vault', new Map(), () => {}, async () => undefined))
     .rejects.toThrow('RAW 输入超过封面预算');
   expect(slice).not.toHaveBeenCalled();
+});
+
+it('streams oversized existing JPEGs only to version-checked preview consumers', async () => {
+  const file = new File([Uint8Array.of(255, 216, 255, 224, 0, 16), new Uint8Array(20 * 1024 * 1024)], 'large.jpg');
+  const wholeFile = vi.spyOn(file, 'arrayBuffer');
+  const read = (source: File, preview = true) => readImageFile(source, source.name, 'binding', 'vault',
+    new Map(), () => {}, preview ? async () => undefined : undefined);
+  await expect(read(file, false)).rejects.toMatchObject({ code: 'INVALID_ATTACHMENT' });
+  await expect(read(new File([file.slice(5)], 'fake.jpg'))).rejects.toMatchObject({ code: 'INVALID_ATTACHMENT' });
+  await expect(read(file)).resolves.toMatchObject({ type: 'image/jpeg', size: file.size });
+  expect(wholeFile).not.toHaveBeenCalled();
+});
+
+it('keeps oversized JPEGs out of the original cover fallback when decoding is unavailable or fails', async () => {
+  const bytes = readFileSync(new URL('../../../tests/fixtures/images/info.jpg', import.meta.url));
+  const small = new Blob([bytes], { type: 'image/jpeg' });
+  const large = new Blob([small, new Uint8Array(20 * 1024 * 1024)], { type: small.type });
+  const target = { width: 320, height: 180 };
+  try {
+    vi.stubGlobal('createImageBitmap', undefined);
+    await expect(readCoverBitmap(small, target)).resolves.toBeUndefined();
+    await expect(readCoverBitmap(large, target)).rejects.toMatchObject({ code: 'PREVIEW_LIMIT' });
+    vi.stubGlobal('createImageBitmap', vi.fn().mockRejectedValue(new Error('decode failed')));
+    await expect(readCoverBitmap(small, target)).resolves.toBeUndefined();
+    await expect(readCoverBitmap(large, target)).rejects.toThrow('decode failed');
+  } finally { vi.unstubAllGlobals(); }
 });

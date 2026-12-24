@@ -6,12 +6,14 @@ import { Button } from '../components/button';
 
 type Point = { x: number; y: number };
 const centered = { x: 0, y: 0, scale: 1 };
-function chooseTarget(needed: number, ratio: number, width: number | undefined, raw: boolean): ImageTarget {
+function chooseTarget(needed: number, ratio: number, width: number | undefined, previewOnly: boolean): ImageTarget {
   const desired = Math.min(needed, width ?? Infinity);
-  if (width && desired >= width) return raw ? 'preview' : 'original';
+  if (!previewOnly && width && desired >= width) return 'original';
   const edge = edges.find(value => value >= desired);
   if (edge) return edge;
-  return desired <= Math.ceil(2560 * Math.min(1, ratio)) ? 'preview' : 'original';
+  const previewWidth = Math.ceil(2560 * Math.min(1, ratio));
+  if (previewOnly) return previewWidth > edges[edges.length - 1] ? 'preview' : edges[edges.length - 1];
+  return desired <= previewWidth ? 'preview' : 'original';
 }
 
 export function ZoomablePhoto({ origin, alt }: { origin: HTMLImageElement; alt: string }) {
@@ -21,6 +23,7 @@ export function ZoomablePhoto({ origin, alt }: { origin: HTMLImageElement; alt: 
     const url = origin.currentSrc || origin.src;
     if (/\.dng$/i.test(asset.source)) {
       const previewWidth = Math.ceil(2560 * Math.min(1, origin.naturalWidth / origin.naturalHeight));
+      asset.previewOnly = true;
       asset.originalWidth = Math.min(asset.originalWidth ?? Infinity, previewWidth);
     }
     return { asset, url, width: asset.widths.get(url) ?? origin.naturalWidth, ratio: origin.naturalWidth / origin.naturalHeight };
@@ -100,7 +103,7 @@ export function ZoomablePhoto({ origin, alt }: { origin: HTMLImageElement; alt: 
   }, []);
 
   const required = Math.min(Math.round(densityWidth * view.scale), seed.asset.originalWidth ?? Infinity);
-  const target = chooseTarget(required, seed.ratio, seed.asset.originalWidth, /\.dng$/i.test(seed.asset.source));
+  const target = chooseTarget(required, seed.ratio, seed.asset.originalWidth, Boolean(seed.asset.previewOnly));
   const needsUpgrade = required > photo.width + 1;
   const stale = error === 'stale';
   useEffect(() => {
@@ -127,6 +130,12 @@ export function ZoomablePhoto({ origin, alt }: { origin: HTMLImageElement; alt: 
         setError(undefined);
       } catch (cause) {
         if (!signal.aborted) {
+          // An older cached thumbnail can lack the previewOnly hint.
+          if ((cause as {code?: string})?.code === 'PREVIEW_LIMIT') {
+            lastTarget.current = target;
+            setError(undefined);
+            return;
+          }
           let denied = cause instanceof StaleBodyImage || (cause as {code?: string})?.code === 'UNAUTHORIZED';
           if (!denied) {
             try { await verifyViewerAsset(seed.asset, signal); }

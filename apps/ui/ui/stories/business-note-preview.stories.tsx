@@ -165,8 +165,9 @@ export const MissingImage: Story = {
   args: { body: "![缺失附件](../assets/missing.png)" },
   beforeEach: () => setStorybookBrowserAssets({}),
   play: async ({ canvasElement }) => {
-    const trigger = within(canvasElement).getByRole("button", { name: "查看大图 缺失附件" });
-    await waitFor(() => expect(trigger).toHaveAttribute("data-image-state", "failed"));
-    await expect(within(trigger).getByText("图片暂时无法读取")).toBeVisible();
+    const canvas = within(canvasElement);
+    const retry = await canvas.findByRole("button", { name: "重试读取图片 缺失附件" });
+    await expect(within(retry.parentElement!).getByText("图片暂时无法显示")).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: "查看大图 缺失附件" })).toBeNull();
   },
 };

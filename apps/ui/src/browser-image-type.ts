@@ -23,7 +23,13 @@ export async function readDisplayAsset(root: BrowserDirectoryHandle, compatible:
 export async function readImageFile(file: File, path: string, binding: string, scope: string,
   versions: Map<string, string>, checkBinding: () => void, onCoverVersion?: (version: string) => Promise<Blob | undefined>): Promise<Blob> {
   const raw = /\.dng$/i.test(path);
-  if (!raw && file.size > 20 * 1024 * 1024) throw new BrowserVaultError("INVALID_ATTACHMENT", "图片超过 20 MB。");
+  if (!raw && file.size > 20 * 1024 * 1024) {
+    // Only the bounded preview pipeline may consume these files. Keep uploads
+    // and unscaled attachment reads on their existing size limit.
+    if (!onCoverVersion || imageType(new Uint8Array(await file.slice(0, 32).arrayBuffer()))?.extension !== 'jpg') {
+      throw new BrowserVaultError("INVALID_ATTACHMENT", "图片超过 20 MB。");
+    }
+  }
   let bytes: Uint8Array<ArrayBuffer> | undefined;
   let version: string | undefined;
   if (onCoverVersion) {

@@ -277,7 +277,8 @@ it.each([
   cleanup();
 
   const reopened = await setup(saved);
-  const owner = await screen.findByRole("img", { name: alt });
+  // A missing wiki target hides the preview, but the caption stays with its image node.
+  const owner = await within(reopened.field).findByAltText(alt);
   expect(owner.closest(".rich-image")?.querySelector(".note-image-caption")?.textContent).toBe('测试图注 <&">');
   expect(reopened.field.querySelectorAll(".note-image-caption")).toHaveLength(1);
   expect(owner.closest("figure")?.getAttribute("data-image-columns") ?? null).toBe(columns);

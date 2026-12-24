@@ -15,20 +15,36 @@ export type VaultImageProps = { source: string; alt: string; body?: boolean; wid
 
 export function VaultImage({ source, alt, body = false, width, height, loading, interactive = true, onDragStart }: VaultImageProps) {
   const responsive = body && (isLocalWeb || isBrowserVault) && /^(?:memocard-resolve:|memocard-asset:\/\/vault\/|\/api\/assets\/)/.test(source);
-  const { ref: image, state, resolvedSource, dimensions, onLoaded, onFailed, retry } = useNoteImage(source, responsive ? 'body' : loading === 'lazy');
+  const { ref: image, state, failure, resolvedSource, dimensions, onLoaded, onFailed, retry } = useNoteImage(source, responsive ? 'body' : loading === 'lazy');
   const [open, setOpen] = useState(false);
   const dragged = useRef(false);
   const live = (resolvedSource ?? source).endsWith(".livephoto/cover.jpg");
+  const failed = body && state === "failed";
   const visual = <>
-    <img ref={image} src={responsive || source.startsWith("memocard-resolve:") || isBrowserVault ? undefined : source} alt={alt} loading={dimensions ? undefined : loading} width={width ?? dimensions?.width} height={height ?? (width && dimensions ? Math.round(Number(width) * dimensions.height / dimensions.width) || undefined : dimensions?.height)} draggable={!!onDragStart} onPointerDown={() => { dragged.current = false; }} onDragStart={onDragStart ? event => { onDragStart(event); dragged.current = !event.defaultPrevented; } : undefined} onLoad={onLoaded} onError={onFailed} />
-    {live && interactive && <span className="note-live-badge" aria-hidden="true">▶ 实况</span>}
+    <img ref={image} src={responsive || source.startsWith("memocard-resolve:") || isBrowserVault ? undefined : source} alt={alt} loading={dimensions ? undefined : loading} width={width ?? dimensions?.width} height={height ?? (width && dimensions ? Math.round(Number(width) * dimensions.height / dimensions.width) || undefined : dimensions?.height)} draggable={!failed && !!onDragStart} onPointerDown={() => { dragged.current = false; }} onDragStart={onDragStart ? event => { onDragStart(event); dragged.current = !event.defaultPrevented; } : undefined} onLoad={onLoaded} onError={onFailed} />
+    {live && interactive && !failed && <span className="note-live-badge" aria-hidden="true">▶ 实况</span>}
     {state === "loading" && <span className="sr-only">正在读取图片…</span>}
-    {state === "failed" && <span className="note-image-message">{image.current?.dataset.downloadPending ? "iCloud 图片正在下载，完成后可重试" : "图片暂时无法读取"}</span>}
+    {!body && state === "failed" && <span className="note-image-message">图片暂时无法读取</span>}
   </>;
+  const frame = {
+    className: "ui-note-image", "data-image-state": state, "data-image-width": Boolean(width) || undefined,
+    "data-image-sized": Boolean((width && height) || dimensions) || undefined, "aria-hidden": failed || undefined,
+  };
+  const picture = interactive
+    ? <Button {...frame} variant="ghost" type="button" disabled={body && state !== "loaded"}
+        aria-label={live ? `播放实况照片 ${alt}`.trim() : alt ? `查看大图 ${alt}` : "查看大图"} aria-busy={state === "loading"}
+        onClick={event => { event.stopPropagation(); if (!dragged.current || event.detail === 0) setOpen(true); }}>{visual}</Button>
+    : <span {...frame}>{visual}</span>;
+  const retryButton = interactive && state === "failed" && failure?.code !== "PREVIEW_LIMIT" && <Button type="button" variant={body ? "outline" : "ghost"} size="sm"
+    aria-label={`重试读取图片 ${alt}`.trim()} onClick={event => { event.stopPropagation(); retry(); }}>重试</Button>;
   return <>
-    {interactive ? <Button variant="ghost" type="button" className="ui-note-image" data-image-state={state} data-image-width={Boolean(width) || undefined} data-image-sized={Boolean((width && height) || dimensions) || undefined} aria-label={live ? `播放实况照片 ${alt}`.trim() : alt ? `查看大图 ${alt}` : "查看大图"} aria-busy={state === "loading"} onClick={event => { event.stopPropagation(); if (!dragged.current || event.detail === 0) setOpen(true); }}>{visual}</Button>
-      : <span className="ui-note-image" data-image-state={state} data-image-width={Boolean(width) || undefined} data-image-sized={Boolean((width && height) || dimensions) || undefined}>{visual}</span>}
-    {interactive && state === 'failed' && <Button type="button" variant="ghost" size="sm" aria-label={`重试读取图片 ${alt}`} onClick={event => { event.stopPropagation(); retry(); }}>重试</Button>}
+    {body ? <span className="note-image-slot" data-image-error={failure?.code} data-image-stage={failure?.stage}>
+      {picture}
+      {failure && <span className="note-image-failure" contentEditable={false}>
+        <span className="note-image-message" role="status">{failure.message ?? "图片暂时无法显示"}</span>
+        {retryButton}
+      </span>}
+    </span> : <>{picture}{retryButton}</>}
     {open && <ImageViewer origin={responsive ? image.current : undefined} source={resolvedSource ?? source} alt={alt || "笔记图片"} onClose={() => setOpen(false)} />}
   </>;
 }

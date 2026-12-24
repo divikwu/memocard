@@ -25,7 +25,9 @@ export async function encodedImageSize(original: Blob, header: Uint8Array) {
   try { return imageSize(header); }
   catch (error) {
     if (header.length === original.size) throw error;
-    return imageSize(new Uint8Array(await original.arrayBuffer()));
+    // An existing JPEG may exceed the import limit. Never copy an unbounded
+    // file into JS memory just to inspect a missing or malformed frame header.
+    return imageSize(new Uint8Array(await original.slice(0, 20 * 1024 * 1024).arrayBuffer()));
   }
 }
 
@@ -34,13 +36,20 @@ export async function imageGeometry(original: Blob) {
   const info = await encodedImageSize(original, header);
   const source = (info.orientation ?? 1) >= 5 ? { width: info.height, height: info.width } : info;
   const highDepth = (original.type === 'image/png' && header[24] === 16) || original.type === 'image/heic';
-  return { width: source.width, height: source.height, highDepth };
+  return { width: source.width, height: source.height, highDepth, rotated: (info.orientation ?? 1) >= 5 };
 }
 
 export async function readCoverBitmap(original: Blob, target: CoverSize) {
   const source = await imageGeometry(original);
-  const resize = coverBitmapSize(source, target, original.size, source.highDepth ? 12 : 6);
-  const canShowOriginal = source.width * source.height <= maxOriginalCoverPixels;
+  let resize: CoverSize;
+  try { resize = coverBitmapSize(source, target, original.size, source.highDepth ? 12 : 6); }
+  catch (error) {
+    if (!(error instanceof CoverBudgetError) || original.type !== 'image/jpeg') throw error;
+    const { scaledJPEG } = await import('./scaled-jpeg');
+    resize = coverBitmapSize(source, target, original.size, 0);
+    return { source, bitmap: await scaledJPEG(original, source, resize) };
+  }
+  const canShowOriginal = original.size <= 20 * 1024 * 1024 && source.width * source.height <= maxOriginalCoverPixels;
   if (typeof createImageBitmap !== 'function' || await isAnimated(original)) {
     if (canShowOriginal) return;
     throw new CoverBudgetError('原图超过卡片显示预算。');
