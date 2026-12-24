@@ -58,7 +58,7 @@ async function makeBrowserCover(version: string, original: Blob, target: Geometr
     cacheCoverPreview(version, bitmap, bitmap.width, bitmap.height);
     const output = cropOutput(bitmap, target);
     const key = version + '/' + keyForSize(target);
-    if (output.width === source.width && output.height === source.height) {
+    if (output.width === source.width && output.height === source.height && original.size <= 20 * 1024 * 1024) {
       rememberVariant(key, original);
       await writeCoverBlob(key, original);
       return original;

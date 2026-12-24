@@ -2,6 +2,7 @@ import { request } from "./bridge";
 import { resolvedImageURL, type ResolvedLink } from "./vault-links";
 import { isBrowserVault } from "./client-mode";
 import { getBrowserVaultBinding, readBrowserAsset } from "./browser-runtime";
+import type { ImageFailure } from "./image-failure";
 
 const imageReads: { run: () => Promise<void>; isHighPriority: () => boolean }[] = [];
 let activeReads = 0;
@@ -78,7 +79,7 @@ function whenVisible(image: HTMLImageElement, load: () => void, margin = 0): () 
 
 // Only URLs already validated by assetUrl reach this renderer. Blob URLs are never
 // accepted from Markdown itself, and every renderer owns and revokes its own URL.
-export function bindNoteImage(image: HTMLImageElement, source: string, onError?: () => void,
+export function bindNoteImage(image: HTMLImageElement, source: string, onError?: (failure: ImageFailure) => void,
   { lazy = false, onResolved, cover }: { lazy?: boolean | 'cover' | 'body'; onResolved?: (url: string) => void;
     cover?: { preview: HTMLImageElement | null; bind: typeof import('./responsive-cover').bindResponsiveCover } } = {}
 ): () => void {
@@ -95,28 +96,33 @@ export function bindNoteImage(image: HTMLImageElement, source: string, onError?:
   const assignSource = (url: string) => {
     if (image.getAttribute('src') !== url) image.src = url;
   };
-  function reportFailure() {
+  function reportFailure(failure: ImageFailure = { stage: 'preview', code: 'UNKNOWN' }) {
     if (!alive()) return;
-    image.setAttribute('data-ui-tooltip', resolving ? '图片链接不存在或不唯一，请检查附件路径。' : '图片暂时无法读取，请检查文件夹授权和文件是否已下载。');
-    onError?.();
+    onError?.(failure);
   }
   const enqueue = (run: () => Promise<void>) => queueImageRead(run, () => visibleCover);
   async function read() {
     if (!alive()) return;
+    let body: typeof import('./body-image') | undefined;
+    let stage: ImageFailure['stage'] = 'preview';
     try {
+      if (lazy === 'body') {
+        body = await import('./body-image');
+        if (!alive()) return;
+      }
       let url = source;
       if (resolving) {
+        stage = 'resolve';
         const params = JSON.parse(decodeURIComponent(source.slice('memocard-resolve:'.length))) as Record<string, unknown>;
         const result = await request<ResolvedLink>('resolveLink', params);
         if (!alive()) return;
-        if (result.kind !== 'image') { onError?.(); return; }
+        if (result.kind !== 'image') { reportFailure(body?.imageFailure('resolve')); return; }
         url = resolvedImageURL(result.path);
       }
+      stage = 'preview';
       onResolved?.(url);
-      if (lazy === 'body') {
-        const { bindBodyImage } = await import('./body-image');
-        if (!alive()) return;
-        const renderer = bindBodyImage(image, url, binding, alive, reportFailure);
+      if (body) {
+        const renderer = body.bindBodyImage(image, url, binding, alive, reportFailure);
         releaseCover = renderer.release;
         await renderer.load();
         return;
@@ -129,13 +135,13 @@ export function bindNoteImage(image: HTMLImageElement, source: string, onError?:
       }
       if (!browser) { assignSource(url); return; }
       const prefix = 'memocard-asset://vault/';
-      if (!binding || !url.startsWith(prefix)) { onError?.(); return; }
+      if (!binding || !url.startsWith(prefix)) { reportFailure(); return; }
       const path = url.slice(prefix.length).split('/').map(decodeURIComponent).join('/');
       const blob = await readBrowserAsset(path, binding);
       if (!alive()) return;
       objectURL = URL.createObjectURL(blob);
       image.src = objectURL;
-    } catch { reportFailure(); }
+    } catch (error) { reportFailure(body?.imageFailure(stage, error)); }
   }
   const start = () => {
     if (started || !alive()) return;
@@ -172,6 +178,7 @@ export function bindNoteImage(image: HTMLImageElement, source: string, onError?:
     coverPreview?.removeAttribute('src');
     coverPreview?.removeAttribute('data-ready');
     image.removeAttribute('data-cover-retry');
+    if (lazy === 'body') image.style.removeProperty('aspect-ratio');
     if (objectURL) URL.revokeObjectURL(objectURL);
     if (browser) image.removeAttribute('src');
   };

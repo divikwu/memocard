@@ -56,6 +56,17 @@ function size(bytes: number) {
   return Number((bytes / unit).toFixed(1)) + (unit === 1 ? ' B' : unit === 1000 ? ' KB' : ' MB');
 }
 
+// Shorten only known iPhone EXIF names. Keep the exact model in the disclosure.
+const iphoneLenses = new Map([
+  ['back triple', '后置三摄'], ['back dual', '后置双摄'], ['back dual wide', '后置双摄'],
+  ['back', '后置相机'], ['front', '前置相机'], ['front truedepth', '前置原深感相机'],
+]);
+
+function shortLensName(name: string) {
+  const match = /^iPhone\b.*? ((?:back|front)[a-z ]*) camera(?: \d+(?:\.\d+)?\s*mm f\/\d+(?:\.\d+)?)?$/i.exec(name);
+  return match && iphoneLenses.get(match[1].toLowerCase());
+}
+
 export function photoRows(info: PhotoInfo) {
   const { model, make, equivalent, aperture, seconds, compensation, width, height, byteCount, live } = info;
   const camera = make && model?.toLowerCase().startsWith(make.toLowerCase().split(' ')[0]) ? model : [make, model].filter(Boolean).join(' ');
@@ -65,13 +76,17 @@ export function photoRows(info: PhotoInfo) {
   const shutter = seconds && (seconds <= 0.5 && Math.abs(Math.round(1 / seconds) * seconds - 1) < 0.02
     ? '1/' + Math.round(1 / seconds) : Number(seconds.toPrecision(4))) + ' s';
   const exposure = [info.iso && 'ISO ' + info.iso, mm, compensation !== undefined && Number(compensation.toFixed(1)) + ' ev', stop, shutter].filter(Boolean);
-  const lens = info.lens ? [info.lens, [mm, stop].filter(Boolean).join(' ')].filter(Boolean).join(' — ')
+  const shortLens = info.lens && shortLensName(info.lens);
+  const lens = shortLens ? [shortLens, mm && '等效 ' + mm, stop].filter(Boolean).join(' · ')
+    : info.lens ? [info.lens, [mm, stop].filter(Boolean).join(' ')].filter(Boolean).join(' — ')
     : camera || exposure.length || info.focalLength ? '无镜头信息' : undefined;
+  const originalLens = shortLens ? info.lens : undefined;
   const mp = width && height ? width * height / 1e6 : 0;
   const file = [mp >= 0.01 && Number(mp.toFixed(mp < 1 ? 2 : 0)) + ' MP',
-    width && height && width + ' × ' + height, byteCount !== undefined && (live ? '静态 ' : '') + size(byteCount)].filter(Boolean).join(' · ');
-  const paired = info.pairedByteCount !== undefined && '配对 MOV ' + size(info.pairedByteCount);
+    width && height && width + ' × ' + height, !live && byteCount !== undefined && size(byteCount)].filter(Boolean).join(' · ');
+  const still = live && byteCount !== undefined && '静态照片 ' + size(byteCount);
+  const paired = info.pairedByteCount !== undefined && 'MOV 视频 ' + size(info.pairedByteCount);
   const message = info.issue ? info.issue === 'unsupported' ? '暂不支持读取此原片的拍摄信息。' : '原片信息不完整，部分内容无法读取。'
     : !date && !lens && !info.place && info.latitude === undefined ? '这张照片没有可读取的拍摄信息。' : undefined;
-  return { camera, date, exposure, lens, file, paired, message };
+  return { camera, date, exposure, lens, originalLens, file, still, paired, message };
 }

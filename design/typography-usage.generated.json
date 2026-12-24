@@ -898,7 +898,7 @@
         },
         {
           "source": "apps/ui/ui/business/note-viewer.css",
-          "scope": ".photo-info-card summary::after",
+          "scope": ".photo-specs summary::after",
           "value": "1.125rem"
         },
         {

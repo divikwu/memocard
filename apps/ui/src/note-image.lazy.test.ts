@@ -141,6 +141,48 @@ it('allows a failed visible binding to retry and suppresses failures after a vau
   expect(failed).toHaveBeenCalledOnce();
 });
 
+it.each(['LINK_NOT_FOUND', 'AMBIGUOUS_LINK', 'SCAN_INCOMPLETE', 'UNKNOWN'])('reports only the safe resolution code %s', async code => {
+  vi.mocked(request).mockRejectedValueOnce({code: code === 'UNKNOWN' ? 'private.jpg' : code, message:'private.jpg'});
+  const target = document.createElement('img'), failed = vi.fn();
+  releases.push(bindNoteImage(target, 'memocard-resolve:%7B%7D', failed, {lazy:'body'}));
+  observers[0].show();
+  await vi.dynamicImportSettled();
+  expect(failed).toHaveBeenCalledWith(expect.objectContaining({stage:'resolve', code}));
+  expect(target.hasAttribute('data-ui-tooltip')).toBe(false);
+  expect(readBrowserAsset).not.toHaveBeenCalled();
+});
+
+it.each([[409, 'FILE_PENDING'], [401, 'WEB_UNAUTHORIZED'], [404, 'HTTP_404'], [200, 'INVALID_RESPONSE']] as const)(
+  'does not mislabel a %i dimension response as a broken link', async (status, code) => {
+    state.browser = false; state.localWeb = true;
+    vi.mocked(request).mockResolvedValue({kind:'image', path:'assets/photo.jpg'});
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', {status})));
+    const target = document.createElement('img'), failed = vi.fn();
+    releases.push(bindNoteImage(target, 'memocard-resolve:%7B%7D', failed, {lazy:'body'}));
+    observers[0].show();
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce());
+    expect(failed).toHaveBeenCalledWith(expect.objectContaining({stage:'dimensions', code}));
+    expect(target.hasAttribute('data-ui-tooltip')).toBe(false);
+    releases.pop()!();
+    expect(target.dataset.downloadPending).toBeUndefined();
+  });
+
+it('does not retry a missing browser file on a size observer tick', async () => {
+  vi.useFakeTimers();
+  try {
+    await import('./body-image');
+    await import('./body-resource');
+    vi.mocked(readBrowserAsset).mockRejectedValue(new DOMException('private', 'NotFoundError'));
+    const target = document.createElement('img'), failed = vi.fn();
+    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 360, 80));
+    releases.push(bindNoteImage(target, 'memocard-asset://vault/assets/missing.jpg', failed, {lazy:'body'}));
+    observers[0].show();
+    await vi.dynamicImportSettled();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(failed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({stage:'preview', code:'FILE_NOT_FOUND'}));
+  } finally { vi.useRealTimers(); }
+});
+
 it('keeps native lazy URL delivery in the browser loader without allocating JS assets', () => {
   state.browser = false;
   const target = image(0);

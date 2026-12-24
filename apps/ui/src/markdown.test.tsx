@@ -67,7 +67,7 @@ it('renders a table caption as part of the table in reading views', () => {
 });
 it('keeps a caption with its image in a reading view and renders it as plain text', () => {
   const html = renderToStaticMarkup(<Markdown body={'<figure data-image-columns="40,60"><img src="../assets/a.png" alt="甲"><img src="../assets/b.png" alt="乙" data-image-caption="&lt;b&gt;说明"></figure>'} />);
-  expect(html).toMatch(/alt="乙"[^>]*>.*?<\/button><span class="note-image-caption">&lt;b&gt;说明<\/span>/);
+  expect(html).toMatch(/<span class="note-captioned-image"><span class="note-image-slot"><button[^>]+><img[^>]+alt="乙"[^>]*>.*?<\/button><\/span><span class="note-image-caption">&lt;b&gt;说明<\/span><\/span>/);
   expect(html.match(/class="note-image-caption"/g)).toHaveLength(1);
 });
 it.each([true, false])('unwraps removed HTML block types without hiding their text (interactive: %s)', interactive => {

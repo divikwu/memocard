@@ -70,10 +70,11 @@
 .ui-note-image:hover { background: transparent; }
 .ui-note-image img { display: block; max-width: 100%; height: auto; margin: 0; border-radius: inherit; }
 .note-image-message { display: block; padding: calc(var(--spacing-1) * 3); color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+.note-image-slot { display: contents; }
 .ui-note-image[data-image-state="loading"]:not([data-image-sized]) { position: relative; min-width: min(160px,100%); min-height: 80px; background: var(--color-background-muted); }
 .ui-note-image[data-image-state="loading"] img { opacity: 0; }
 .ui-note-markdown figure[data-image-columns] .ui-note-image { width: 100%; }
-.ui-note-markdown:not([data-compact]) :is(figure, p:has(> .ui-note-image:only-child), .rich-image, .note-captioned-image) > .ui-note-image:not([data-image-width]) {
+.ui-note-markdown:not([data-compact]) :is(figure, p:has(> .note-image-slot:only-child), .rich-image, .note-captioned-image) > .note-image-slot > .ui-note-image:not([data-image-width]) {
   &, & > img { width: 100%; }
 }
 .ui-note-mermaid { position: relative; min-width: 0; gap: 0; margin-block-start: var(--typeset-flow); }

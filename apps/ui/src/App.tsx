@@ -1,4 +1,5 @@
 import { connectSharedTagPreferences } from './shared-tag-preferences';
+import { vaultReadReady } from './web-connection';
 import { TagColorProvider } from './TagColorProvider';
 import { renamedTag } from "./rename-tag";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -261,6 +262,9 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
       const [nextStatus, nextEnvironment] = await Promise.all([request<VaultStatus>("getStatus", {background: true}), environmentResult]);
       if (current !== generation.current) return;
       setStatus(nextStatus); setEnvironment(nextEnvironment); setWebConnected(true);
+      if (nextStatus.connected && !nextStatus.indexing && nextStatus.coverage.complete) {
+        window.dispatchEvent(new Event(vaultReadReady));
+      }
       serviceResponded = true;
       const query = collectionQuery(resetFilters);
       listKey = JSON.stringify([nextStatus.vaultId, view, query]);

@@ -567,6 +567,7 @@ it('drags an image surface without opening the viewer and preserves a fresh sing
  const {editor,field,change}=await setup(original);
  field.getBoundingClientRect=()=>new DOMRect(0,0,700,900);
  const source=screen.getByRole<HTMLImageElement>('img',{name:'乙'}),target=screen.getByRole('button',{name:'查看大图 丙'}).closest('.rich-image')!;
+ fireEvent.load(source);
  target.getBoundingClientRect=()=>new DOMRect(0,600,300,200);
  const transfer={setData:vi.fn(),setDragImage:vi.fn(),effectAllowed:'',dropEffect:''};
  expect(source.draggable).toBe(true);
@@ -580,6 +581,7 @@ it('drags an image surface without opening the viewer and preserves a fresh sing
  expect(field.querySelector('figcaption')?.textContent).toBe('共同说明');expect(screen.queryByRole('dialog')).toBeNull();
  act(()=>editor.commands.undo());expect(change).toHaveBeenLastCalledWith(original);
  const restored=await screen.findByRole('button',{name:'查看大图 乙'});
+ fireEvent.load(screen.getByRole('img',{name:'乙'}));
  fireEvent.pointerDown(restored,{button:0});fireEvent.click(restored,{detail:1});
  expect(await screen.findByRole('dialog',{name:'乙'})).toBeTruthy();
  fireEvent.click(screen.getByRole('button',{name:'关闭图片'}));

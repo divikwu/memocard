@@ -8,8 +8,8 @@ export function verifyCoverFile(snapshot: string, file: File, raw: boolean): Pro
   const existing = pendingVersions.get(snapshot);
   if (existing) return existing;
   const read = async (): Promise<VerifiedCover> => {
-    if (raw && 2 * file.size >= coverDecodeBytes) throw new CoverBudgetError('RAW 输入超过封面预算。');
-    if (raw && file.size > 20 * 1024 * 1024) {
+    if (2 * file.size >= coverDecodeBytes) throw new CoverBudgetError(raw ? 'RAW 输入超过封面预算。' : 'JPEG 输入超过预览预算。');
+    if (file.size > 20 * 1024 * 1024) {
       const pieces: string[] = [];
       for (let start = 0; start < file.size; start += 8 * 1024 * 1024) {
         pieces.push(await sha256(new Uint8Array(await file.slice(start, start + 8 * 1024 * 1024).arrayBuffer())));
@@ -45,7 +45,7 @@ function openCache() {
   return database;
 }
 
-type CachedImage = { key: string; blob: Blob; originalWidth?: number };
+type CachedImage = { key: string; blob: Blob; originalWidth?: number; previewOnly?: boolean };
 
 export async function readCoverBlob(keys: string[]): Promise<CachedImage | undefined> {
   try {
@@ -60,7 +60,7 @@ export async function readCoverBlob(keys: string[]): Promise<CachedImage | undef
   } catch { return undefined; }
 }
 
-export async function writeCoverBlob(key: string, blob: Blob, originalWidth?: number) {
+export async function writeCoverBlob(key: string, blob: Blob, originalWidth?: number, previewOnly?: boolean) {
   if (blob.size > byteLimit) return;
   try {
     const db = await openCache();
@@ -70,7 +70,7 @@ export async function writeCoverBlob(key: string, blob: Blob, originalWidth?: nu
       tx.onabort = () => reject(tx.error);
       const entries = tx.objectStore('images');
       // The unique index also handles another tab committing the same immutable variant first.
-      entries.add({ key, blob, originalWidth, created: Date.now(), bytes: blob.size });
+      entries.add({ key, blob, originalWidth, previewOnly, created: Date.now(), bytes: blob.size });
       const keys = entries.getAllKeys();
       keys.onsuccess = () => {
         let bytes = 0;

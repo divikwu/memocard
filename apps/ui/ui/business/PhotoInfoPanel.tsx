@@ -6,7 +6,7 @@ import { isBrowserVault } from '../../src/client-mode';
 import { Button } from '../components/button';
 
 function PhotoCards({ info, thumbnail, retry }: { info: ViewerPhotoInfo; thumbnail?: string; retry: () => void }) {
-  const { camera, date, lens, file, exposure, paired, message } = photoRows(info);
+  const { camera, date, lens, originalLens, file, exposure, still, paired, message } = photoRows(info);
   const badges = <>{info.format && <small>{info.format}</small>}{info.live && <small>实况</small>}</>;
   const hasIdentity = date || info.filename;
   return <>
@@ -21,9 +21,16 @@ function PhotoCards({ info, thumbnail, retry }: { info: ViewerPhotoInfo; thumbna
       {(camera || (!hasIdentity && (info.format || info.live))) && <div className="photo-info-heading">
         {camera && <div>{camera}</div>}{badges}
       </div>}
-      {(lens || file || paired) && <div>
-        {info.focalLength ? <details><summary>{lens}</summary>实际焦距 {Number(info.focalLength.toFixed(3))} mm</details> : lens && <p>{lens}</p>}
-        {file && <p>{file}</p>}{paired && <p>{paired}</p>}
+      {(lens || file || still || paired) && <div className="photo-specs">
+        {originalLens || info.focalLength ? <details>
+          <summary>{lens}</summary>
+          {originalLens && <p>{originalLens}</p>}
+          {!!info.focalLength && <p>实际焦距 {Number(info.focalLength.toFixed(3))} mm</p>}
+        </details> : lens && <p>{lens}</p>}
+        {file && <p>{file}</p>}
+        {(still || paired) && <p className="photo-resources">
+          {still && <span>{still}</span>}{still && paired && ' · '}{paired && <span>{paired}</span>}
+        </p>}
       </div>}
       {!!exposure.length && <div className="photo-exposure">{exposure.map(value => <span key={String(value)}>{value}</span>)}</div>}
       {message && <div><p>{message}</p>{info.issue === 'unreadable' && <Button onClick={retry}>重试</Button>}</div>}

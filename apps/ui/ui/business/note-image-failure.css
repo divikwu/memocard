@@ -1,0 +1,31 @@
+/* Keep the bound image in the same grid cell to reserve its known dimensions. */
+.note-image-slot[data-image-error] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  container-type: inline-size;
+  background: var(--color-background-muted);
+  border-radius: var(--note-block-radius, var(--radius-element));
+  & > .ui-note-image { grid-area: 1 / 1; visibility: hidden; }
+  /* Ignore WebKit's broken-image text metrics, keeping any explicit aspect ratio. */
+  & > .ui-note-image:not([data-image-sized]) img { contain: size; }
+}
+.note-image-failure {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: center;
+  justify-content: center;
+  gap: calc(var(--spacing-1) * 2);
+  padding: calc(var(--spacing-1) * 3);
+  text-align: center;
+  & .note-image-message { padding: 0; overflow-wrap: anywhere; }
+}
+.rich-image:has(> .rich-image-tools) .note-image-failure {
+  padding-inline: calc(var(--spacing-1) * 12);
+  @container (width < 14rem) {
+    padding-inline: calc(var(--spacing-1) * 2);
+    padding-block-start: calc(var(--spacing-1) * 12);
+  }
+}

@@ -434,7 +434,7 @@ public actor VaultStore {
     }
 
     // A file provider can hold a coordinated header read while the user opens another note or collection.
-    private nonisolated func readImageGeometry(at url: URL, inside root: URL, withVersion: Bool = false) async throws -> (width: Int, height: Int, animated: Bool, highDepth: Bool, version: Int)? {
+    private nonisolated func readImageGeometry(at url: URL, inside root: URL, withVersion: Bool = false) async throws -> (width: Int, height: Int, animated: Bool, plan: WebDecodePlan, previewOnly: Bool, version: Int)? {
         try requireReadableAttachment(url)
         return try coordinateRead(url, inside: root) { url in
             try Task.checkCancellation()
@@ -446,9 +446,12 @@ public actor VaultStore {
                   let height = properties[kCGImagePropertyPixelHeight] as? Int, width > 0, height > 0 else { return nil }
             let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
             let animated = ["png", "gif", "webp", "heic", "heif"].contains(url.pathExtension.lowercased()) && CGImageSourceGetCount(source) > 1
-            let highDepth = (properties[kCGImagePropertyDepth] as? Int ?? 8) > 8 || url.pathExtension.lowercased() == "dng"
+            let plan = WebDecodePlan(source, properties: properties, width: CGFloat(width), height: CGFloat(height))
             let version = withVersion ? try Self.imageVersion(at: url, root: root) : 0
-            return (5...8).contains(orientation) ? (height, width, animated, highDepth, version) : (width, height, animated, highDepth, version)
+            let bytes = withVersion ? try url.resourceValues(forKeys: [.fileSizeKey]).fileSize : nil
+            let previewOnly = withVersion && (!plan.allowsOriginal(bytes: bytes ?? Int.max) || CGImageSourceGetCount(source) != 1)
+            let rotated = (5...8).contains(orientation)
+            return (rotated ? height : width, rotated ? width : height, animated, plan, previewOnly, version)
         }
     }
 
@@ -497,8 +500,10 @@ public actor VaultStore {
         if info.animated { result["animated"] = 1 }
         if forBody {
             result["version"] = info.version
-            result["maxWidth"] = Int(Self.bodySize(width: CGFloat(info.width), height: CGFloat(info.height),
-                                                    requested: 1920, highDepth: info.highDepth).width)
+            let size = info.plan.bodySize(width: CGFloat(info.width), height: CGFloat(info.height), requested: 1920)
+            result["maxWidth"] = Int(size.width)
+            if info.previewOnly { result["previewOnly"] = 1 }
+            if size.width == 0 { result["overBudget"] = 1 }
         }
         guard !crops.isEmpty else { return result }
         let local = try SourceStamp.supports(root) && url.resourceValues(forKeys: [.isUbiquitousItemKey]).isUbiquitousItem != true
@@ -529,7 +534,7 @@ public actor VaultStore {
         return try coordinateRead(url, inside: root) { url in
             try self.requireReadableAttachment(url)
             let error = VaultError(code: "INVALID_ATTACHMENT", message: "无法在封面预算内显示这张原图。")
-            let limit = 20 * 1024 * 1024
+            let limit = WebDecodePlan.originalByteLimit
             guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= limit else { throw error }
             let bytes = try Data(contentsOf: url)
             guard bytes.count <= limit, let source = CGImageSourceCreateWithData(bytes as CFData, nil),
@@ -543,9 +548,8 @@ public actor VaultStore {
                 guard CGImageSourceGetCount(source) > 1,
                       24 * width * height + Double(bytes.count) <= 224 * 1024 * 1024 else { throw error }
             } else if forViewer {
-                let cost = (props[kCGImagePropertyDepth] as? Int ?? 8) > 8 ? 16.0 : 8.0
-                guard CGImageSourceGetCount(source) == 1, max(width, height) <= 16384,
-                      cost * width * height + Double(bytes.count) + 32_000_000 <= 224 * 1024 * 1024 else { throw error }
+                let plan = WebDecodePlan(source, properties: props, width: width, height: height)
+                guard CGImageSourceGetCount(source) == 1, plan.allowsOriginal(bytes: bytes.count) else { throw error }
             } else if width * height > 4_000_000 { throw error }
             return (bytes, mime)
         }
@@ -615,7 +619,8 @@ public actor VaultStore {
                 try self.coordinateRead(url, inside: root) { file -> CGImage? in
                     try self.requireReadableAttachment(file)
                     let render = { () -> CGImage? in
-                        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
+                        let options = cacheProviderCover ? [kCGImageSourceShouldCache: false] as CFDictionary : nil
+                        guard let source = CGImageSourceCreateWithURL(file as CFURL, options) else { return nil }
                         if cacheProviderCover {
                             return Self.webThumbnail(source, edge: maxPixels, crop: crop, fitWidth: fitWidth)
                         }
@@ -656,14 +661,58 @@ public actor VaultStore {
 
     private static let coverRenderer = CIContext(options: [.cacheIntermediates: false])
 
-    private static let webDecodeQueue = DispatchQueue(label: "MemoCard.webCoverDecode", qos: .userInitiated)
+    // Drain ImageIO and Core Image temporaries between queued photos during long scrolls.
+    private static let webDecodeQueue = DispatchQueue(label: "MemoCard.webCoverDecode", qos: .userInitiated,
+                                                      autoreleaseFrequency: .workItem)
 
-    private static func bodySize(width: CGFloat, height: CGFloat, requested: Int, highDepth: Bool) -> CGSize {
-        let pixels = width * height
-        let available = (224 * 1024 * 1024 - (highDepth ? 12 : 6) * pixels) / 8
-        guard available >= 1 else { return .zero }
-        let scale = min(1, CGFloat(requested) / width, sqrt(min(8_000_000, available) / pixels), 16384 / max(width, height))
-        return CGSize(width: max(1, floor(width * scale)), height: max(1, floor(height * scale)))
+    // The metadata response and the actual render must agree on the largest safe raster.
+    private struct WebDecodePlan {
+        static let budget: CGFloat = 224 * 1024 * 1024
+        static let originalByteLimit = 20 * 1024 * 1024
+        let pixels: CGFloat
+        let longest: CGFloat
+        let highDepth: Bool
+        let minimumFactor: Int
+        let sourceBytes: CGFloat
+
+        init(_ source: CGImageSource, properties: [CFString: Any], width: CGFloat, height: CGFloat) {
+            pixels = width * height
+            longest = max(width, height)
+            let type = CGImageSourceGetType(source) as String?
+            highDepth = (properties[kCGImagePropertyDepth] as? Int ?? 8) > 8 || type == "com.adobe.raw-image"
+            let full = (highDepth ? 12 : 6) * pixels
+            let jfif = properties[kCGImagePropertyJFIFDictionary] as? [CFString: Any]
+            // Progressive scans can require coefficients for the whole frame even at a small output size.
+            // Only use ImageIO's explicit JPEG subsampling for large, single-frame, 8-bit stills.
+            if full + 8 * 8_000_000 > Self.budget, type == UTType.jpeg.identifier,
+               !highDepth, CGImageSourceGetCount(source) == 1, jfif?[kCGImagePropertyJFIFIsProgressive] as? Bool != true {
+                for factor in [2, 4, 8] {
+                    let sampled = ceil(width / CGFloat(factor)) * ceil(height / CGFloat(factor))
+                    // Allow both the decoded RGBA and its render surface, plus codec scratch.
+                    let cost = 8 * sampled + 32 * 1024 * 1024
+                    if cost + 8 * 8_000_000 <= Self.budget {
+                        minimumFactor = factor
+                        sourceBytes = cost
+                        return
+                    }
+                }
+            }
+            minimumFactor = 1
+            sourceBytes = full
+        }
+
+        func allowsOriginal(bytes: Int) -> Bool {
+            bytes <= Self.originalByteLimit && longest <= 16384 &&
+                (highDepth ? 16 : 8) * pixels + CGFloat(bytes) + 32_000_000 <= Self.budget
+        }
+
+        func bodySize(width: CGFloat, height: CGFloat, requested: Int) -> CGSize {
+            let available = (Self.budget - sourceBytes) / 8
+            guard available >= 1 else { return .zero }
+            let scale = min(1 / CGFloat(minimumFactor), CGFloat(requested) / width,
+                            sqrt(min(8_000_000, available) / pixels), 16384 / longest)
+            return CGSize(width: max(1, floor(width * scale)), height: max(1, floor(height * scale)))
+        }
     }
 
     private static func webThumbnail(_ source: CGImageSource, edge: Int, crop target: CGSize?, fitWidth: Bool) -> CGImage? {
@@ -673,35 +722,29 @@ public actor VaultStore {
               let h = properties[kCGImagePropertyPixelHeight] as? CGFloat, w > 0, h > 0 else { return nil }
         let rotated = (5...8).contains(properties[kCGImagePropertyOrientation] as? Int ?? 1)
         let width = rotated ? h : w, height = rotated ? w : h
-        let long = max(width, height), pixels = width * height
-        let desired = target.map { max($0.width / width, $0.height / height) } ?? CGFloat(edge) / long
-        let highDepth = (properties[kCGImagePropertyDepth] as? Int ?? 8) > 8 || CGImageSourceGetType(source) as String? == "com.adobe.raw-image"
-        if fitWidth {
-            let size = bodySize(width: width, height: height, requested: edge, highDepth: highDepth)
-            guard size.width > 0, let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+        let plan = WebDecodePlan(source, properties: properties, width: width, height: height)
+        let size = fitWidth ? plan.bodySize(width: width, height: height, requested: edge) : CGSize(width: edge, height: edge)
+        guard size.width > 0, plan.sourceBytes + 8 * size.width * size.height <= WebDecodePlan.budget else { return nil }
+        if target == nil && plan.minimumFactor == 1 {
+            guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: Int(max(size.width, size.height)),
                 kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
                   image.width * image.height <= 8_000_000 else { return nil }
             return image
         }
-        let outputBytes = 8 * CGFloat(edge) * CGFloat(edge)
-        let sourceBytes = (highDepth ? 12 : 6) * pixels
-        guard sourceBytes + outputBytes <= 224 * 1024 * 1024 else { return nil }
-        guard let target else {
-            return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: edge, kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
-        }
-        // Keep enough pixels on the short axis for the crop. In particular a panorama need not
-        // allocate a fully rendered, screen-width intermediate stretching across its long axis.
-        let factor = [8, 4, 2].first { CGFloat($0) * desired <= 1 } ?? 1
+        // Decode at the coarsest factor that still supplies the requested crop or complete frame.
+        let desired = target.map { max($0.width / width, $0.height / height) } ?? max(size.width, size.height) / plan.longest
+        let factor = max(plan.minimumFactor, [8, 4, 2].first { CGFloat($0) * desired <= 1 } ?? 1)
         var decode: [CFString: Any] = [kCGImageSourceShouldCache: false]
         if factor > 1 { decode[kCGImageSourceSubsampleFactor] = factor }
         guard let original = CGImageSourceCreateImageAtIndex(source, 0, decode as CFDictionary) else { return nil }
+        if plan.minimumFactor > 1, original.width > Int(ceil(w / CGFloat(factor))) ||
+            original.height > Int(ceil(h / CGFloat(factor))) { return nil }
         let orientation = properties[kCGImagePropertyOrientation] as? Int32 ?? 1
         let image = CIImage(cgImage: original).oriented(forExifOrientation: orientation)
         let bounds = image.extent
+        let target = target ?? (fitWidth ? size : CGSize(width: width * desired, height: height * desired))
         let sourceScale = min(bounds.width / target.width, bounds.height / target.height)
         let crop = CGRect(x: bounds.midX - target.width * sourceScale / 2,
                           y: bounds.midY - target.height * sourceScale / 2,

@@ -849,8 +849,52 @@ async function serveLinkedNote(page, authentication = Promise.resolve(), saveNot
     if (operation === 'getNote') assert.equal(params.id, id);
     return route.fulfill({ json: { ok: true, data: replies[operation] } });
   });
-  return { note, operations, url: baseURL + '/#/connect?token=fixture-token&note=' + id };
+  return { note, operations, replies, url: baseURL + '/#/connect?token=fixture-token&note=' + id };
 }
+
+test('photo info preserves the original lens and keeps wrapped summaries clear of the file rows', { timeout: 30_000 }, async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const { note, replies, url } = await serveLinkedNote(page);
+    note.body = '![Photo](./photo.jpg)';
+    replies.getStatus.vaultBinding = replies.getEnvironment.vaultBinding = 'test-vault';
+    const iphone = 'iPhone 16 Pro back triple camera 15.66mm f/2.8';
+    const other = 'An unfamiliar lens with a name that wraps onto multiple lines';
+    replies.getPhotoInfo = { make: 'Apple', model: 'iPhone 16 Pro', equivalent: 120, aperture: 2.8, focalLength: 15.66,
+      width: 3024, height: 4032, format: 'HEIF', live: true, byteCount: 1300000, pairedByteCount: 3900000 };
+    await page.route('**/api/cover-images/body-info/photo.jpg', r => r.fulfill({ json: { width: 96, height: 128, maxWidth: 96, version: 1 } }));
+    await page.route('**/api/cover-images/viewer-version/photo.jpg', r => r.fulfill({ json: 1 }));
+    await page.route(/\/api\/cover-images\/body-\d+\/photo.jpg/, r => r.fulfill({
+      path: fileURLToPath(new URL('../tests/fixtures/images/info.jpg', import.meta.url)), contentType: 'image/jpeg',
+    }));
+    await page.goto(url);
+    await page.getByRole('button', { name: '查看大图 Photo' }).click();
+    const viewer = page.locator('.photo-stage');
+    const panel = page.locator('.photo-info');
+    for (const [width, lens] of [[1280, iphone], [320, iphone], [320, other]]) {
+      replies.getPhotoInfo.lens = lens;
+      await page.setViewportSize({ width, height: 760 });
+      await viewer.getByRole('button', { name: '照片信息' }).click();
+      const summary = panel.locator('summary');
+      await summary.waitFor({ timeout: 5000 });
+      assert.equal(await summary.innerText(), lens === iphone ? '后置三摄 · 等效 120 mm · ƒ2.8' : other + ' — 120 mm ƒ2.8');
+      assert.equal(await panel.locator('.photo-resources').innerText(), '静态照片 1.3 MB · MOV 视频 3.9 MB');
+      const layout = await panel.getByText('12 MP · 3024 × 4032', { exact: true }).evaluate(row => {
+        const frame = row.parentElement.querySelector('summary').getBoundingClientRect();
+        return { height: frame.height, gap: row.getBoundingClientRect().top - frame.bottom };
+      });
+      assert.ok(layout.height >= 44 && layout.gap >= 0, JSON.stringify(layout));
+      if (lens === other) assert.ok(layout.height > 44);
+      assert.ok(await panel.evaluate(node => node.scrollWidth === node.clientWidth));
+      await summary.click();
+      await panel.getByText('实际焦距 15.66 mm').waitFor();
+      if (lens === iphone) assert.ok(await panel.getByText(lens, { exact: true }).isVisible());
+      await page.getByRole('button', { name: '关闭照片信息' }).click();
+      await panel.waitFor({ state: 'hidden' });
+    }
+  } finally { await browser.close(); }
+});
 
 for (const engine of [chromium, webkit]) {
   test(`responsive local covers select a card-sized resource in ${engine.name()}`, { timeout: 90_000 }, async () => {
@@ -887,6 +931,90 @@ for (const engine of [chromium, webkit]) {
     } finally { await browser.close(); }
   });
 }
+
+test('body image failures keep their place, reasons and individual retry controls', { timeout: 60_000 }, async () => {
+  const jpeg = await readFile(new URL('../tests/fixtures/images/info.jpg', import.meta.url));
+  for (const [engine, width, interfaceTheme, colorScheme] of [
+    [chromium, 1273, 'classic', 'light'], [webkit, 375, 'minimal', 'dark'], [chromium, 320, 'classic', 'dark'],
+  ]) {
+    const browser = await engine.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width, height: 1200 }, colorScheme, hasTouch: width < 600 });
+      page.setDefaultTimeout(6000);
+      await page.addInitScript(interfaceTheme => localStorage.setItem('memocard-web-appearance-v1', JSON.stringify({ interfaceTheme, theme: 'system' })), interfaceTheme);
+      const { note, operations, url } = await serveLinkedNote(page, undefined, () => assert.fail('An image retry must not write the note'));
+      note.body = ['![one](./one.jpg)', '![two](./two.jpg)',
+        '<figure data-image-columns="75,25"><img src="./three.jpg" alt="three"><img src="same.jpg" alt="same" data-image-caption="保留图注"></figure>',
+        '![five](./five.jpg)', '![missing](missing.jpg)', '![pending](./pending.jpg)', '![broken](./broken.jpg)',
+      ].join('\n\n');
+      const reads = [];
+      await page.route('**/api/bridge', route => {
+        const { operation, params } = route.request().postDataJSON();
+        if (operation !== 'resolveLink') return route.fallback();
+        reads.push(params.target);
+        const code = params.target === 'same.jpg' ? 'AMBIGUOUS_LINK' : 'LINK_NOT_FOUND';
+        return route.fulfill({ json: { ok: false, error: { code, message: 'fixture' } } });
+      });
+      let recovered = false;
+      await page.route('**/api/cover-images/**', route => {
+        const [selector, file] = new URL(route.request().url()).pathname.split('/').slice(-2);
+        reads.push(selector + '/' + file);
+        if (selector === 'body-info') {
+          if (file === 'pending.jpg' && !recovered) return route.fulfill({ status: 409 });
+          return route.fulfill({ json: { width: 320, height: 60, maxWidth: 320 } });
+        }
+        return route.fulfill({ contentType: 'image/jpeg', body: file === 'broken.jpg' ? Buffer.from('invalid') : jpeg });
+      });
+      await page.goto(url);
+      const rows = page.locator('.rich-image');
+      await rows.nth(7).locator('.note-image-failure').waitFor();
+      await rows.locator('.note-image-failure').nth(3).waitFor();
+      await rows.locator('[data-image-state=loaded]').nth(3).waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      assert.equal(await page.locator('html').getAttribute('data-ui-theme'), colorScheme);
+      assert.equal(await rows.count(), 8);
+      assert.equal(await rows.locator('.note-image-caption').textContent(), '保留图注');
+      assert.deepEqual(await rows.locator('.note-image-message').allTextContents(),
+        ['有多张同名图片，请使用完整路径', '未找到对应图片，请检查链接', 'iCloud 图片正在下载，完成后可重试', '图片暂时无法显示']);
+      for (const index of [3, 5, 6, 7]) {
+        const row = rows.nth(index);
+        assert.equal(await row.getByRole('button', {name:/查看大图/}).count(), 0);
+        const geometry = await row.locator('.note-image-failure').evaluate(group => {
+          const bounds = group.getBoundingClientRect();
+          const [label, retry] = Array.from(group.children, child => child.getBoundingClientRect());
+          const tools = group.closest('.rich-image').querySelector('.rich-image-tools')?.getBoundingClientRect();
+          return {
+            overflow: group.scrollWidth - group.clientWidth,
+            offset: Math.abs(Math.min(label.left, retry.left) + Math.max(label.right, retry.right) - bounds.left - bounds.right),
+            overlap: tools && tools.bottom > retry.top && tools.left < retry.right,
+            sameLine: Math.abs(label.top + label.bottom - retry.top - retry.bottom) < 2,
+            height: bounds.height, width: bounds.width,
+          };
+        });
+        assert.ok(geometry.overflow <= 1 && geometry.offset < 2 && !geometry.overlap, JSON.stringify(geometry));
+        if (width > 600 && index !== 3) assert.ok(geometry.sameLine);
+        if (index === 5) assert.ok(geometry.height <= 90, 'A broken image with no dimensions should not reserve extra space');
+        if (index === 7) assert.ok(geometry.height >= geometry.width * 60 / 320 - 1);
+      }
+      const pending = rows.nth(6);
+      await pending.locator('.note-image-message').click();
+      assert.equal(await page.locator('.photo-stage').count(), 0);
+      const before = reads.length;
+      const retry = pending.getByRole('button', { name: '重试读取图片 pending' });
+      await retry.click();
+      await retry.waitFor();
+      recovered = true;
+      await retry.click();
+      await pending.locator('[data-image-state=loaded]').waitFor();
+      assert.equal(await pending.locator('[data-image-error], .note-image-failure').count(), 0);
+      assert.deepEqual(reads.slice(before), ['body-info/pending.jpg', 'body-info/pending.jpg', 'body-320/pending.jpg']);
+      assert.equal(await rows.locator('.note-image-failure').count(), 3);
+      assert.ok(!operations.includes('saveNote'));
+      await pending.getByRole('button', { name: '查看大图 pending' }).click();
+      await page.locator('.photo-stage').waitFor();
+    } finally { await browser.close(); }
+  }
+});
 
 test('local body images reserve the full composition, select each column independently and wait for far images', async () => {
   const browser = await chromium.launch();
@@ -987,6 +1115,89 @@ for (const engine of [chromium, webkit]) {
     } finally { hold.resolve(); await browser.close(); }
   });
 }
+
+test('large JPEG folder previews use scaled decoding for cards, body and zoom on desktop and H5', { timeout: 60_000 }, async () => {
+  const browser = await chromium.launch();
+  const fixture = await readFile(new URL('../tests/fixtures/images/large-baseline.jpg', import.meta.url));
+  try {
+    for (const width of [1280, 390]) {
+      const page = await browser.newPage({ viewport: { width, height: 950 }, deviceScaleFactor: 2 });
+      page.setDefaultTimeout(9000);
+      await page.addInitScript(() => {
+        window.showDirectoryPicker = () => navigator.storage.getDirectory();
+        window.largeFrames = [];
+        const decode = ImageDecoder.prototype.decode;
+        ImageDecoder.prototype.decode = async function (...args) {
+          const frame = await decode.apply(this, args);
+          window.largeFrames.push([frame.image.codedWidth, frame.image.codedHeight]);
+          return frame;
+        };
+      });
+      await page.goto(baseURL);
+      await page.evaluate(async base64 => {
+        const root = await navigator.storage.getDirectory();
+        const jpeg = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+        // Add a 90° EXIF orientation to a 102 MP JPEG. Padding exercises the large-file read limit.
+        const orientation = Uint8Array.of(255,225,0,34,69,120,105,102,0,0,73,73,42,0,8,0,0,0,1,0,18,1,3,0,1,0,0,0,6,0,0,0,0,0,0,0);
+        const file = new Blob([jpeg.slice(0, 2), orientation, jpeg.slice(2), new Uint8Array(21 * 1024 * 1024)]);
+        for (const [name, data] of [['Large.jpg', file], ['Large.md', '![Large](./Large.jpg)']]) {
+          const stream = await (await root.getFileHandle(name, {create: true})).createWritable();
+          await stream.write(data);
+          await stream.close();
+        }
+      }, fixture.toString('base64'));
+      await page.getByRole('button', {name:'打开已有笔记库', exact:true}).click();
+      await page.locator('.ui-note-card [data-image-state=loaded] img:not([data-cover-preview])').first().waitFor();
+      await page.getByRole('button', {name:'打开 Large', exact:true}).click();
+      const body = page.locator('.rich-image [data-image-state=loaded] img');
+      const photo = await body.evaluate(img => {
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.drawImage(img, 0, 0, 100, 100);
+        return { ratio: img.naturalWidth / img.naturalHeight, left: [...ctx.getImageData(5, 50, 1, 1).data] };
+      });
+      assert.ok(Math.abs(photo.ratio - 4 / 3) < 0.01 && photo.left[2] > 190, JSON.stringify(photo));
+      await body.click();
+      const zoom = page.getByRole('button', {name:'放大图片'});
+      for (let n = 0; n < 5; n++) await zoom.click();
+      await page.waitForFunction(() => document.querySelector('[role=dialog] img')?.naturalWidth === 2560);
+      const frames = await page.evaluate(() => window.largeFrames);
+      assert.ok(frames.length >= 3 && frames.every(([w, h]) => w * h <= 8_000_000), JSON.stringify(frames));
+      await page.keyboard.press('Escape');
+      await page.reload();
+      await body.waitFor();
+      assert.equal(await page.evaluate(() => window.largeFrames.length), 0);
+      await page.close();
+    }
+  } finally { await browser.close(); }
+});
+
+test('local preview-only photos never request the unsafe original or retry a confirmed limit', async () => {
+  const browser = await webkit.launch();
+  try {
+    const page = await browser.newPage({viewport: {width: 390, height: 844}});
+    const { note, url } = await serveLinkedNote(page);
+    note.body = '![Photo](./photo.jpg)\n\n![Limit](./limit.png)';
+    const reads = [];
+    await page.route('**/api/cover-images/**', route => {
+      const [selector, file] = new URL(route.request().url()).pathname.split('/').slice(-2);
+      reads.push(selector);
+      if (selector === 'body-info') return route.fulfill({ json: file === 'limit.png'
+        ? {width:9000,height:5000,maxWidth:0,overBudget:1}
+        : {width:8736,height:11648,maxWidth:1920,previewOnly:1,version:1} });
+      if (selector === 'viewer-version') return route.fulfill({json:1});
+      return route.fulfill({path:fileURLToPath(new URL('../tests/fixtures/images/info.jpg', import.meta.url)), contentType:'image/jpeg'});
+    });
+    await page.goto(url);
+    await page.getByText('当前设备暂时无法预览此图片').waitFor();
+    assert.equal(await page.getByRole('button', {name:/重试/}).count(), 0);
+    await page.getByRole('button',{name:'查看大图 Photo'}).click();
+    const zoom = page.getByRole('button',{name:'放大图片'});
+    for (let n = 0; n < 6; n++) await zoom.click();
+    await page.waitForTimeout(350);
+    assert.ok(reads.includes('body-1920') && !reads.includes('viewer-original'), JSON.stringify(reads));
+    assert.equal(await page.getByText('重试高清图').count(), 0);
+  } finally { await browser.close(); }
+});
 
 test('responsive folder covers and proportional body images reuse separate thumbnails', { timeout: 90_000 }, async () => {
   const browser = await chromium.launch();

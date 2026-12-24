@@ -3805,6 +3805,40 @@ final class VaultStoreTests: XCTestCase {
         }
     }
 
+    func testLargeJPEGPreviewsStayWithinBudgetWithoutServingOriginal() async throws {
+        _ = try await store()
+        let binding = UUID()
+        let core = try VaultStore(localDataURL: local, cardThumbnailCacheURL: temporary.appendingPathComponent("previews"))
+        try await core.open(url: vault, create: false, binding: binding)
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let path = "assets/large.jpeg"
+        let url = vault.appendingPathComponent(path)
+        let original = try Data(contentsOf: root.appendingPathComponent("tests/fixtures/images/large-baseline.jpg"))
+        try original.write(to: url)
+        let info = try await core.webCoverDimensions(relativePath: path, forBody: true, expectedBinding: binding)
+        XCTAssertEqual(info["width"], 8736)
+        XCTAssertEqual(info["height"], 11648)
+        XCTAssertEqual(info["maxWidth"], 1920)
+        XCTAssertEqual(info["previewOnly"], 1)
+        for (edge, body, crop, width, height) in [
+            (40, false, nil as CGSize?, 30, 40),
+            (640, false, CGSize(width: 640, height: 640), 640, 640),
+            (320, true, nil, 320, 426), (1920, true, nil, 1920, 2560), (2560, false, nil, 1920, 2560)
+        ] {
+            let result = try await core.webCardThumbnail(relativePath: path, maxPixels: edge, crop: crop,
+                                                         fitWidth: body, expectedBinding: binding)
+            let source = try XCTUnwrap(CGImageSourceCreateWithData(try XCTUnwrap(result?.data) as CFData, nil))
+            let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            XCTAssertEqual(image.width, width, accuracy: 1)
+            XCTAssertEqual(image.height, height, accuracy: 1)
+        }
+        await expectCode("INVALID_ATTACHMENT") {
+            _ = try await core.webCoverOriginal(relativePath: path, forViewer: true, expectedBinding: binding)
+        }
+        XCTAssertEqual(try Data(contentsOf: url), original)
+    }
+
     func testWebCoversCropTheOrientedCenterAndCacheEachShapeSeparately() async throws {
         _ = try await store()
         let sRGB = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
@@ -3876,6 +3910,10 @@ final class VaultStoreTests: XCTestCase {
             let changed = try await core.webCoverDimensions(relativePath: path, crops: requested, expectedBinding: binding)
             XCTAssertEqual(changed["cachedMask"], 0)
             XCTAssertEqual(changed["width"], 9000)
+            // The replacement is a PNG despite the JPEG filename. Never opt it into JPEG subsampling.
+            let blockedInfo = try await core.webCoverDimensions(relativePath: path, forBody: true, expectedBinding: binding)
+            XCTAssertEqual(blockedInfo["maxWidth"], 0)
+            XCTAssertEqual(blockedInfo["overBudget"], 1)
             let blocked = try await core.webCardThumbnail(relativePath: path, maxPixels: 640, crop: requested[0], expectedBinding: binding)
             XCTAssertNil(blocked)
             await expectCode("INVALID_ATTACHMENT") {

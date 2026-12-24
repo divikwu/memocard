@@ -1,5 +1,7 @@
 // A miss may need the full source raster even when a decoder accepts resize hints.
-export class CoverBudgetError extends Error {}
+export class CoverBudgetError extends Error {
+  readonly code = 'PREVIEW_LIMIT';
+}
 export const coverDecodeBytes = 224 * 1024 * 1024;
 export const maxOriginalCoverPixels = 4_000_000;
 export type CoverSize = { width: number; height: number };

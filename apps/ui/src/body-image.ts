@@ -1,6 +1,10 @@
+import '../ui/business/note-image-failure.css';
 import { edges, observeImageSize } from './image-variants';
 import type { ImageGeometry as Geometry, ImageTarget } from './body-resource';
 import { getBrowserVaultBinding } from './browser-runtime';
+import { describeFailure, imageFailure, type ImageFailure } from './image-failure';
+
+export { imageFailure } from './image-failure';
 
 // Each mount owns the URL it displays. A viewer can hold the same URL across a body resize.
 const references = new Map<string, number>();
@@ -21,7 +25,7 @@ export function releaseImageURL(url: string) {
 
 type BodyAsset = {
   source: string; binding: string | null; originalWidth?: number; version?: string | number;
-  widths: Map<string, number>; animated?: boolean;
+  widths: Map<string, number>; animated?: boolean; previewOnly?: boolean;
 };
 export const bodyAssets = new WeakMap<HTMLImageElement, BodyAsset>();
 
@@ -73,7 +77,7 @@ function slotWidth(image: HTMLImageElement) {
   return Math.ceil(image.getBoundingClientRect().width || image.parentElement?.getBoundingClientRect().width || 0);
 }
 
-export function bindBodyImage(image: HTMLImageElement, url: string, binding: string | null, alive: () => boolean, onError: () => void) {
+export function bindBodyImage(image: HTMLImageElement, url: string, binding: string | null, alive: () => boolean, onError: (failure: ImageFailure) => void) {
   const controller = new AbortController();
   let stop: (() => void) | undefined;
   let objectURL: string | undefined;
@@ -103,6 +107,7 @@ export function bindBodyImage(image: HTMLImageElement, url: string, binding: str
         verified = true;
       }, geometry => { if (alive()) reserve(image, geometry); });
       asset.originalWidth ??= result.originalWidth;
+      asset.previewOnly = result.previewOnly;
       if (!alive()) return;
       const next = own(result.blob);
       if (objectURL) {
@@ -116,13 +121,17 @@ export function bindBodyImage(image: HTMLImageElement, url: string, binding: str
       objectURL = next;
       image.src = next;
       selected = Number(result.delivered);
-    } catch {
+    } catch (error) {
       if (alive() && !verified && objectURL) {
         image.removeAttribute('src');
         releaseImageURL(objectURL);
         objectURL = undefined;
       }
-      if (alive() && !objectURL) onError();
+      if (alive() && !objectURL) {
+        // A layout change is not a recovery signal. Only a new binding starts another read.
+        stop?.();
+        onError(imageFailure('preview', error));
+      }
       return;
     }
     finally { reading = false; }
@@ -137,16 +146,33 @@ export function bindBodyImage(image: HTMLImageElement, url: string, binding: str
       await first;
       return;
     }
-    if (!url.startsWith('/api/assets/')) { onError(); return; }
+    if (!url.startsWith('/api/assets/')) { onError(imageFailure('preview')); return; }
     const path = url.slice('/api/assets/'.length);
     const prefix = '/api/cover-images/';
-    const response = await fetch(prefix + 'body-info/' + path, { signal: controller.signal });
-    if (response.status === 409 && alive()) image.dataset.downloadPending = 'true';
-    if (!response.ok) throw new Error('无法读取正文图片尺寸。');
-    const info: Geometry & { animated?: number; maxWidth: number; version?: number } = await response.json();
+    let response: Response;
+    try { response = await fetch(prefix + 'body-info/' + path, { signal: controller.signal }); }
+    catch {
+      if (alive()) onError(describeFailure('dimensions', 'BRIDGE_UNAVAILABLE'));
+      return;
+    }
     if (!alive()) return;
-    if (!(info.maxWidth > 0)) { onError(); return; }
+    if (!response.ok) {
+      // The service also returns 404 for unreadable or unsupported attachments.
+      const code = response.status === 409 ? 'FILE_PENDING'
+        : response.status === 401 || response.status === 403 ? 'WEB_UNAUTHORIZED' : `HTTP_${response.status}` as const;
+      onError(describeFailure('dimensions', code));
+      return;
+    }
+    const info: (Geometry & { animated?: number; maxWidth: number; previewOnly?: number; overBudget?: number; version?: number }) | null = await response.json().catch(() => null);
+    if (!alive()) return;
+    if (info?.overBudget) {
+      reserve(image, info);
+      onError(describeFailure('dimensions', 'PREVIEW_LIMIT'));
+      return;
+    }
+    if (!info || !(info.maxWidth > 0)) { onError(describeFailure('dimensions', 'INVALID_RESPONSE')); return; }
     asset.originalWidth = info.width;
+    asset.previewOnly = Boolean(info.previewOnly);
     asset.version = info.version;
     asset.animated = Boolean(info.animated);
     reserve(image, info);
@@ -163,9 +189,9 @@ export function bindBodyImage(image: HTMLImageElement, url: string, binding: str
     let lastSharp = '';
     image.addEventListener('load', () => { lastSharp = image.currentSrc; }, { signal: controller.signal });
     image.addEventListener('error', event => {
+      stop?.();
       if (!lastSharp || !image.hasAttribute('srcset')) return;
       event.stopImmediatePropagation();
-      stop?.();
       image.removeAttribute('srcset');
       image.src = lastSharp;
     }, { capture: true, signal: controller.signal });
@@ -180,14 +206,12 @@ export function bindBodyImage(image: HTMLImageElement, url: string, binding: str
     });
   }
   return { load, release() {
-    delete image.dataset.downloadPending;
     bodyAssets.delete(image);
     controller.abort();
     stop?.();
     image.removeAttribute('srcset');
     image.removeAttribute('sizes');
     image.removeAttribute('src');
-    image.style.removeProperty('aspect-ratio');
     if (objectURL) releaseImageURL(objectURL);
   } };
 }

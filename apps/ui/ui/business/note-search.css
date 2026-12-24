@@ -49,7 +49,7 @@
     & img { object-fit: cover; }
   }
 }
-.ui-note-search-preview-content .ui-note-markdown :is(figure[data-image-columns],p:has(> .ui-note-image)) { margin-block-start: calc(var(--spacing-1) * 2); }
+.ui-note-search-preview-content .ui-note-markdown :is(figure[data-image-columns],p:has(> :is(.ui-note-image,.note-image-slot))) { margin-block-start: calc(var(--spacing-1) * 2); }
 @media (pointer: coarse) {
   .ui-note-search-dismiss { display: inline-flex; min-height: 44px; }
   .ui-note-search-keyboard-hints,.ui-note-search-escape { display: none; }
