@@ -136,13 +136,38 @@ test('local Web reads original photo metadata only for the authorized vault', as
   const hash = value => createHash('sha256').update(value).digest('hex');
   const record = join(f.root, 'Vault A/.memocard', 'photo-info-' + hash(path) + '.json');
   const digest = hash(await readFile(join(f.root, 'Vault A', path)));
-  await writeFile(record, JSON.stringify({ version: 1, digest, fields: { iso: 42, lens: 'Recovered', originalFilename: 'R0009313.JPG' } }));
+  const location = { path, vaultBinding, latitude: 0, longitude: -2.5 };
+  await f.host.command('mock-photo-place', { place: '示例市 · 湖畔公园' });
+  for (const operation of ['getPhotoMap', 'getPhotoPlace', 'openPhotoMap']) {
+    assert.equal((await (await request(operation, location)).json()).error.code, 'INVALID_ARGUMENT');
+    assert.equal((await (await request(operation, { ...location, vaultBinding: randomUUID() })).json()).error.code, 'UNAUTHORIZED');
+  }
+  await writeFile(record, JSON.stringify({ version: 1, digest, fields: {
+    iso: 42, lens: 'Recovered', originalFilename: 'R0009313.JPG', latitude: 0, longitude: -2.5,
+  } }));
   const recovered = (await (await request('getPhotoInfo', { path, vaultBinding })).json()).data;
   assert.equal(recovered.lens, 'Recovered');
   assert.equal(recovered.iso, 250);
   assert.equal(recovered.originalFilename, 'R0009313.JPG');
   assert.ok(recovered.supplementHash);
+  const before = await readFile(record);
+  assert.deepEqual((await (await request('getPhotoPlace', location)).json()).data, { place: '示例市 · 湖畔公园' });
+  assert.deepEqual(await readFile(record), before);
+  assert.equal((await (await request('getPhotoInfo', { path, vaultBinding })).json()).data.place, undefined);
+  assert.ok((await (await request('openPhotoMap', location)).json()).ok);
+  for (const operation of ['getPhotoMap', 'getPhotoPlace', 'openPhotoMap']) {
+    assert.equal((await (await request(operation, { ...location, latitude: 1 })).json()).error.code, 'INVALID_ARGUMENT');
+  }
+  assert.equal((await f.host.command('mock-photo-place')).data.lookups, 1);
+  assert.deepEqual((await (await request('getPhotoPlace', location)).json()).data, {});
+  const named = JSON.parse(before);
+  named.fields.place = '原有地名';
+  await writeFile(record, JSON.stringify(named));
+  assert.deepEqual((await (await request('getPhotoPlace', location)).json()).data, { place: '原有地名' });
+  assert.equal((await f.host.command('mock-photo-place')).data.lookups, 2);
   await rm(record);
+  assert.equal((await (await request('getPhotoPlace', location)).json()).error.code, 'INVALID_ARGUMENT');
+  assert.equal((await (await request('openPhotoMap', location)).json()).error.code, 'INVALID_ARGUMENT');
   assert.equal((await (await request('getPhotoInfo', { path, vaultBinding })).json()).data.lens, undefined);
   assert.equal((await (await request('getPhotoInfo', { path, vaultBinding: randomUUID() })).json()).error.code, 'UNAUTHORIZED');
 });

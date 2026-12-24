@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { supplementFields } from './browser-photo-supplement';
+import { photoPlace } from './photo-place';
 import { photoRows } from './photo-info';
 
 describe('photo info cards', () => {
@@ -69,4 +70,14 @@ it('takes DNG dimensions from the main SubIFD and ignores the embedded preview',
   expect(await dngCrop(new Blob([bytes]), new Uint32Array([8]))).toEqual([6000, 4000]);
   view.setUint32(18, 1, true);
   expect(await dngCrop(new Blob([bytes]), [8, 0xffffffff])).toBeUndefined();
+});
+
+it('formats original city and sublocation without guessing or cutting proper names', () => {
+  expect(photoPlace('杭州', '西湖')).toBe('杭州 · 西湖');
+  expect(photoPlace('Columbus', 'Near East Side')).toBe('Near East Side, Columbus');
+  expect(photoPlace('Oakland', 'Bay Area')).toBe('Bay Area, Oakland');
+  expect(photoPlace('Paris', 'PARIS')).toBe('PARIS');
+  expect(photoPlace('上海')).toBe('上海');
+  expect(photoPlace(undefined, '一带一路公园')).toBe('一带一路公园');
+  expect(photoPlace()).toBeUndefined();
 });

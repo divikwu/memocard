@@ -29,7 +29,7 @@ async function webHost(t, vault = null) {
   // Match Vite's real production output, including its escaped CSP quotes.
   await writeFile(join(resources, 'index.html'), `<!doctype html>
 <html lang="zh-CN"><head>
-<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; script-src &#39;self&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; font-src &#39;self&#39;; img-src &#39;self&#39; blob:; connect-src &#39;self&#39;; object-src &#39;none&#39;; frame-src &#39;none&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;">
+<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; script-src &#39;self&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; font-src &#39;self&#39;; img-src &#39;self&#39; blob:; connect-src &#39;self&#39; https://vector.openstreetmap.org; media-src blob:; object-src &#39;none&#39;; frame-src &#39;none&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;">
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 </head><body>MemoCard</body></html>`);
   await writeFile(join(resources, 'bundle.js'), 'window.memocardTest = true;');
@@ -145,8 +145,9 @@ test('serves production files with Web marker, matching CSP and no fallback or s
   assert.doesNotMatch(index.body.toString(), /http-equiv="Content-Security-Policy"/i);
   assert.doesNotMatch(index.body.toString(), /memocard-(ui|asset):/);
   assert.match(index.body.toString(), /<meta charset="UTF-8">/);
-  assert.match(index.headers['content-security-policy'], /connect-src 'self'/);
-  assert.match(await readFile(host.resourceIndex, 'utf8'), /img-src &#39;self&#39; blob:; connect-src &#39;self&#39;/, 'The packaged HTML must retain its original CSP.');
+  assert.match(index.headers['content-security-policy'], /connect-src 'self';/);
+  assert.match(index.headers['content-security-policy'], /img-src 'self';/, 'Mac previews use MapKit without external tile access.');
+  assert.ok((await readFile(host.resourceIndex, 'utf8')).includes('connect-src &#39;self&#39; https://vector.openstreetmap.org;'), 'The packaged HTML must retain its original CSP.');
   assert.match(index.headers['content-security-policy'], /frame-ancestors 'none'/);
   assert.equal(index.headers['x-content-type-options'], 'nosniff');
   assert.equal(index.headers['cache-control'], 'no-store, private');
@@ -299,11 +300,11 @@ test('requires authentication for draft reminder review before dispatch', async 
 
 test('authenticates presentation metadata reads and writes before dispatch', async t => {
   const host = await webHost(t);
-  for (const operation of ['getPhotoInfo', 'getNotePins', 'setNotePinned', 'getTagPreferences', 'setTagPreferences', 'getPropertyLayout', 'setPropertyLayout', 'getPropertyIcons', 'setPropertyIcon']) {
+  for (const operation of ['getPhotoInfo', 'getPhotoMap', 'getPhotoPlace', 'openPhotoMap', 'getNotePins', 'setNotePinned', 'getTagPreferences', 'setTagPreferences', 'getPropertyLayout', 'setPropertyLayout', 'getPropertyIcons', 'setPropertyIcon']) {
     assert.equal((await call(host.config, {body:envelope({}, {operation})})).status, 401);
   }
   const cookie = await authenticate(host);
-  for (const operation of ['getPhotoInfo', 'getNotePins', 'setNotePinned', 'getTagPreferences', 'setTagPreferences', 'getPropertyLayout', 'setPropertyLayout', 'getPropertyIcons', 'setPropertyIcon']) {
+  for (const operation of ['getPhotoInfo', 'getPhotoMap', 'getPhotoPlace', 'openPhotoMap', 'getNotePins', 'setNotePinned', 'getTagPreferences', 'setTagPreferences', 'getPropertyLayout', 'setPropertyLayout', 'getPropertyIcons', 'setPropertyIcon']) {
     const reply = await call(host.config, {body:envelope({}, {operation}), headers:{Cookie:cookie}});
     assert.equal(reply.status, 200);
     assert.equal(JSON.parse(reply.body).data.operation, operation);

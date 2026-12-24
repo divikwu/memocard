@@ -46,3 +46,50 @@
   .photo-stage .note-viewer-image { max-height: 100%; }
   .photo-stage video.note-viewer-image { max-height: calc(100% - 70px); margin-bottom: 70px; }
 }
+
+.photo-location {
+  --map-height: 160px;
+  position: relative; margin-top: 16px; border-radius: 8px; background: var(--color-background-card);
+}
+.photo-location ~ .photo-info-card { margin-top: 16px; }
+.photo-location .photo-place-open {
+  display: block; width: 100%; height: auto; padding: 0; border: none; border-radius: inherit;
+  text-align: start; white-space: normal; color: var(--color-text-primary); background: transparent;
+  font: inherit; cursor: pointer; translate: none;
+}
+.photo-place-open:focus-visible { outline: 2px solid currentColor; }
+.photo-map {
+  position: relative; display: grid; place-items: center; height: var(--map-height); overflow: hidden;
+  border-radius: inherit; border-bottom-left-radius: 0; border-bottom-right-radius: 0;
+  background: var(--color-background-control); color: var(--color-text-secondary);
+}
+.photo-map canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.photo-map:not([data-state=ready]) canvas { visibility: hidden; }
+.photo-marker {
+  position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center;
+  width: 44px; height: 44px; overflow: hidden; background: white; color: #171717;
+  border: 3px solid white; border-radius: 10px; box-shadow: 0 2px 6px #0004, 0 0 1px #0002;
+}
+.photo-marker img { width: 100%; height: 100%; object-fit: cover; }
+.photo-map-credit {
+  position: absolute; inset-inline-end: 0; top: var(--map-height); transform: translateY(-100%);
+  padding: 3px 6px; font-size: 0.75rem; border-start-start-radius: 8px;
+  color: var(--color-text-primary); background: color-mix(in srgb, var(--color-background-card) 86%, transparent);
+}
+a.photo-map-credit:hover { text-decoration: underline; }
+span.photo-map-credit { pointer-events: none; }
+.photo-place {
+  display: flex; align-items: center; gap: 4px; padding: 6px 52px 6px 16px; min-height: 48px;
+}
+.photo-place svg { flex: none; }
+.photo-place > span {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; min-width: 0;
+  overflow: hidden; overflow-wrap: anywhere;
+}
+.photo-place-open:hover .photo-place > span { text-decoration: underline; }
+.photo-location .photo-place-copy {
+  position: absolute; top: calc((100% + var(--map-height)) / 2); right: 2px; transform: translateY(-50%);
+  width: 44px; height: 44px; color: var(--color-text-secondary);
+}
+.photo-place-feedback { margin-top: 8px; color: var(--color-text-secondary); }
+.photo-place-feedback div { user-select: all; color: var(--color-text-primary); }

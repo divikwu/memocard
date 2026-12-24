@@ -7,10 +7,14 @@ import { externalUrl } from "./urls";
 
 export { isBrowserVault, isLocalWeb } from "./client-mode";
 
-type Transport = (request: BridgeRequest) => Promise<unknown>;
-const pickerOperations = new Set(["selectVault", "reauthorizeVault", "pickImage"]);
-// These writes can still commit after a UI timeout. Keep the queue waiting for the actual reply.
-const commitOperations = new Set(["saveDraft", "saveNote", "updateNoteProperty", "setNoteCreatedAt", "renamePropertyLabel", "setPropertyLayout", "setPropertyIcon", "deleteNote", "restoreNote", "permanentlyDeleteNote"]);
+type Transport = (request: BridgeRequest, signal?: AbortSignal) => Promise<unknown>;
+// Pickers wait for the user. Writes can still commit after a UI timeout, so keep
+// the queue waiting for the actual reply.
+const untimedOperations = new Set([
+  "selectVault", "reauthorizeVault", "pickImage",
+  "saveDraft", "saveNote", "updateNoteProperty", "setNoteCreatedAt", "renamePropertyLabel",
+  "setPropertyLayout", "setPropertyIcon", "deleteNote", "restoreNote", "permanentlyDeleteNote",
+]);
 
 export class BridgeFailure extends Error {
   constructor(public code: string, message: string, public retryable = false) {
@@ -38,13 +42,13 @@ function openBrowserLink(value: unknown) {
 }
 
 export function createBridge(transport?: Transport, timeoutMs = 15_000) {
-  return async function request<T>(operation: string, params: Record<string, unknown> = {}): Promise<T> {
+  return async function request<T>(operation: string, params: Record<string, unknown> = {}, signal?: AbortSignal): Promise<T> {
     if (!transport) throw new BridgeFailure("NATIVE_REQUIRED", "请通过 MemoCard 本机服务打开本机 Web，连接笔记文件夹。");
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       // Invoke within the click's user activation, before any asynchronous initialization.
-      const pendingReply = transport({ version: 1, requestId: createId(), operation, params });
-      const reply = pickerOperations.has(operation) || commitOperations.has(operation) || timeoutMs === 0 ? await pendingReply : await Promise.race([
+      const pendingReply = transport({ version: 1, requestId: createId(), operation, params }, signal);
+      const reply = untimedOperations.has(operation) || timeoutMs === 0 ? await pendingReply : await Promise.race([
         pendingReply,
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new BridgeFailure("TIMEOUT", "操作暂未完成。内容仍保留在编辑器中，请稍后重试。", true)), timeoutMs);
@@ -87,13 +91,16 @@ export function createWebTransport(fetcher: typeof fetch = fetch): Transport {
   let session: Promise<void> | undefined;
   let interrupted = false;
 
-  async function post(path: string, value: unknown, raw?: File): Promise<unknown> {
+  async function post(path: string, value: unknown, raw?: File, signal?: AbortSignal): Promise<unknown> {
     let response: Response;
     try {
+      const json = JSON.stringify(value);
       response = await fetcher(path, { method: "POST", credentials: "same-origin", cache: "no-store", headers: raw ? {
-        "Content-Type": "application/octet-stream", "X-MemoCard-Import": encodeURIComponent(JSON.stringify(value)),
-      } : { "Content-Type": "application/json" }, body: raw ?? JSON.stringify(value) });
+        "Content-Type": "application/octet-stream", "X-MemoCard-Import": encodeURIComponent(json),
+      } : { "Content-Type": "application/json" }, body: raw ?? json, signal });
     } catch {
+      // Closing a preview does not interrupt the shared Web session.
+      signal?.throwIfAborted();
       interrupted = true;
       throw new BridgeFailure("BRIDGE_UNAVAILABLE", "正在等待本机服务恢复，编辑中的内容仍保留在此页面。");
     }
@@ -104,7 +111,7 @@ export function createWebTransport(fetcher: typeof fetch = fetch): Transport {
     catch { throw new BridgeFailure("INVALID_RESPONSE", "无法识别本机 Web 的响应，请从 MemoCard 本机宿主重新打开。"); }
   }
 
-  return async (message) => {
+  return async (message, signal) => {
     if (token) {
       const credential = token;
       token = null;
@@ -121,7 +128,7 @@ export function createWebTransport(fetcher: typeof fetch = fetch): Transport {
         return post("/api/bridge", { ...message, operation: "importAttachment", params });
       });
     }
-    const response = await post("/api/bridge", message);
+    const response = await post("/api/bridge", message, undefined, signal);
     if (interrupted && message.operation === "getStatus" && (response as Partial<BridgeResponse> | null)?.ok === true) {
       interrupted = false;
       window.dispatchEvent(new Event(localWebReconnected));

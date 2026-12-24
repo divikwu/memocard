@@ -3,7 +3,9 @@ import { cameraDate } from './photo-date';
 import { request } from './bridge';
 import type { ResolvedLink } from './vault-links';
 
-const pending = new Map<string, Promise<PhotoInfo>>();
+export type ViewerPhotoInfo = PhotoInfo & { path: string; vaultBinding: string };
+
+const pending = new Map<string, Promise<ViewerPhotoInfo>>();
 
 export function loadPhotoInfo(source: string, vaultBinding?: string, version?: string | number) {
   const key = JSON.stringify([vaultBinding, source, version]);
@@ -14,7 +16,7 @@ export function loadPhotoInfo(source: string, vaultBinding?: string, version?: s
   return read;
 }
 
-async function requestPhoto(source: string, vaultBinding?: string): Promise<PhotoInfo> {
+async function requestPhoto(source: string, vaultBinding?: string): Promise<ViewerPhotoInfo> {
   if (!vaultBinding) throw Object.assign(new Error('请重新打开照片。'), { code: 'UNAUTHORIZED' });
   let path: string;
   if (source.startsWith('memocard-resolve:')) {
@@ -27,7 +29,8 @@ async function requestPhoto(source: string, vaultBinding?: string): Promise<Phot
     if (!prefix) throw Object.assign(new Error('请打开库中的照片。'), { code: 'PATH_NOT_ALLOWED' });
     path = source.slice(prefix.length).split('/').map(decodeURIComponent).join('/');
   }
-  return request<PhotoInfo>('getPhotoInfo', { path, vaultBinding });
+  const info = await request<PhotoInfo>('getPhotoInfo', { path, vaultBinding });
+  return { ...info, path, vaultBinding };
 }
 
 export function photoError(error: unknown) {

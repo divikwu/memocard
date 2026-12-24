@@ -250,38 +250,32 @@ private struct PhotoLocation: View {
     let place: String?
     let coordinate: CLLocationCoordinate2D
     let thumbnail: UIImage?
+    @Environment(\.colorScheme) private var colorScheme
     @State private var resolvedPlace: String?
     @State private var openFailed = false
+    @State private var copied = false
+    @State private var manualCopy = false
 
     private var coordinates: String {
-        String(format: "%.6f, %.6f", coordinate.latitude, coordinate.longitude)
+        String(format: "%.6f, %.6f", locale: Locale(identifier: "en_US_POSIX"), coordinate.latitude, coordinate.longitude)
     }
 
     private var location: CLLocation {
         CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
     }
 
+    private var title: String { place ?? resolvedPlace ?? "拍摄地点" }
+
     var body: some View {
-        let title = place ?? resolvedPlace ?? coordinates
-        IOSFormSection {
+        VStack(alignment: .leading, spacing: 8) {
             Button(action: openMap) {
                 VStack(spacing: 0) {
-                    Map(initialPosition: .region(MKCoordinateRegion(center: coordinate, latitudinalMeters: 750, longitudinalMeters: 750)),
-                        interactionModes: []) {
-                        if let thumbnail {
-                            Annotation("拍摄地点", coordinate: coordinate) {
-                                Image(uiImage: thumbnail).resizable().scaledToFill().frame(width: 44, height: 44)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white, lineWidth: 3)).shadow(radius: 3)
-                            }.annotationTitles(.hidden)
-                        } else { Marker("拍摄地点", coordinate: coordinate) }
-                    }
-                    .frame(height: 160)
-                    HStack(spacing: 6) {
-                        Text(verbatim: title).lineLimit(2)
+                    preview
+                    HStack(spacing: 4) {
+                        Text(verbatim: title).lineLimit(2).multilineTextAlignment(.leading)
                         Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold))
                     }
-                    .foregroundStyle(theme.tint)
+                    .padding(.trailing, 36)
                     .iosFormRow()
                 }
                 .contentShape(Rectangle())
@@ -291,13 +285,30 @@ private struct PhotoLocation: View {
             .accessibilityHint("在地图中查看拍摄地点")
             .accessibilityIdentifier("photo-info-map")
             .contextMenu {
-                Button {
-                    UIPasteboard.general.string = coordinates
-                } label: {
-                    Label("复制坐标", systemImage: "doc.on.doc")
-                    Text(verbatim: coordinates)
-                }
+                Button(action: copy) { Label("复制坐标", systemImage: "doc.on.doc") }
             }
+            .overlay(alignment: .trailing) {
+                Button(action: copy) {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .font(.body).foregroundStyle(theme.secondaryIcon)
+                        .frame(width: 48, height: 48).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(copied ? "已复制坐标" : "复制坐标")
+                .accessibilityIdentifier("photo-info-copy")
+                .padding(.top, 160)
+            }
+            .background(colorScheme == .light && theme.usesMinimalTheme(in: colorScheme) ? theme.card : Color(uiColor: IOSAppearance.groupedFill))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            if manualCopy {
+                Text("请手动复制坐标").foregroundStyle(theme.secondaryText)
+                Text(verbatim: coordinates).monospacedDigit().textSelection(.enabled)
+            }
+        }
+        .task(id: copied) {
+            guard copied else { return }
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { copied = false }
         }
         .task {
             guard place == nil, resolvedPlace == nil else { return }
@@ -305,19 +316,48 @@ private struct PhotoLocation: View {
             if !Task.isCancelled { resolvedPlace = name }
         }
         .alert("无法打开地图", isPresented: $openFailed) {
-            Button("复制坐标") { UIPasteboard.general.string = coordinates }
+            Button("复制坐标", action: copy)
             Button("取消", role: .cancel) {}
-        } message: { Text(verbatim: coordinates) }
+        }
+    }
+
+    private var preview: some View {
+        Map(initialPosition: .region(MKCoordinateRegion(center: coordinate, latitudinalMeters: 750, longitudinalMeters: 750)),
+            interactionModes: []) {
+            Annotation("拍摄地点", coordinate: coordinate, anchor: .center) {
+                let shape = RoundedRectangle(cornerRadius: 10)
+                Group {
+                    if let thumbnail {
+                        Image(uiImage: thumbnail).resizable().scaledToFill()
+                    } else {
+                        Image(systemName: "mappin").foregroundStyle(.black)
+                    }
+                }
+                .frame(width: 44, height: 44).background(.white)
+                .clipShape(shape).overlay(shape.strokeBorder(.white, lineWidth: 3))
+                .shadow(color: .black.opacity(0.25), radius: 3, y: 2)
+            }.annotationTitles(.hidden)
+        }
+        .mapStyle(.standard(pointsOfInterest: .excludingAll))
+        .frame(height: 160)
+    }
+
+    private func copy() {
+        let pasteboard = UIPasteboard.general
+        let previous = pasteboard.changeCount
+        pasteboard.string = coordinates
+        copied = pasteboard.changeCount != previous && pasteboard.hasStrings
+        manualCopy = !copied
     }
 
     private func lookupPlace() async throws -> String? {
         if #available(iOS 26, *) {
             guard let request = MKReverseGeocodingRequest(location: location),
                   let item = try await request.mapItems.first else { return nil }
-            return item.name ?? item.address?.shortAddress ?? item.addressRepresentations?.cityName
+            return PhotoInfo.placeName(city: item.addressRepresentations?.cityName, detail: item.name ?? item.address?.shortAddress)
         }
         let result = try await CLGeocoder().reverseGeocodeLocation(location).first
-        return result?.areasOfInterest?.first ?? result?.name ?? result?.thoroughfare ?? result?.locality
+        return PhotoInfo.placeName(city: result?.locality, detail: result?.areasOfInterest?.first ?? result?.name ?? result?.thoroughfare)
     }
 
     private func openMap() {
@@ -328,7 +368,7 @@ private struct PhotoLocation: View {
         } else {
             item = MKMapItem(placemark: MKPlacemark(coordinate: coordinate))
         }
-        item.name = place ?? resolvedPlace ?? "拍摄地点"
+        item.name = title
         openFailed = !item.openInMaps(launchOptions: nil)
     }
 }

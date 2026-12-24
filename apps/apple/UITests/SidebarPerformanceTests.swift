@@ -1759,11 +1759,17 @@ final class SidebarPerformanceTests: XCTestCase {
         app.buttons["照片信息"].tap()
         let map = app.buttons["photo-info-map"]
         XCTAssertTrue(map.wait(for: \.isHittable, toEqual: true, timeout: 6))
-        XCTAssertEqual(map.label, "Sydney Opera House")
+        XCTAssertEqual(map.label, "Sydney Opera House, Sydney")
         XCTAssertFalse(app.buttons["加载地图"].exists)
         XCTAssertGreaterThan(map.frame.height, 160)
         XCTAssertLessThanOrEqual(map.frame.maxY, app.frame.maxY)
+        let copyButton = app.buttons["photo-info-copy"]
+        XCTAssertTrue(copyButton.isHittable)
+        XCTAssertGreaterThanOrEqual(copyButton.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(copyButton.frame.height, 44)
         keepScreenshot("photo-info-map")
+        copyButton.tap()
+        XCTAssertTrue(copyButton.wait(for: \.label, toEqual: "已复制坐标", timeout: 2))
         let maps = XCUIApplication(bundleIdentifier: "com.apple.Maps")
         for y in [0.35, 0.9] {
             map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y)).tap()
@@ -1772,7 +1778,7 @@ final class SidebarPerformanceTests: XCTestCase {
             XCTAssertTrue(map.wait(for: \.isHittable, toEqual: true, timeout: 5))
         }
         map.press(forDuration: 0.8)
-        let copy = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "复制坐标")).firstMatch
+        let copy = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND identifier != %@", "复制坐标", "photo-info-copy")).firstMatch
         XCTAssertTrue(copy.waitForExistence(timeout: 3))
         copy.tap()
         XCTAssertTrue(copy.waitForNonExistence(timeout: 3))
@@ -1803,7 +1809,14 @@ final class SidebarPerformanceTests: XCTestCase {
         let picker = app.buttons["photo-recovery-picker"]
         let map = app.buttons["photo-info-map"]
         XCTAssertTrue(map.waitForExistence(timeout: 5))
-        if !app.buttons["撤销补全"].isHittable { app.navigationBars["照片信息"].swipeUp() }
+        // The recovery section can start below the map in a compact sheet.
+        if !app.buttons["撤销补全"].isHittable {
+            let bar = app.navigationBars["照片信息"]
+            let start = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
+            let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08))
+            start.press(forDuration: 0.1, thenDragTo: top, withVelocity: .fast, thenHoldForDuration: 0)
+        }
+        XCTAssertTrue(app.buttons["撤销补全"].wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertTrue(app.staticTexts["已从系统相册补全"].waitForExistence(timeout: 5))
         XCTAssertFalse(picker.exists)
         keepScreenshot("photo-info-recovered")

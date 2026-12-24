@@ -1,6 +1,7 @@
 import type { PhotoInfo } from '@memocard/contracts';
 import { encodedImageSize } from './browser-cover-bitmap';
 import { cameraDate, validOffset } from './photo-date';
+import { photoPlace } from './photo-place';
 import { parse } from 'exifr';
 import { imageType } from './image-signature';
 import { dngCrop, isDngFile } from './dng-file';
@@ -69,7 +70,7 @@ async function read(file: File, info: PhotoInfo) {
   info.compensation = number(tags.ExposureCompensation, true);
   info.focalLength = number(tags.FocalLength);
   info.equivalent = number(tags.FocalLengthIn35mmFormat);
-  info.place = text(tags.Sublocation) ?? text(tags.City);
+  info.place = photoPlace(text(tags.City), text(tags.Sublocation));
   const lat = number(tags.latitude, true), lon = number(tags.longitude, true);
   if (lat !== undefined && lon !== undefined && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 &&
       ['N', 'S'].includes(tags.GPSLatitudeRef) && ['E', 'W'].includes(tags.GPSLongitudeRef)) {

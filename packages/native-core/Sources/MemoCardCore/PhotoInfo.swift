@@ -110,6 +110,17 @@ public struct PhotoInfo: Encodable, Sendable {
             latitude = ns == "S" ? -lat : lat
             longitude = ew == "W" ? -lon : lon
         }
-        place = text(iptc[kCGImagePropertyIPTCSubLocation]) ?? text(iptc[kCGImagePropertyIPTCCity])
+        place = Self.placeName(city: text(iptc[kCGImagePropertyIPTCCity]), detail: text(iptc[kCGImagePropertyIPTCSubLocation]))
+    }
+
+    /// Compose only names from the same source. Words like "Near" can be part of a proper name.
+    public static func placeName(city: String?, detail: String?) -> String? {
+        let city = city?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let detail = detail?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let detail, !detail.isEmpty else { return city?.isEmpty == false ? city : nil }
+        guard let city, !city.isEmpty, city.caseInsensitiveCompare(detail) != .orderedSame else { return detail }
+        let chinese = (city + detail).range(of: #"\p{Han}"#, options: .regularExpression) != nil
+        let label = chinese ? city + " · " + detail : detail + ", " + city
+        return label.utf16.count <= 256 ? label : detail
     }
 }
