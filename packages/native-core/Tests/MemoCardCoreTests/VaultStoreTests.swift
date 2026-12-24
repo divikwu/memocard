@@ -3409,6 +3409,15 @@ final class VaultStoreTests: XCTestCase {
         }
     }
 
+    func testPhotoPlaceUsesOnlySuppliedNames() {
+        XCTAssertEqual(PhotoInfo.placeName(city: "杭州", detail: "西湖"), "杭州 · 西湖")
+        XCTAssertEqual(PhotoInfo.placeName(city: "Columbus", detail: "Near East Side"), "Near East Side, Columbus")
+        XCTAssertEqual(PhotoInfo.placeName(city: "Paris", detail: "PARIS"), "PARIS")
+        XCTAssertEqual(PhotoInfo.placeName(city: "上海", detail: nil), "上海")
+        XCTAssertEqual(PhotoInfo.placeName(city: nil, detail: " Bay Area "), "Bay Area")
+        XCTAssertNil(PhotoInfo.placeName(city: " ", detail: nil))
+    }
+
     func testDNGHeaderUsesMainCropAndSkipsPreview() throws {
         let file = temporary.appendingPathComponent("sample.dng")
         var bytes = Data([0x49, 0x49, 42, 0, 8, 0, 0, 0, 2, 0,

@@ -69,6 +69,6 @@ describe("native bridge", () => {
     const transport = vi.fn().mockResolvedValue({ ok: true, data: { saved: true } });
     const params = { body: '记住 "今天"\n🌱', tags: ["工作"] };
     await expect(createBridge(transport)("saveNote", params)).resolves.toEqual({ saved: true });
-    expect(transport).toHaveBeenCalledWith({ version: 1, requestId: expect.any(String), operation: "saveNote", params });
+    expect(transport).toHaveBeenCalledWith({ version: 1, requestId: expect.any(String), operation: "saveNote", params }, undefined);
   });
 });

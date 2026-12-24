@@ -128,10 +128,33 @@ for (const interfaceTheme of ['minimal', 'classic']) {
     () => checkPhotoInfo(interfaceTheme));
 }
 
+// One full-tile water polygon exercises the real MVT decoder, clipping and palettes offline.
+function photoWaterTile() {
+  const { PbfWriter } = require('pbf');
+  const tile = new PbfWriter();
+  tile.writeMessage(3, (_, layer) => {
+    layer.writeVarintField(15, 2);
+    layer.writeStringField(1, 'water_polygons');
+    layer.writeVarintField(5, 256);
+    layer.writeMessage(2, (_, feature) => {
+      feature.writeVarintField(3, 3);
+      feature.writePackedVarint(4, [9, 0, 0, 26, 512, 0, 0, 512, 511, 0, 15]);
+    }, null);
+  }, null);
+  return Buffer.from(tile.finish());
+}
+
 async function checkPhotoInfo(interfaceTheme) {
   const browser = await chromium.launch();
   try {
-    const page = await browser.newPage({ colorScheme: 'light' });
+    const page = await browser.newPage({ colorScheme: 'light', deviceScaleFactor: 2 });
+    const tiles = [];
+    const tile = photoWaterTile();
+    await page.route('https://vector.openstreetmap.org/**', route => {
+      tiles.push(route.request());
+      return route.fulfill({ contentType: 'application/vnd.mapbox-vector-tile', headers: { 'Access-Control-Allow-Origin': '*' }, body: tile });
+    });
+    await page.addInitScript(() => { navigator.clipboard.writeText = async text => { window.copied = text; }; });
     const workers = [];
     page.on('worker', worker => workers.push(worker.url()));
     await page.addInitScript(interfaceTheme => {
@@ -168,7 +191,9 @@ async function checkPhotoInfo(interfaceTheme) {
     const panel = modal.locator('.photo-info');
     await toggle.waitFor();
     assert.ok(!workers.some(url => url.includes('photo-info.worker')));
-    await file.evaluate(async handle => {
+    const hasLocation = interfaceTheme === 'minimal';
+    const place = '拍摄地点示例 · ' + 'VeryLongPlace'.repeat(6);
+    await file.evaluate(async (handle, { withLocation, place }) => {
       const root = await navigator.storage.getDirectory();
       const dir = await root.getDirectoryHandle('.memocard', { create: true });
       const hex = async data => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)),
@@ -178,9 +203,11 @@ async function checkPhotoInfo(interfaceTheme) {
       const digest = await hex(await (await handle.getFile()).arrayBuffer());
       await writer.write(JSON.stringify({ version: 1, digest, fields: {
         originalFilename: 'R0009313.JPG', iso: 42, model: 'ignored', latitude: 19, width: 4,
+        ...(withLocation && { longitude: 0, place }),
       } }));
       await writer.close();
-    });
+    }, { withLocation: hasLocation, place });
+    assert.equal(tiles.length, 0);
     for (const width of [1280, 375]) {
       await page.setViewportSize({ width, height: 760 });
       await page.waitForFunction(w => {
@@ -199,7 +226,67 @@ async function checkPhotoInfo(interfaceTheme) {
       const content = await panel.innerText();
       assert.doesNotMatch(content, /无法读取/);
       for (const text of ['已从系统相册补全', '原文件名 R0009313.JPG', '2026年12月12日', '15:44', '96 × 128', '无镜头信息', 'ISO 250', '40 mm', '0.3 ev', 'ƒ2.8', '1/40 s']) assert.ok(content.includes(text), content);
-      assert.equal(await panel.getByText('查看拍摄坐标').count(), 0);
+      const pixel = () => panel.locator('canvas').evaluate(node =>
+        Array.from(node.getContext('2d').getImageData(10, 10, 1, 1).data));
+      if (hasLocation) {
+        const map = panel.locator('.photo-map[data-state=ready]');
+        await map.waitFor({ timeout: 4000 });
+        await map.locator('img').evaluate(img => img.decode());
+        assert.ok(tiles.length > 0);
+        for (const tile of tiles) {
+          assert.match(tile.url(), /^https:\/\/vector\.openstreetmap\.org\/shortbread_v1\/14\/\d+\/\d+\.mvt$/);
+          assert.equal(tile.headers().referer, baseURL + '/');
+        }
+        const link = panel.getByRole('link', { name: '在地图中查看 拍摄地点示例' });
+        assert.equal(await link.getAttribute('target'), '_blank');
+        assert.equal(await link.getAttribute('aria-label'), '在地图中查看 ' + place);
+        const url = new URL(await link.getAttribute('href'));
+        assert.equal(url.origin, 'https://maps.apple.com');
+        assert.equal(url.searchParams.get('ll'), '19,0');
+        assert.equal(await panel.getByRole('link', { name: /OpenStreetMap/ }).getAttribute('href'), 'https://www.openstreetmap.org/copyright');
+        await map.scrollIntoViewIfNeeded();
+        assert.ok(await map.evaluate(el => {
+          const { x, y, width, height } = el.getBoundingClientRect();
+          return document.elementFromPoint(x + width / 2, y + height / 2)?.closest('a')?.hostname === 'maps.apple.com';
+        }));
+        const copy = panel.getByRole('button', { name: '复制坐标' });
+        const card = panel.locator('.photo-location');
+        assert.deepEqual(await pixel(), [140, 219, 245, 255]);
+        assert.deepEqual(await card.evaluate(el => {
+          const node = selector => el.querySelector(selector);
+          const marker = node('.photo-marker');
+          const preview = node('.photo-map');
+          const box = preview.getBoundingClientRect();
+          const pin = marker.getBoundingClientRect();
+          const bounds = selector => node(selector).getBoundingClientRect();
+          const canvas = node('canvas');
+          return [
+            getComputedStyle(el).borderRadius, getComputedStyle(node('.photo-place-open')).borderRadius,
+            getComputedStyle(preview).borderTopLeftRadius, getComputedStyle(preview).borderBottomRightRadius,
+            box.height, canvas.height, canvas.width === Math.round(box.width) * 2,
+            pin.width, pin.height, getComputedStyle(marker).borderRadius, getComputedStyle(marker).borderWidth,
+            Math.abs(pin.x + 22 - box.x - box.width / 2) < 1, Math.abs(pin.y + 22 - box.y - 80) < 1,
+            bounds('.photo-place svg').right <= bounds('.photo-place-copy').left,
+            bounds('.photo-place-copy').width, bounds('.photo-place-copy').height,
+          ];
+        }), ['8px', '8px', '8px', '0px', 160, 320, true, 44, 44, '10px', '3px', true, true, true, 44, 44]);
+        const height = (await card.boundingBox()).height;
+        await copy.click();
+        assert.equal(await page.evaluate(() => window.copied), '19.000000, 0.000000');
+        await panel.getByText('已复制坐标').waitFor({ state: 'attached' });
+        assert.equal((await card.boundingBox()).height, height);
+        await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error('denied'); }; });
+        await copy.click();
+        const coordinates = panel.getByText('19.000000, 0.000000');
+        await coordinates.waitFor({ timeout: 2000 });
+        assert.equal(await coordinates.evaluate(el => getComputedStyle(el).userSelect), 'all');
+        await map.locator('img').dispatchEvent('error');
+        await map.locator('.photo-marker svg').waitFor();
+        await page.evaluate(() => { navigator.clipboard.writeText = async text => { window.copied = text; }; });
+      } else {
+        assert.equal(await panel.locator('.photo-map').count(), 0);
+        assert.equal(tiles.length, 0);
+      }
       assert.deepEqual(await stage.boundingBox(), bounds);
       assert.ok(await panel.evaluate(node => node.scrollWidth === node.clientWidth));
       assert.equal(await modal.getAttribute('data-slot'), 'drawer-popup');
@@ -210,6 +297,7 @@ async function checkPhotoInfo(interfaceTheme) {
         card: getComputedStyle(node.querySelector('.photo-info-card')).backgroundColor,
         text: getComputedStyle(node.querySelector('.photo-info')).color,
       }));
+      const countBeforeTheme = tiles.length;
       const light = await colors();
       assert.equal(await modal.getAttribute('data-interface-theme'), interfaceTheme);
       assert.notEqual(light.sheet, light.card);
@@ -217,12 +305,20 @@ async function checkPhotoInfo(interfaceTheme) {
       await page.emulateMedia({ colorScheme: 'dark' });
       await page.locator('.photo-info-dialog[data-ui-theme=dark]').waitFor();
       const dark = await colors();
+      if (hasLocation) {
+        assert.equal(await panel.locator('canvas').evaluate(node => getComputedStyle(node).filter), 'none');
+        assert.deepEqual(await pixel(), [19, 54, 79, 255]);
+      }
       assert.notEqual(dark.sheet, light.sheet);
       assert.notEqual(dark.card, light.card);
       assert.notEqual(dark.text, light.text);
       await page.emulateMedia({ colorScheme: 'light' });
       await page.locator('.photo-info-dialog[data-ui-theme=light]').waitFor();
       assert.deepEqual(await colors(), light);
+      if (hasLocation) {
+        assert.deepEqual(await pixel(), [140, 219, 245, 255]);
+        assert.equal(tiles.length, countBeforeTheme);
+      }
       await page.keyboard.press('Tab');
       assert.ok(await modal.evaluate(node => node.contains(document.activeElement)));
       if (width === 375) await modal.getByRole('button', { name: '关闭照片信息' }).click();
@@ -242,6 +338,7 @@ test('a note imported on iOS plays its Live Photo and keeps the cover when motio
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
+    await page.route('https://vector.openstreetmap.org/**', route => route.abort());
     await page.addInitScript(() => { window.showDirectoryPicker = () => navigator.storage.getDirectory(); });
     await page.goto(baseURL + '/#/notes');
     // This synthetic photo and its H.264 rendition came through the iOS Photos picker.
@@ -275,8 +372,13 @@ test('a note imported on iOS plays its Live Photo and keeps the cover when motio
     const panel = page.getByRole('dialog', { name: '照片信息' }).locator('.photo-info');
     await panel.getByText('Apple iPhone 16 Pro').waitFor({ timeout: 6000 });
     for (const text of ['HEIF', '实况', 'ISO 800', '24 mm', '0 ev', 'ƒ1.78', '1/58 s']) assert.ok((await panel.innerText()).includes(text));
-    await panel.getByText('查看拍摄坐标').click();
-    await panel.getByText('-1.250000, -2.500000').waitFor();
+    await panel.getByText('地图预览暂不可用').waitFor({ timeout: 4000 });
+    assert.doesNotMatch(await panel.innerText(), /-1\.25|-2\.5/);
+    const location = panel.getByRole('link', { name: '在地图中查看 拍摄地点' });
+    await page.evaluate(() => { navigator.clipboard.writeText = async text => { window.copied = text; }; });
+    await panel.getByRole('button', { name: '复制坐标' }).click();
+    assert.equal(await page.evaluate(() => window.copied), '-1.250000, -2.500000');
+    assert.equal(new URL(await location.getAttribute('href')).searchParams.get('ll'), '-1.25,-2.5');
     await page.getByRole('button', { name: '关闭照片信息' }).click();
     await panel.waitFor({ state: 'hidden' });
     await directory.evaluate(async (pair, bytes) => {

@@ -1,9 +1,10 @@
 import Foundation
+import MapKit
 @testable import MemoCardCore
 import MemoCardLocalWeb
 
-// The production host and store run unchanged; only the native picker and a timing
-// checkpoint are controlled. Every bookmark, preference and note belongs to root.
+// Keep native pickers, Maps handoff and timing under test control.
+// Every bookmark, preference and note belongs to root.
 @MainActor
 final class ServiceHostController {
     let root: URL
@@ -15,6 +16,7 @@ final class ServiceHostController {
     var picker: CheckedContinuation<URL, Error>?
     var start: CheckedContinuation<Void, Never>?
     var restoration: CheckedContinuation<Void, Error>?
+    var placeLookups = 0
 
     init(root: URL) async throws {
         self.root = root
@@ -52,6 +54,12 @@ final class ServiceHostController {
             }
             return self.directory
         })
+        host.openMapItem = { item in
+            let point: CLLocationCoordinate2D
+            if #available(macOS 26, *) { point = item.location.coordinate }
+            else { point = item.placemark.coordinate }
+            return point.latitude == 0 && point.longitude == -2.5 && item.name == "拍摄地点"
+        }
         await host.waitUntilRestored()
     }
 
@@ -77,6 +85,14 @@ final class ServiceHostController {
                 guard let vault = host.registeredVaults.first(where: { $0.name == command["name"] }) else { throw NSError(domain: "BAD_FIXTURE", code: 1) }
                 try await host.chooseRegisteredVault(id: vault.id)
             case "web-launch": data = ["url": try await host.regressionWebLaunch().absoluteString]
+            case "mock-photo-place":
+                host.lookupPhotoPlace = { [unowned self] location in
+                    self.placeLookups += 1
+                    guard location.coordinate.latitude == 0, location.coordinate.longitude == -2.5,
+                          let place = command["place"] else { throw URLError(.notConnectedToInternet) }
+                    return place
+                }
+                data = ["lookups": placeLookups]
             case "note-launch":
                 if let link = command["url"].flatMap(URL.init(string:)), let url = try await host.noteLaunchURL(for: link) {
                     data = ["url": url.absoluteString]

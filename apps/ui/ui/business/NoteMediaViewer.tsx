@@ -48,9 +48,21 @@ function PhotoStage({ source, origin, alt, closeLabel, onClose }: {
     <CloseIcon aria-hidden="true" />
   </DrawerClose>;
   const [showInfo, setShowInfo] = useState(false);
+  const stage = useRef<HTMLDivElement>(null);
+  const version = origin ? bodyAssets.get(origin)?.version : undefined;
+  const photoKey = JSON.stringify([binding, source, version]);
+  const [thumbnail, setThumbnail] = useState<{ key: string; url: string }>();
+  function syncThumbnail() {
+    const preview = stage.current?.querySelector<HTMLImageElement | HTMLVideoElement>('.note-viewer-image');
+    const url = preview instanceof HTMLVideoElement ? preview.poster : preview?.currentSrc;
+    setThumbnail(url ? { key: photoKey, url } : undefined);
+  }
+  function openInfo() {
+    syncThumbnail();
+    setShowInfo(true);
+  }
   const toggle = useRef<HTMLButtonElement>(null);
   const touch = useRef<{x: number; y: number} | null>(null);
-  const version = origin ? bodyAssets.get(origin)?.version : undefined;
   let content: ReactNode;
   if (origin !== undefined) {
     const asset = origin && bodyAssets.get(origin);
@@ -61,7 +73,9 @@ function PhotoStage({ source, origin, alt, closeLabel, onClose }: {
     } else content = <p role="status">{origin?.closest('[data-image-state="failed"]') ? '图片暂时无法读取，请关闭后重试。' : '正在读取图片…'}</p>;
   } else content = <ExpandedImage key={source} source={source} alt={alt} />;
   return <>
-    <div className="photo-stage"
+    <div ref={stage} className="photo-stage"
+      onLoadCapture={showInfo ? syncThumbnail : undefined}
+      onLoadedMetadata={showInfo ? syncThumbnail : undefined}
       onTouchStart={event => {
         const target = event.target as HTMLElement;
         touch.current = event.touches.length === 1 && !target.closest('button,video,[data-zoomed]')
@@ -72,12 +86,12 @@ function PhotoStage({ source, origin, alt, closeLabel, onClose }: {
         const { clientX, clientY } = event.changedTouches[0];
         const dy = touch.current.y - clientY, dx = clientX - touch.current.x;
         touch.current = null;
-        if (dy >= Math.max(60, 1.5 * Math.abs(dx))) setShowInfo(true);
+        if (dy >= Math.max(60, 1.5 * Math.abs(dx))) openInfo();
       }}
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
       <ViewerActions label={closeLabel}>
         <Button ref={toggle} className="photo-info-toggle" variant={grouped ? "ghost" : "outline"} size={grouped ? "icon" : "icon-lg"}
-          aria-label="照片信息" aria-haspopup="dialog" aria-expanded={showInfo} onClick={() => setShowInfo(true)}>
+          aria-label="照片信息" aria-haspopup="dialog" aria-expanded={showInfo} onClick={openInfo}>
           <HugeiconsIcon icon={InformationCircleIcon} aria-hidden="true" />
         </Button>
       </ViewerActions>
@@ -89,7 +103,7 @@ function PhotoStage({ source, origin, alt, closeLabel, onClose }: {
           <DrawerTitle className="min-w-0 text-base font-semibold md:text-xl md:font-medium">照片信息</DrawerTitle>
           {grouped ? <ActionGroup>{closeInfo}</ActionGroup> : closeInfo}
         </DrawerHeader>
-        <PhotoInfoPanel key={JSON.stringify([binding, source, version])} binding={binding} source={source} version={version} />
+        <PhotoInfoPanel thumbnail={thumbnail?.key === photoKey ? thumbnail.url : undefined} key={photoKey} binding={binding} source={source} version={version} />
       </DrawerContent>
     </Drawer>
   </>;

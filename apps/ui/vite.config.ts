@@ -2,6 +2,8 @@ import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath, URL } from "node:url";
 import { retryModuleEntries } from "./retry-module-entries";
 
@@ -21,6 +23,13 @@ export default defineConfig({
     generateBundle() {
       this.emitFile({ type: "asset", fileName: "licenses/exifr.txt",
         source: readFileSync(new URL("../LICENSE", import.meta.resolve("exifr")), "utf8") });
+      const vectorTile = import.meta.resolve("@mapbox/vector-tile");
+      const geometry = createRequire(vectorTile).resolve("@mapbox/point-geometry");
+      this.emitFile({ type: "asset", fileName: "licenses/photo-map.txt", source: [
+        readFileSync(new URL("./LICENSE.txt", vectorTile), "utf8"),
+        readFileSync(new URL("./LICENSE", import.meta.resolve("pbf")), "utf8"),
+        readFileSync(join(dirname(geometry), "LICENSE"), "utf8"),
+      ].join("\n\n") });
       const notices = new URL("./licenses/", import.meta.resolve("@wasmedia/wlibraw"));
       const files = ["../../LICENSE", "../../LICENSE-libraw", ...readdirSync(notices).sort()];
       const source = files.map(name => name.split("/").at(-1) + "\n" +
@@ -31,7 +40,7 @@ export default defineConfig({
       tag: "meta",
       attrs: {
         "http-equiv": "Content-Security-Policy",
-        content: "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; connect-src 'self'; media-src blob:; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'",
+        content: "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; connect-src 'self' https://vector.openstreetmap.org; media-src blob:; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'",
       },
       injectTo: "head-prepend",
     }],

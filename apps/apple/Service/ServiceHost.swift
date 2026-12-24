@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MapKit
 import MemoCardCore
 import MemoCardLocalWeb
 import OSLog
@@ -34,6 +35,16 @@ final class ServiceHost {
     var mcpStartCheckpoint: (@MainActor () async -> Void)?
     var vaultRestoreCheckpoint: (@MainActor (VaultStore) async throws -> Void)?
     var stateChanged: (() -> Void)?
+    var openMapItem: (MKMapItem) -> Bool = { $0.openInMaps(launchOptions: nil) }
+    var lookupPhotoPlace: @MainActor (CLLocation) async throws -> String? = { location in
+        if #available(macOS 26, *) {
+            guard let request = MKReverseGeocodingRequest(location: location),
+                  let item = try await request.mapItems.first else { return nil }
+            return PhotoInfo.placeName(city: item.addressRepresentations?.cityName, detail: item.name ?? item.address?.shortAddress)
+        }
+        let result = try await CLGeocoder().reverseGeocodeLocation(location).first
+        return PhotoInfo.placeName(city: result?.locality, detail: result?.areasOfInterest?.first ?? result?.name ?? result?.thoroughfare)
+    }
 
     init(defaults: UserDefaults = .standard, localDataURL: URL? = nil,
          mcpDirectoryPicker: (@MainActor () async throws -> URL)? = nil) throws {
@@ -218,6 +229,7 @@ final class ServiceHost {
     }
 
     private let webOperations: Set<String> = [
+        "getPhotoMap", "getPhotoPlace", "openPhotoMap",
         "getEnvironment", "getStatus", "selectVault", "listVaults", "activateVault", "queryNotes", "getNote", "listTags", "listFolders",
         "resolveLink", "getPhotoInfo", "getDrafts", "saveDraft", "dismissDraftReminder", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "saveNote", "getNotePins", "setNotePinned", "getTagPreferences", "setTagPreferences", "getNoteProperties", "updateNoteProperty", "setNoteCreatedAt", "getPropertyLabels", "renamePropertyLabel", "getPropertyLayout", "setPropertyLayout", "getPropertyIcons", "setPropertyIcon", "importAttachment",
     ]
@@ -251,7 +263,9 @@ final class ServiceHost {
             let selectedStore = store
             let generation = vaultGeneration
             let data: Any
-            if operation == "importAttachment", let original = request["_dng"] as? Data {
+            if operation == "getPhotoMap" || operation == "getPhotoPlace" || operation == "openPhotoMap" {
+                data = try await photoMap(params, operation: operation, epoch: requestEpoch)
+            } else if operation == "importAttachment", let original = request["_dng"] as? Data {
                 let imported = try await selectedStore.importDNG(original, params: JSONSerialization.data(withJSONObject: params), expectedBinding: generation)
                 data = try JSONSerialization.jsonObject(with: imported)
             } else if operation == "getStatus" {
@@ -268,6 +282,66 @@ final class ServiceHost {
             }
             return ["ok": true, "data": data]
         } catch { return Self.failure(error) }
+    }
+
+    private func photoMap(_ params: [String: Any], operation: String, epoch: Int) async throws -> [String: Any] {
+        let generation = vaultGeneration
+        guard vaultURL != nil, params["vaultBinding"] as? String == generation.uuidString.lowercased() else {
+            throw fault("UNAUTHORIZED", "笔记库授权已变化，请重新打开照片")
+        }
+        guard let path = params["path"] as? String else { throw fault("INVALID_ARGUMENT", "请选择照片") }
+        // Use only the current attachment's coordinates, including any verified supplement.
+        let info = try await store.photoInfo(relativePath: path, expectedBinding: generation)
+        guard generation == vaultGeneration, epoch == webAuthorizationEpoch else {
+            throw fault("UNAUTHORIZED", "笔记库授权已变化，请重新打开照片")
+        }
+        guard let latitude = info.latitude, let longitude = info.longitude,
+              let lat = params["latitude"] as? Double, let lon = params["longitude"] as? Double,
+              abs(latitude - lat) < 1e-7, abs(longitude - lon) < 1e-7 else {
+            throw fault("INVALID_ARGUMENT", "拍摄坐标不可用或已变化，请重新打开照片")
+        }
+        let point = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+        guard CLLocationCoordinate2DIsValid(point) else { throw fault("INVALID_ARGUMENT", "拍摄坐标无效") }
+        if operation == "getPhotoPlace" {
+            if let place = info.place?.trimmingCharacters(in: .whitespacesAndNewlines), !place.isEmpty {
+                return ["place": place]
+            }
+            // Only ask Apple for a display name. Never adopt the returned map item's coordinates.
+            let place = try? await lookupPhotoPlace(CLLocation(latitude: latitude, longitude: longitude))
+            guard generation == vaultGeneration, epoch == webAuthorizationEpoch else {
+                throw fault("UNAUTHORIZED", "笔记库授权已变化，请重新打开照片")
+            }
+            guard let place, !place.isEmpty else { return [:] }
+            return ["place": place]
+        }
+        if operation == "openPhotoMap" {
+            let item: MKMapItem
+            if #available(macOS 26, *) {
+                item = MKMapItem(location: CLLocation(latitude: latitude, longitude: longitude), address: nil)
+            } else {
+                item = MKMapItem(placemark: MKPlacemark(coordinate: point))
+            }
+            item.name = info.place ?? "拍摄地点"
+            guard openMapItem(item) else { throw fault("STORE_UNAVAILABLE", "无法打开地图") }
+            return [:]
+        }
+
+        let options = MKMapSnapshotter.Options()
+        let configuration = MKStandardMapConfiguration()
+        configuration.pointOfInterestFilter = .excludingAll
+        options.preferredConfiguration = configuration
+        options.region = MKCoordinateRegion(center: point, latitudinalMeters: 750, longitudinalMeters: 750)
+        options.size = CGSize(width: min(640, max(240, params["width"] as? Int ?? 400)), height: 160)
+        options.appearance = NSAppearance(named: params["dark"] as? Bool == true ? .darkAqua : .aqua)
+        let snapshot = try await MKMapSnapshotter(options: options).start()
+        guard generation == vaultGeneration, epoch == webAuthorizationEpoch else {
+            throw fault("UNAUTHORIZED", "笔记库授权已变化，请重新打开照片")
+        }
+        guard let tiff = snapshot.image.tiffRepresentation,
+              let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else {
+            throw fault("STORE_UNAVAILABLE", "地图预览暂不可用")
+        }
+        return ["image": png.base64EncodedString()]
     }
 
     private func webAsset(_ path: String) async throws -> Data {

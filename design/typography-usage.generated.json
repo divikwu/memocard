@@ -92,6 +92,11 @@
           "value": "inherit"
         },
         {
+          "source": "apps/ui/ui/business/note-viewer.css",
+          "scope": ".photo-location .photo-place-open",
+          "value": "inherit"
+        },
+        {
           "source": "apps/ui/ui/business/NoteCollection.css",
           "scope": ".ui-note-open",
           "value": "inherit"
@@ -807,6 +812,11 @@
           "value": "0.75rem"
         },
         {
+          "source": "apps/ui/ui/business/note-viewer.css",
+          "scope": ".photo-map-credit",
+          "value": "0.75rem"
+        },
+        {
           "source": "apps/ui/ui/theme.css",
           "scope": ":root,\n.ui-theme",
           "value": ".75rem",
@@ -1041,6 +1051,11 @@
         {
           "source": "apps/ui/ui/business/note-properties.css",
           "scope": ".note-property-load-failure .note-property-retry",
+          "value": "inherit"
+        },
+        {
+          "source": "apps/ui/ui/business/note-viewer.css",
+          "scope": ".photo-location .photo-place-open",
           "value": "inherit"
         },
         {
@@ -3244,6 +3259,11 @@
           "value": "inherit"
         },
         {
+          "source": "apps/ui/ui/business/note-viewer.css",
+          "scope": ".photo-location .photo-place-open",
+          "value": "inherit"
+        },
+        {
           "source": "apps/ui/ui/business/NoteCollection.css",
           "scope": ".ui-note-open",
           "value": "inherit"
@@ -3769,6 +3789,11 @@
         {
           "source": "apps/ui/ui/business/note-properties.css",
           "scope": ".note-property-inline textarea",
+          "value": "inherit"
+        },
+        {
+          "source": "apps/ui/ui/business/note-viewer.css",
+          "scope": ".photo-location .photo-place-open",
           "value": "inherit"
         },
         {
@@ -5096,6 +5121,10 @@
           "line": 1415
         },
         {
+          "source": "apps/apple/Sources/IOSPhotoInfo.swift",
+          "line": 293
+        },
+        {
           "source": "apps/apple/Sources/NativeCollectionFilters.swift",
           "line": 99
         }
@@ -5255,7 +5284,7 @@
       "locations": [
         {
           "source": "apps/apple/Sources/IOSPhotoInfo.swift",
-          "line": 282
+          "line": 276
         },
         {
           "source": "apps/apple/Sources/IOSTags.swift",

@@ -9,6 +9,25 @@ beforeEach(() => window.history.replaceState(null, "", "#/notes"));
 afterEach(() => vi.restoreAllMocks());
 
 describe("local web bridge", () => {
+  it("aborts a superseded MapKit preview without interrupting the Web session", async () => {
+    const controller = new AbortController();
+    const fetcher = vi.fn<typeof fetch>().mockImplementationOnce(async () => {
+      return new Promise((_, reject) => controller.signal.addEventListener("abort", () => reject(controller.signal.reason)));
+    }).mockResolvedValue(response({ ok: true, data: {} }));
+    const call = createBridge(createWebTransport(fetcher));
+    const reconnected = vi.fn();
+    window.addEventListener(localWebReconnected, reconnected);
+    try {
+      const pending = call("getPhotoMap", {}, controller.signal);
+      await vi.waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+      expect(fetcher.mock.calls[0][1]?.signal).toBe(controller.signal);
+      controller.abort();
+      await expect(pending).rejects.toThrow();
+      await call("getStatus");
+      expect(reconnected).not.toHaveBeenCalled();
+    } finally { window.removeEventListener(localWebReconnected, reconnected); }
+  });
+
   it("removes the launch credential before authenticating and shares one session handshake", async () => {
     const id = "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE";
     window.history.replaceState(null, "", `#/connect?token=one-time-secret&note=${id}`);
