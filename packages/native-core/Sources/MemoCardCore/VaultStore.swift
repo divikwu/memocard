@@ -835,7 +835,7 @@ public actor VaultStore {
         return jpeg as Data
     }
 
-    public func open(url: URL, create: Bool, binding: UUID = UUID(), expectedVaultID: String? = nil) throws {
+    public func open(url: URL, create: Bool, binding: UUID = UUID(), expectedVaultID: String? = nil, expectedDirectoryScope: String? = nil) throws {
         cancelIndexing()
         localIndex = nil
         invalidateSnapshot()
@@ -857,7 +857,7 @@ public actor VaultStore {
         let candidate = selected.resolvingSymlinksInPath()
         let manifest = candidate.appendingPathComponent(".memocard/vault.json")
         try validate(manifest, inside: candidate)
-        if expectedVaultID == nil, !fm.fileExists(atPath: manifest.path) {
+        if expectedVaultID == nil, expectedDirectoryScope == nil, !fm.fileExists(atPath: manifest.path) {
 
             try coordinateWrite(candidate, inside: candidate) { coordinated in
                 let contents = try self.fm.contentsOfDirectory(atPath: coordinated.path).filter { $0 != ".DS_Store" }
@@ -890,17 +890,14 @@ public actor VaultStore {
         guard !isInside(localDataURL, candidate), !isInside(candidate, localDataURL) else {
             throw VaultError(code: "INVALID_LOCAL_DATA", message: "本机草稿目录必须与同步笔记库分开。")
         }
+        let scope = try directoryScope(candidate, vaultID: value.vaultId)
+        if let expectedDirectoryScope, expectedDirectoryScope != scope {
+            throw VaultError(code: "VAULT_CHANGED", message: "笔记库目录已变化，请重新授权。")
+        }
         root = candidate
         metadata = value
         identities = []
-        // Directory identity survives a same-volume move, but is not copied with vault.json.
-        var info = stat()
-        guard lstat(candidate.path, &info) == 0,
-              let volume = try candidate.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString else {
-            root = nil; metadata = nil
-            throw VaultError(code: "INVALID_LOCAL_DATA", message: "无法确认笔记库目录身份，本机恢复记录未绑定。")
-        }
-        localScope = sha256(Data("\(value.vaultId):\(volume):\(info.st_ino):\(info.st_birthtimespec.tv_sec):\(info.st_birthtimespec.tv_nsec)".utf8))
+        localScope = scope
         let oldScope = sha256(Data((candidate.path + ":" + value.vaultId).utf8))
         let oldIdentity = localDataURL.appendingPathComponent("identities-\(oldScope).json")
         do {
@@ -920,6 +917,16 @@ public actor VaultStore {
             do { identities = try JSONDecoder().decode([FileIdentity].self, from: Data(contentsOf: identityURL)) }
             catch { root = nil; metadata = nil; throw VaultError(code: "INVALID_LOCAL_DATA", message: "本机笔记身份记录无法读取，请保留草稿后恢复本机记录。") }
         }
+    }
+
+    // Directory identity survives a same-volume move, but is not copied with vault.json.
+    private func directoryScope(_ candidate: URL, vaultID: String) throws -> String {
+        var info = stat()
+        guard lstat(candidate.path, &info) == 0,
+              let volume = try candidate.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString else {
+            throw VaultError(code: "INVALID_LOCAL_DATA", message: "无法确认笔记库目录身份，本机恢复记录未绑定。")
+        }
+        return sha256(Data("\(vaultID):\(volume):\(info.st_ino):\(info.st_birthtimespec.tv_sec):\(info.st_birthtimespec.tv_nsec)".utf8))
     }
 
     /// Identifies a verified local vault directory independently of its session binding.
@@ -986,7 +993,16 @@ public actor VaultStore {
         return try getStatus(using: startupScanResult)
     }
 
-    public func perform(operation: String, params: Data, expectedBinding: UUID? = nil) async throws -> Data {
+    public func validateDirectory(expectedBinding: UUID?, expectedDirectoryScope: String) throws {
+        try requireBinding(expectedBinding)
+        guard !Task.isCancelled, let root, let metadata, expectedDirectoryScope == localScope,
+              try directoryScope(root, vaultID: metadata.vaultId) == expectedDirectoryScope else {
+            throw VaultError(code: "VAULT_CHANGED", message: "笔记库目录或授权已变化。")
+        }
+        _ = try active()
+    }
+
+    public func perform(operation: String, params: Data, expectedBinding: UUID? = nil, mcpDirectoryScope: String? = nil) async throws -> Data {
         do {
             try requireBinding(expectedBinding)
             if ["getTagPreferences", "setTagPreferences", "getPropertyLayout", "setPropertyLayout", "getPropertyIcons", "setPropertyIcon", "getNoteProperties", "updateNoteProperty", "setNoteCreatedAt", "getPropertyLabels", "renamePropertyLabel", "listTags", "queryNotes", "getNote", "createNote", "updateNote", "saveNote", "saveDraft", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "importAttachment"].contains(operation) {
@@ -1019,8 +1035,21 @@ public actor VaultStore {
                     if let indexFailure { throw indexFailure }
                 }
             }
+            // A long-lived MCP grant can outlive the Web session. Recheck after
+            // the indexing wait, before any recovery or mutation in this actor turn.
+            if let mcpDirectoryScope {
+                try validateDirectory(expectedBinding: expectedBinding, expectedDirectoryScope: mcpDirectoryScope)
+            }
             // Source recovery must not block the independent device-only recovery store.
             if !["saveDraft", "getDrafts", "dismissDraftReminder", "deleteDraft", "importAttachment"].contains(operation) { try recoverRename() }
+            // Check the same snapshot used by this request, including mutations.
+            // Web and native clients retain their existing recursive folder view.
+            let checked = try mcpDirectoryScope.map { scope in
+                let snapshot = try independentVaultSnapshot()
+                // A grant may have been revoked during a long scan.
+                try validateDirectory(expectedBinding: expectedBinding, expectedDirectoryScope: scope)
+                return snapshot
+            }
             switch operation {
             case "getStatus":
                 struct Request: Decodable { var background: Bool? }
@@ -1028,23 +1057,23 @@ public actor VaultStore {
                 if request.background == true, root != nil, !backgroundIndexStarted {
                     try startBackgroundIndex()
                 }
-                return try getStatus()
-            case "queryNotes": return try queryNotes(try decode(Query.self, params))
+                return try getStatus(using: checked)
+            case "queryNotes": return try queryNotes(try decode(Query.self, params), using: checked)
             case "getNote":
                 struct Request: Decodable { let id: String; var includeCardPreview: Bool? }
                 let request = try decode(Request.self, params)
-                return try encode(getNote(id: request.id, includeCardPreview: request.includeCardPreview == true))
+                return try encode(getNote(id: request.id, snapshot: checked ?? scan(), includeCardPreview: request.includeCardPreview == true))
             case "createNote":
                 struct Request: Decodable { let id: String?; let title: String?; let body: String }
                 let request = try decode(Request.self, params)
                 clearRefreshSnapshot()
-                return try encode(saveNote(SaveRequest(title: request.title, id: request.id ?? UUID().uuidString.lowercased(), body: request.body, tags: [], inheritedTags: nil, baseHash: nil, relativePath: nil)))
+                return try encode(saveNote(SaveRequest(title: request.title, id: request.id ?? UUID().uuidString.lowercased(), body: request.body, tags: [], inheritedTags: nil, baseHash: nil, relativePath: nil), using: checked))
             case "updateNote":
                 struct Request: Decodable { let id: String; let title: String?; let body: String; let baseHash: String }
                 let request = try decode(Request.self, params)
                 guard !request.baseHash.isEmpty else { throw VaultError(code: "INVALID_ARGUMENT", message: "修改笔记必须提供读取时的内容版本。") }
                 clearRefreshSnapshot()
-                return try encode(saveNote(SaveRequest(title: request.title, id: request.id, body: request.body, tags: [], inheritedTags: nil, baseHash: request.baseHash, relativePath: nil)))
+                return try encode(saveNote(SaveRequest(title: request.title, id: request.id, body: request.body, tags: [], inheritedTags: nil, baseHash: request.baseHash, relativePath: nil), using: checked))
             case "saveNote":
                 clearRefreshSnapshot()
                 return try encode(saveNote(try decode(SaveRequest.self, params)))
@@ -1110,7 +1139,7 @@ public actor VaultStore {
             case "listTags":
                 struct Request: Decodable { let flat: Bool?; let includeRecent: Bool? }
                 let request = try decode(Request.self, params)
-                return try listTags(flat: request.flat == true, includeRecent: request.includeRecent == true)
+                return try listTags(flat: request.flat == true, includeRecent: request.includeRecent == true, using: checked)
             case "getTrash": return try getTrash()
             case "getTrashedNote":
                 struct Request: Decodable { let trashKey: String }
@@ -1118,7 +1147,7 @@ public actor VaultStore {
             case "restoreNote":
                 struct Request: Decodable { let trashKey: String; let baseHash: String }
                 let input = try decode(Request.self, params)
-                return try encode(restoreNote(input.trashKey, baseHash: input.baseHash))
+                return try encode(restoreNote(input.trashKey, baseHash: input.baseHash, using: checked))
             case "permanentlyDeleteNote":
                 struct Request: Decodable { let trashKey: String; let baseHash: String }
                 let input = try decode(Request.self,params)
@@ -1126,7 +1155,7 @@ public actor VaultStore {
             case "deleteNote":
                 struct Request: Decodable { let id: String; let baseHash: String }
                 let input = try decode(Request.self, params)
-                return try deleteNote(id: input.id, baseHash: input.baseHash)
+                return try deleteNote(id: input.id, baseHash: input.baseHash, using: checked)
             case "saveDraft": return try saveDraft(try decode(SaveRequest.self, params))
             case "getDrafts": return try getDrafts()
             case "dismissDraftReminder", "deleteDraft":
@@ -1161,6 +1190,20 @@ public actor VaultStore {
         var notes: [ParsedNote] = []
         var duplicateIDs = Set<String>()
         var coverage = Coverage(complete: true, indexed: 0, pending: 0, issues: 0, indexedAt: nil)
+    }
+
+    private func independentVaultSnapshot() throws -> Snapshot {
+        // A nested vault can be closed or read-only even when its parent is
+        // writable. Check its marker even if it has never been registered here.
+        let snapshot = try scan()
+        guard let root else { throw VaultError(code: "VAULT_NOT_OPEN", message: "请先选择笔记库。") }
+        for folder in snapshot.folders where !folder.isEmpty {
+            let marker = root.appendingPathComponent(folder).appendingPathComponent(".memocard/vault.json")
+            if fm.fileExists(atPath: marker.path) {
+                throw VaultError(code: "OVERLAPPING_VAULT", message: "此笔记库包含其他笔记库，请将笔记库存放在互不嵌套的目录中。")
+            }
+        }
+        return snapshot
     }
 
     private func seedRefreshSnapshot(_ snapshot: Snapshot) {
@@ -1626,8 +1669,8 @@ public actor VaultStore {
             capabilities: capabilities))
     }
 
-    private func queryNotes(_ query: Query) throws -> Data {
-        let snapshot = try snapshot(for: "queryNotes")
+    private func queryNotes(_ query: Query, using checked: Snapshot?) throws -> Data {
+        let snapshot = try checked ?? snapshot(for: "queryNotes")
         let candidates = query.scopeTag.map { name in
             let scope = tagKey(name)
             return snapshot.notes.filter { $0.note.tags.contains(scope) }
@@ -1805,10 +1848,6 @@ public actor VaultStore {
         return inferred
     }
 
-    private func getNote(id: String, includeCardPreview: Bool = false) throws -> Note {
-        try getNote(id: id, snapshot: scan(), includeCardPreview: includeCardPreview)
-    }
-
     private func getNote(id: String, snapshot: Snapshot, includeCardPreview: Bool = false) throws -> Note {
         let id = try canonicalID(id)
         if snapshot.duplicateIDs.contains(id) { throw VaultError(code: "DUPLICATE_ID", message: "多份文件使用同一个 ID，请先处理重复文件。") }
@@ -1849,13 +1888,13 @@ public actor VaultStore {
         return try saveNote(request, clearingCovers: covers, remainingOrder: remainingOrder).contentHash
     }
 
-    private func saveNote(_ request: SaveRequest, clearingCovers: Set<String> = [], remainingOrder: [String]? = nil) throws -> Note {
+    private func saveNote(_ request: SaveRequest, using checked: Snapshot? = nil, clearingCovers: Set<String> = [], remainingOrder: [String]? = nil) throws -> Note {
         let id = try canonicalID(request.id)
         try validateDraftRequest(request, id: id)
         let tags = try validatedTags(inlineTags(request.body))
         let inheritedTags = try validatedTags(request.inheritedTags ?? [])
         let (root, metadata) = try active()
-        let snapshot = try scan()
+        let snapshot = try checked ?? scan()
         if snapshot.duplicateIDs.contains(id) { throw VaultError(code: "DUPLICATE_ID", message: "笔记 ID 重复，无法覆盖保存。") }
         guard snapshot.coverage.complete else {
             throw VaultError(code: "SCAN_INCOMPLETE", message: "笔记库包含待下载、冲突或格式异常文件，可以先保存本机草稿，处理后再提交。", retryable: true)
@@ -2597,8 +2636,8 @@ public actor VaultStore {
         }.prefix(16).map(\.key)
     }
 
-    private func listTags(flat: Bool, includeRecent: Bool) throws -> Data {
-        let snapshot = try snapshot(for: "listTags")
+    private func listTags(flat: Bool, includeRecent: Bool, using checked: Snapshot?) throws -> Data {
+        let snapshot = try checked ?? snapshot(for: "listTags")
         var counts: [String: Int] = [:]
         var latest: [String: Date] = [:]
         for parsed in snapshot.notes where parsed.note.deletedAt == nil {
@@ -2802,8 +2841,8 @@ public actor VaultStore {
         return try encode(["deleted":true])
     }
 
-    private func restoreNote(_ key: String, baseHash: String) throws -> Note {
-        let archived = try readTrashedNote(key), location = try trashLocation(key), (root, metadata) = try active(), snapshot = try scan()
+    private func restoreNote(_ key: String, baseHash: String, using checked: Snapshot?) throws -> Note {
+        let archived = try readTrashedNote(key), location = try trashLocation(key), (root, metadata) = try active(), snapshot = try checked ?? scan()
         guard snapshot.coverage.complete else { throw VaultError(code:"SCAN_INCOMPLETE",message:"笔记库尚未完成校验，请稍后重试。",retryable:true) }
         guard !snapshot.notes.contains(where:{$0.note.id == archived.note.id}) else { throw VaultError(code:"DUPLICATE_ID",message:"此笔记身份已存在，回收记录已保留。") }
         var restored:Note?
@@ -2835,8 +2874,8 @@ public actor VaultStore {
         return restored!
     }
 
-    private func deleteNote(id: String, baseHash: String) throws -> Data {
-        let id = try canonicalID(id), (root, _) = try active(), snapshot = try scan()
+    private func deleteNote(id: String, baseHash: String, using checked: Snapshot?) throws -> Data {
+        let id = try canonicalID(id), (root, _) = try active(), snapshot = try checked ?? scan()
         guard snapshot.coverage.complete else { throw VaultError(code: "SCAN_INCOMPLETE", message: "笔记库尚未完成校验，请稍后重试。", retryable: true) }
         guard !snapshot.duplicateIDs.contains(id) else { throw VaultError(code: "DUPLICATE_ID", message: "笔记 ID 重复，无法删除。") }
         guard let item = snapshot.notes.first(where: { $0.note.id == id && $0.note.deletedAt == nil }) else { throw VaultError(code: "NOTE_NOT_FOUND", message: "找不到此笔记。") }

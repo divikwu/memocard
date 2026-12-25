@@ -72,7 +72,7 @@ ios_names=['MemoCardApp.swift','VaultPresenter.swift','NativeChrome.swift','Nati
 service_shared_names=['LocalReadServer.swift','MCPAuthorization.swift']
 source_refs={n:add('src'+n,'PBXFileReference',lastKnownFileType='sourcecode.swift',path=n,sourceTree='<group>') for n in ios_names+service_shared_names}
 sources=add('Sources','PBXGroup',path='Sources',sourceTree='<group>',children=list(source_refs.values()))
-service_names=['ServiceApp.swift','ServiceHost.swift','ServiceMCPServer.swift']
+service_names=['ServiceApp.swift','ServiceHost.swift','ServiceMCPServer.swift','ServiceMCPVaults.swift']
 service_refs=[add('service'+n,'PBXFileReference',lastKnownFileType='sourcecode.swift',path=n,sourceTree='<group>') for n in service_names]
 service_sources=add('ServiceSources','PBXGroup',path='Service',sourceTree='<group>',children=service_refs)
 service_name_refs=[add('ServiceName'+language,'PBXFileReference',lastKnownFileType='text.plist.strings',name=language,path='Service/Resources/'+language+'.lproj/InfoPlist.strings',sourceTree='<group>') for language in ['zh-Hans','en']]

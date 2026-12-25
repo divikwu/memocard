@@ -101,7 +101,7 @@ M1 扫描文件生成内存视图，没有伪装成已完成的 SQLite 索引。
 
 先在本机 Web 点击“创建笔记库”，选择专用空目录。真机验证时在 iCloud Drive 中新建专用测试目录，再由 iPhone 选择同一库；不要导入真实个人笔记。
 
-推荐在 MemoCardService 菜单中选择目标笔记库，点击“启用 MCP 读写…”，导出到笔记库、Git 和 iCloud 之外的本机目录。Codex 使用 `service-connection.json`，运行时由菜单栏服务保持连接。配置包含敏感令牌，不提交、不分享。
+在 MemoCardService 菜单的「MCP 笔记库权限」中为每个库分别选择「关闭」「只读」或「读写」。首次授权时导出到笔记库、Git 和 iCloud 之外的本机目录。切换 Web 笔记库不会改变 MCP 授权。搜索和标签统计默认覆盖全部已授权库。使用多个库时，下面的 smoke 命令需加 `--vault-id ID`。Codex 使用 `service-connection.json`，运行时由菜单栏服务保持连接。配置包含敏感令牌，不提交、不分享。
 
 ```sh
 pnpm --filter @memocard/mcp build

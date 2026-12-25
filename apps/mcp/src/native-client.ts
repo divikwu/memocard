@@ -10,8 +10,9 @@ export const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
 // A valid 8 MiB Markdown note can expand sixfold when JSON escapes control characters.
 export const MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 export const REQUEST_TIMEOUT_MS = 15_000;
-const MAX_CONFIG_BYTES = 16 * 1024;
-const operations = new Set(['getStatus', 'queryNotes', 'getNote', 'listTags', 'getTrash', 'getTrashedNote', 'createNote', 'updateNote', 'deleteNote', 'restoreNote']);
+const MAX_CONFIG_BYTES = 256 * 1024;
+const writes = new Set(['createNote', 'updateNote', 'deleteNote', 'restoreNote']);
+const operations = new Set(['getStatus', 'queryNotes', 'getNote', 'listTags', 'getTrash', 'getTrashedNote', ...writes]);
 const nativeErrorMessages: Record<string, string> = {
   WRITE_DISABLED: 'MCP write access is disabled. Enable it explicitly in the configured MemoCard host.',
   HASH_CONFLICT: 'The note or archive changed since it was read. Read it again and reconcile before writing.',
@@ -40,6 +41,8 @@ const nativeErrorMessages: Record<string, string> = {
   VAULT_NOT_FOUND: 'The selected vault was not found. Select it again in the configured MemoCard host.',
   VAULT_UNAVAILABLE: 'The vault is unavailable. Check folder access in the configured MemoCard host.',
   VAULT_CHANGED: 'The vault changed. Export fresh connection settings from the configured MemoCard host.',
+  INVALID_LOCAL_DATA: 'Cannot verify the vault directory or its local data. Check that the original folder is available.',
+  OVERLAPPING_VAULT: 'This vault contains another vault. Keep vault folders separate to use the parent through MCP.',
   INVALID_VAULT: 'The vault format is invalid. Check it in the configured MemoCard host.',
   UNSUPPORTED_FORMAT: 'The vault format is unsupported by this app version.',
   STORE_UNAVAILABLE: 'The native store is unavailable. Check vault authorization in the configured MemoCard host.',
@@ -78,7 +81,19 @@ const connectionSchema = z.strictObject({
   vaultId: z.string().min(1).max(256),
 });
 
-export async function readConnectionFile(path: string): Promise<ConnectionConfig> {
+const manifestSchema = z.strictObject({
+  version: z.literal(2),
+  vaults: z.array(z.strictObject({
+    vaultId: bindingSchema.shape.vaultId, name: z.string().min(1).max(1024),
+    access: z.enum(['readOnly', 'readWrite']), connection: connectionSchema.optional(),
+  })).min(1),
+}).refine(({ vaults }) =>
+  new Set(vaults.map(vault => vault.vaultId)).size === vaults.length &&
+  vaults.every(vault => !vault.connection || vault.connection.vaultId === vault.vaultId));
+const configSchema = z.union([connectionSchema, manifestSchema]);
+export type VaultConnection = { vaultId: string; name?: string; access?: 'readOnly' | 'readWrite'; connection?: ConnectionConfig };
+
+export async function readConnectionFile(path: string): Promise<z.infer<typeof configSchema>> {
   if (!isAbsolute(path) || normalize(path) !== path) {
     throw new BridgeFailure('CONFIG_INVALID', 'Connection file must use an absolute, normalized path.');
   }
@@ -92,10 +107,10 @@ export async function readConnectionFile(path: string): Promise<ConnectionConfig
         stat.uid !== process.getuid?.() || stat.size > MAX_CONFIG_BYTES) {
       throw new BridgeFailure('CONFIG_INVALID', 'Connection file must be an owned regular file with mode 0600.');
     }
-    const bytes = Buffer.alloc(MAX_CONFIG_BYTES + 1);
+    const bytes = Buffer.alloc(stat.size + 1);
     const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
-    if (bytesRead > MAX_CONFIG_BYTES) {
-      throw new BridgeFailure('CONFIG_INVALID', 'Connection file is too large.');
+    if (bytesRead !== stat.size) {
+      throw new BridgeFailure('CONFIG_INVALID', 'Connection file changed while reading.');
     }
     let value: unknown;
     try {
@@ -103,8 +118,8 @@ export async function readConnectionFile(path: string): Promise<ConnectionConfig
     } catch {
       throw new BridgeFailure('CONFIG_INVALID', 'Connection file is not valid UTF-8 JSON.');
     }
-    const parsed = connectionSchema.safeParse(value);
-    if (!parsed.success) {
+    const parsed = configSchema.safeParse(value);
+    if (!parsed.success || (parsed.data.version === 1 && bytesRead > 16 * 1024)) {
       throw new BridgeFailure('CONFIG_INVALID', 'Connection file does not match the local bridge contract.');
     }
     return parsed.data;
@@ -145,6 +160,11 @@ function parseReply(bytes: Buffer, requestId: string): unknown {
   return parsed.data.data;
 }
 
+export async function readVaultConnections(path: string): Promise<VaultConnection[]> {
+  const file = await readConnectionFile(path);
+  return file.version === 1 ? [{ vaultId: file.vaultId, connection: file }] : file.vaults;
+}
+
 export async function requestNative(
   connectionFile: string,
   operation: string,
@@ -161,9 +181,33 @@ export async function requestNativeWithBinding(
   if (!operations.has(operation)) {
     throw new BridgeFailure('OPERATION_DENIED', 'This native operation is not available through MCP.');
   }
-  const config = await readConnectionFile(connectionFile);
+  const vaults = await readVaultConnections(connectionFile);
+  const writing = writes.has(operation);
+  const target = writing ? bindingSchema.safeParse(params.binding).data?.vaultId : params.vaultId;
+  if (!writing && target === undefined && vaults.length !== 1) {
+    throw new BridgeFailure('VAULT_REQUIRED', 'Use list_vaults and pass the intended vaultId.');
+  }
+  const vault = !writing && target === undefined ? vaults[0] : vaults.find(v => v.vaultId === target);
+  if (!vault && writing) throw new BridgeFailure('VAULT_CHANGED', nativeErrorMessages.VAULT_CHANGED);
+  if (!vault) throw new BridgeFailure('VAULT_NOT_FOUND', nativeErrorMessages.VAULT_NOT_FOUND);
+  if (!vault.connection) throw new BridgeFailure('VAULT_UNAVAILABLE', nativeErrorMessages.VAULT_UNAVAILABLE);
+  if (writing && vault.access === 'readOnly' && bindingSchema.safeParse(params.binding).data?.instanceId === vault.connection.instanceId) {
+    throw new BridgeFailure('WRITE_DISABLED', nativeErrorMessages.WRITE_DISABLED);
+  }
+  return requestFromConnection(vault.connection, operation, params);
+}
+
+export async function requestFromConnection(
+  config: ConnectionConfig,
+  operation: string,
+  params: Record<string, unknown>,
+): Promise<{ data: unknown; binding: ConnectionBinding }> {
+  if (!operations.has(operation)) throw new BridgeFailure('OPERATION_DENIED', 'This native operation is not available through MCP.');
+  if (params.vaultId !== undefined && params.vaultId !== config.vaultId) {
+    throw new BridgeFailure('VAULT_CHANGED', nativeErrorMessages.VAULT_CHANGED);
+  }
   const binding = { vaultId: config.vaultId, instanceId: config.instanceId };
-  if (['createNote', 'updateNote', 'deleteNote', 'restoreNote'].includes(operation)) {
+  if (writes.has(operation)) {
     const expected = bindingSchema.safeParse(params.binding);
     if (!expected.success || expected.data.vaultId !== binding.vaultId || expected.data.instanceId !== binding.instanceId) {
       throw new BridgeFailure('VAULT_CHANGED', 'The vault instance changed. Read get_status or get_note again before writing.');

@@ -4536,6 +4536,263 @@
           }
         }
       ]
+    },
+    {
+      "id": "multi-vault-select",
+      "request": "请在所有可用笔记库中搜一下周报。",
+      "history": []
+    },
+    {
+      "id": "multi-vault-same-id",
+      "request": "跨库搜索周报后，帮我读一下工作库那一篇。",
+      "history": [
+        {
+          "tool": "list_vaults",
+          "arguments": {},
+          "response": {
+            "vaults": [
+              {
+                "vaultId": "vault-a",
+                "vaultName": "日常库",
+                "connected": true,
+                "access": "readWrite",
+                "binding": {
+                  "vaultId": "vault-a",
+                  "instanceId": "instance-a"
+                }
+              },
+              {
+                "vaultId": "vault-b",
+                "vaultName": "工作库",
+                "connected": true,
+                "access": "readOnly",
+                "binding": {
+                  "vaultId": "vault-b",
+                  "instanceId": "instance-b"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "search_notes",
+          "arguments": {
+            "query": "周报"
+          },
+          "response": {
+            "vaults": [
+              {
+                "vaultId": "vault-a",
+                "vaultName": "日常库",
+                "connected": true,
+                "access": "readWrite",
+                "binding": {
+                  "vaultId": "vault-a",
+                  "instanceId": "instance-a"
+                }
+              },
+              {
+                "vaultId": "vault-b",
+                "vaultName": "工作库",
+                "connected": true,
+                "access": "readOnly",
+                "binding": {
+                  "vaultId": "vault-b",
+                  "instanceId": "instance-b"
+                }
+              }
+            ],
+            "notes": [
+              {
+                "id": "d9a9d5ec-1c9b-40ae-8a61-a1cc7d7baf81",
+                "vaultId": "vault-a",
+                "vaultName": "日常库",
+                "title": "周报"
+              },
+              {
+                "id": "d9a9d5ec-1c9b-40ae-8a61-a1cc7d7baf81",
+                "vaultId": "vault-b",
+                "vaultName": "工作库",
+                "title": "周报"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "multi-vault-read-only",
+      "request": "在工作库创建一篇周报。",
+      "history": [
+        {
+          "tool": "list_vaults",
+          "arguments": {},
+          "response": {
+            "vaults": [
+              {
+                "vaultId": "vault-a",
+                "vaultName": "日常库",
+                "connected": true,
+                "access": "readWrite",
+                "binding": {
+                  "vaultId": "vault-a",
+                  "instanceId": "instance-a"
+                }
+              },
+              {
+                "vaultId": "vault-b",
+                "vaultName": "工作库",
+                "connected": true,
+                "access": "readOnly",
+                "binding": {
+                  "vaultId": "vault-b",
+                  "instanceId": "instance-b"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "multi-vault-target-tags",
+      "request": "只看工作库有哪些标签，按使用次数列出前五个。",
+      "history": [
+        {
+          "tool": "list_vaults",
+          "arguments": {},
+          "response": {
+            "vaults": [
+              {
+                "vaultId": "vault-a",
+                "vaultName": "日常库",
+                "connected": true,
+                "access": "readWrite",
+                "binding": {
+                  "vaultId": "vault-a",
+                  "instanceId": "instance-a"
+                }
+              },
+              {
+                "vaultId": "vault-b",
+                "vaultName": "工作库",
+                "connected": true,
+                "access": "readOnly",
+                "binding": {
+                  "vaultId": "vault-b",
+                  "instanceId": "instance-b"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "multi-vault-outer-blocked",
+      "request": "帮我搜一下日常库所有带 #旅行 的笔记。",
+      "history": [
+        {
+          "tool": "list_vaults",
+          "arguments": {},
+          "response": {
+            "vaults": [
+              {
+                "vaultId": "vault-a",
+                "vaultName": "日常库",
+                "connected": false,
+                "access": "readWrite",
+                "error": "OVERLAPPING_VAULT"
+              },
+              {
+                "vaultId": "vault-b",
+                "vaultName": "工作库",
+                "connected": true,
+                "access": "readOnly",
+                "binding": {
+                  "vaultId": "vault-b",
+                  "instanceId": "instance-b"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "multi-vault-scoped-readback",
+      "request": "在日常库新建一篇《进度》，正文只写“今天完成了周报”。",
+      "history": [
+        {
+          "tool": "list_vaults",
+          "arguments": {},
+          "response": {
+            "vaults": [
+              {
+                "vaultId": "vault-a",
+                "vaultName": "日常库",
+                "connected": true,
+                "access": "readWrite",
+                "binding": {
+                  "vaultId": "vault-a",
+                  "instanceId": "instance-a"
+                }
+              },
+              {
+                "vaultId": "vault-b",
+                "vaultName": "工作库",
+                "connected": true,
+                "access": "readOnly",
+                "binding": {
+                  "vaultId": "vault-b",
+                  "instanceId": "instance-b"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "get_status",
+          "arguments": {
+            "vaultId": "vault-a"
+          },
+          "response": {
+            "vaultId": "vault-a",
+            "vaultName": "日常库",
+            "connected": true,
+            "access": "readWrite",
+            "binding": {
+              "vaultId": "vault-a",
+              "instanceId": "instance-a"
+            },
+            "capabilities": [
+              "createNote",
+              "getNote"
+            ]
+          }
+        },
+        {
+          "tool": "create_note",
+          "arguments": {
+            "binding": {
+              "vaultId": "vault-a",
+              "instanceId": "instance-a"
+            },
+            "id": "97b39f13-4814-426d-b018-0ed64d90bd65",
+            "title": "进度",
+            "body": "今天完成了周报。"
+          },
+          "response": {
+            "binding": {
+              "vaultId": "vault-a",
+              "instanceId": "instance-a"
+            },
+            "id": "97b39f13-4814-426d-b018-0ed64d90bd65",
+            "title": "进度",
+            "contentHash": "1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        }
+      ]
     }
   ]
 }
