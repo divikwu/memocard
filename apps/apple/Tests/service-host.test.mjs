@@ -22,7 +22,7 @@ before(async () => {
   buildDirectory = await mkdtemp(join(tmpdir(), 'memocard-service-host-build-'));
   const sources = join(buildDirectory, 'Sources/ServiceHostHarness');
   await mkdir(sources, { recursive: true });
-  for (const source of ['Service/ServiceHost.swift', 'Service/ServiceMCPServer.swift',
+  for (const source of ['Service/ServiceHost.swift', 'Service/ServiceMCPServer.swift', 'Service/ServiceMCPVaults.swift',
     'Sources/LocalReadServer.swift', 'Sources/MCPAuthorization.swift', 'Tests/ServiceHostHarness.swift']) {
     await copyFile(new URL('../' + source, import.meta.url), join(sources, source.split('/').at(-1)));
   }
@@ -36,6 +36,7 @@ extension ServiceHost {
       "params": ["background": true], "_authorizationEpoch": webAuthorizationEpoch])
   }
   func regressionWebLaunch() async throws -> URL { try await launchURL() }
+  func regressionRestoreMCP() async { await restoreMCP() }
 }
 `);
   await writeFile(join(buildDirectory, 'Package.swift'), `// swift-tools-version: 5.9
@@ -270,6 +271,24 @@ test('a registered vault with missing or damaged metadata gives recovery steps w
   assert.equal((await f.host.command('switch', { name: 'Vault B' })).vaultName, 'Vault B');
 });
 
+test('Web activateVault rotates Web sessions without moving MCP or granting the second vault access', async t => {
+  const f = await fixture(t);
+  const before = await f.config();
+  const request = await webSession((await f.host.command('web-launch')).data.url);
+  const { data: { vaults } } = await (await request('listVaults')).json();
+  const vaultId = vaults.find(v => v.name === 'Vault B').vaultId;
+  const result = await (await request('activateVault', { vaultId })).json();
+  assert.equal(result.ok, true);
+  assert.equal((await request('getStatus')).status, 401);
+  const next = await webSession(result.data.reconnectUrl);
+  assert.equal((await (await next('getStatus')).json()).data.vaultId, vaultId);
+  assert.equal((await f.call('getStatus')).data.vaultName, 'Vault A');
+  assert.deepEqual(await f.config(), before);
+  await assert.rejects(f.call('getStatus', { vaultId }), { code: 'VAULT_NOT_FOUND' });
+  assert.equal((await f.restart()).vaultName, 'Vault B');
+  assert.equal((await f.call('getStatus')).data.vaultName, 'Vault A');
+});
+
 test('a failed Web session update explains how to recover and permits retry', async t => {
   const f = await fixture(t);
   const request = await webSession((await f.host.command('web-launch')).data.url);
@@ -416,16 +435,16 @@ test('a superseded automatic restore cannot replace or stop a newer manual write
   const f = await fixture(t);
   await f.host.command('hold-start');
   const held = f.host.wait('held');
-  const switching = f.host.command('switch', { name: 'Vault B' }); await held;
+  const restoring = f.host.command('retry-mcp'); await held;
   let selected;
   try {
     const enabled = await f.host.command('enable');
     assert.equal(enabled.error, undefined); assert.equal(enabled.writes, true);
     selected = await f.call('getStatus');
-  } finally { await f.host.command('release-start'); await switching; }
+  } finally { await f.host.command('release-start'); await restoring; }
   const current = await f.call('getStatus');
   assert.deepEqual(current.binding, selected.binding, 'Late cleanup must preserve the newer connection');
-  assert.equal(current.data.vaultName, 'Vault B');
+  assert.equal(current.data.vaultName, 'Vault A');
   assert.ok(current.data.capabilities.includes('updateNote'));
   const created = await f.call('createNote', { binding: current.binding, id: randomUUID(), body: 'new connection' });
   const loaded = await f.call('getNote', { id: created.data.id });
@@ -452,7 +471,7 @@ test('cancelling reconfiguration leaves a writable connection usable while the p
   assert.equal((await f.call('getNote', { id: created.data.id })).data.body, 'still writable');
 });
 
-test('a late manual enable cannot stop a newer automatic restore or grant it write consent', async t => {
+test('a Web switch cancels a pending current-vault grant without disrupting the existing listener', async t => {
   const f = await fixture(t); await f.host.command('hold-start');
   const held = f.host.wait('held'); const enable = f.host.command('enable'); await held;
   let selected;
@@ -560,13 +579,19 @@ test('real MCP delete/restore preserves hashes and unrelated notes across vault 
   assert.equal(archived.note.body, fresh.body); assert.equal(archived.note.contentHash, fresh.contentHash);
   await rejected('restore_note', { binding: archived.binding, trashKey: archived.trashKey, baseHash: initial.contentHash }, 'HASH_CONFLICT');
   await f.host.command('switch', { name: 'Vault B' });
-  status = await data('get_status');
+  assert.deepEqual((await data('get_status')).binding, fresh.binding);
+  await f.host.command('access', { name: 'Vault B', access: 'readWrite' });
+  const vaultId = (await f.config()).vaults.find(v => v.name === 'Vault B').vaultId;
+  status = await data('get_status', { vaultId });
   await data('create_note', { binding: status.binding, id, body: fresh.body });
-  const clone = await data('get_note', { id });
+  const clone = await data('get_note', { id, vaultId });
+  await f.host.command('access', { name: 'Vault A', access: 'off' });
   for (const [name, args] of [['delete_note', { id }], ['restore_note', { trashKey: archived.trashKey }]]) {
     await rejected(name, { ...args, binding: fresh.binding, baseHash: fresh.contentHash }, 'VAULT_CHANGED');
   }
   assert.equal((await data('get_note', { id })).contentHash, clone.contentHash);
+  await f.host.command('access', { name: 'Vault A', access: 'readWrite' });
+  await f.host.command('access', { name: 'Vault B', access: 'off' });
   await f.host.command('switch', { name: 'Vault A' });
   const beforeRestart = await data('get_trashed_note', { trashKey: archived.trashKey });
   const oldPID = f.host.child.pid;
@@ -614,4 +639,244 @@ test('MCP restore rereads changed archives, rejects unsafe keys and cannot overw
   assert.equal((await f.call('getNote', { id: active.data.id })).data.contentHash, active.data.contentHash);
   assert.equal((await f.call('getTrashedNote', { trashKey: args.trashKey })).data.note.contentHash, archived.data.note.contentHash);
   await assert.rejects(f.call('permanentlyDeleteNote', args), { code: 'OPERATION_DENIED' });
+});
+
+async function vaultClient(t, file) {
+  const client = new Client({ name: 'multi-vault-service-regression', version: '1' });
+  t.after(() => client.close());
+  await client.connect(new StdioClientTransport({ command: process.execPath,
+    args: [join(repository, 'apps/mcp/src/index.ts'), '--connection-file', file], stderr: 'pipe' }));
+  return async (name, args = {}, expected) => {
+    const result = await client.callTool({ name, arguments: args });
+    if (expected) {
+      assert.equal(result.isError, true, name);
+      assert.equal(JSON.parse(result.content[0].text).error.code, expected);
+      return;
+    }
+    assert.equal(result.isError, undefined, JSON.stringify(result.content));
+    return result.structuredContent;
+  };
+}
+
+test('one MCP client reads two vaults with matching note IDs, scoped permissions and stable Web-independent bindings', async t => {
+  const f = await fixture(t);
+  const call = await vaultClient(t, f.path);
+  const access = async (name, access) => {
+    const result = await f.host.command('access', { name, access });
+    assert.equal(result.error, undefined, result.message);
+  };
+  const legacy = await call('list_vaults');
+  assert.deepEqual(legacy.vaults.map(v => [v.vaultName, v.access]), [['Vault A', 'readOnly']]);
+  await access('Vault A', 'readWrite');
+  const a = await call('get_status');
+  const id = randomUUID();
+  await call('create_note', { binding: a.binding, id, title: 'Same', body: '共同关键词 A #shared #alpha' });
+  await access('Vault B', 'readWrite');
+  const { vaults } = await call('list_vaults');
+  assert.equal(vaults.length, 2);
+  assert.equal((await stat(f.path)).mode & 0o777, 0o600);
+  const bId = vaults.find(v => v.vaultName === 'Vault B').vaultId;
+  const b = await call('get_status', { vaultId: bId });
+  const bNote = await call('create_note', { binding: b.binding, id, title: 'Same', body: '共同关键词 B #shared #beta' });
+  await access('Vault B', 'readOnly');
+  const permissions = await call('list_vaults');
+  assert.deepEqual(permissions.vaults.map(v => v.access), ['readWrite', 'readOnly']);
+  const bRead = await call('get_status', { vaultId: bId });
+  const direct = join(f.root, 'read-only-listener.json');
+  await writeFile(direct, JSON.stringify((await f.config()).vaults.find(v => v.vaultId === bId).connection), { mode: 0o600 });
+  await assert.rejects(requestNativeWithBinding(direct, 'createNote', { binding: bRead.binding, body: 'direct' }), { code: 'WRITE_DISABLED' });
+  assert.notDeepEqual(bRead.binding, b.binding);
+  assert.ok(!bRead.capabilities.includes('createNote'));
+  assert.deepEqual((await call('get_status', { vaultId: a.vaultId })).binding, a.binding);
+  for (const op of ['get_status', 'get_note', 'list_trash', 'get_trashed_note']) {
+    const args = op === 'get_note' ? { id } : op === 'get_trashed_note' ? { trashKey: 'any' } : {};
+    await call(op, args, 'VAULT_REQUIRED');
+  }
+  const [first, second] = await Promise.all([a.vaultId, bId].map(vaultId => call('get_note', { id, vaultId })));
+  assert.match(first.body, /关键词 A/);
+  assert.match(second.body, /关键词 B/);
+  assert.deepEqual(second.binding, bRead.binding);
+  await call('update_note', { binding: b.binding, id, body: 'stale', baseHash: bNote.contentHash }, 'VAULT_CHANGED');
+  await call('create_note', { binding: { ...a.binding, vaultId: bId }, body: 'wrong target' }, 'VAULT_CHANGED');
+  for (const [name, args] of [
+    ['create_note', { body: 'denied' }], ['update_note', { id, body: 'denied', baseHash: second.contentHash }],
+    ['delete_note', { id, baseHash: second.contentHash }], ['restore_note', { trashKey: 'key', baseHash: second.contentHash }],
+  ]) await call(name, { ...args, binding: bRead.binding }, 'WRITE_DISABLED');
+  const all = await call('search_notes', { query: '共同关键词', tags: ['shared'] });
+  assert.equal(all.binding, undefined);
+  assert.equal(all.coverage.complete, true);
+  assert.equal(all.coverage.indexed, 2);
+  assert.deepEqual(new Set(all.notes.map(n => n.vaultId)), new Set([a.vaultId, bId]));
+  for (const n of all.notes) {
+    assert.equal(n.id, id);
+    assert.equal(n.vaultName, n.vaultId === bId ? 'Vault B' : 'Vault A');
+    assert.equal(n.sourceUrl, 'memocard://note/' + id + '?vault=' + n.vaultId);
+  }
+  assert.deepEqual((await call('search_notes', { vaultIds: [bId] })).notes.map(n => n.body), [second.body]);
+  assert.equal((await call('list_tags')).tags.find(t => t.name === 'shared').count, 2);
+  assert.equal((await call('list_tags', { vaultId: a.vaultId })).tags.find(t => t.name === 'shared').count, 1);
+  const page = await call('search_notes', { limit: 1 });
+  const config = await f.config();
+  const request = await webSession((await f.host.command('web-launch')).data.url);
+  const initialWebBinding = (await (await request('getEnvironment')).json()).data.vaultBinding;
+  const switched = await (await request('activateVault', { vaultId: bId })).json();
+  const other = await webSession(switched.data.reconnectUrl);
+  assert.equal((await (await other('getEnvironment')).json()).data.mcpWritesEnabled, false);
+  assert.deepEqual(await f.config(), config);
+  const next = await call('search_notes', { cursor: page.nextCursor, limit: 1 });
+  assert.equal(next.nextCursor, null);
+  assert.notEqual(page.notes[0].vaultId, next.notes[0].vaultId);
+  await call('search_notes', { cursor: page.nextCursor, limit: 1, query: 'new query' }, 'CURSOR_QUERY_MISMATCH');
+  await call('update_note', { binding: first.binding, id, body: 'A edited from MCP', baseHash: first.contentHash });
+  assert.equal((await call('get_note', { id, vaultId: bId })).contentHash, bNote.contentHash);
+  await call('search_notes', { cursor: page.nextCursor, limit: 1 }, 'STALE_CURSOR');
+  const back = await (await other('activateVault', { vaultId: a.vaultId })).json();
+  const original = await webSession(back.data.reconnectUrl);
+  const { vaultBinding } = (await (await original('getEnvironment')).json()).data;
+  assert.notEqual(vaultBinding, initialWebBinding);
+  assert.equal((await (await original('getNote', { id, vaultBinding: initialWebBinding })).json()).error.code, 'UNAUTHORIZED');
+  assert.equal((await (await original('getNote', { id, vaultBinding })).json()).data.body, 'A edited from MCP');
+  assert.deepEqual(await f.config(), config);
+  await f.restart();
+  assert.deepEqual((await call('list_vaults')).vaults.map(v => v.access), ['readWrite', 'readOnly']);
+  const freshA = await call('get_status', { vaultId: a.vaultId });
+  assert.notDeepEqual(freshA.binding, a.binding);
+  await access('Vault B', 'off');
+  await call('get_note', { id, vaultId: bId }, 'VAULT_NOT_FOUND');
+  await call('search_notes', { vaultIds: [a.vaultId, bId] }, 'VAULT_NOT_FOUND');
+  assert.deepEqual((await call('get_status')).binding, freshA.binding);
+  assert.deepEqual((await call('search_notes')).notes.map(n => n.body), ['A edited from MCP']);
+  await f.host.command('switch', { name: 'Vault B' });
+  await f.restart();
+  assert.deepEqual((await call('list_vaults')).vaults.map(v => v.vaultId), [a.vaultId]);
+});
+
+test('MCP cannot reach a nested vault through a writable parent, even with a valid Web note ID and hash', async t => {
+  const f = await fixture(t);
+  const call = await vaultClient(t, f.path);
+  await f.host.command('access', { name: 'Vault A', access: 'readWrite' });
+  const parent = await call('get_status');
+  const original = join(f.root, 'Vault B'), nested = join(f.root, 'Vault A', 'Vault B');
+  await writeFile(join(original, 'Nested.md'), 'nested fixture #private');
+  await rename(original, nested);
+  const web = await webSession((await f.host.command('web-launch')).data.url);
+  await (await web('getStatus')).json();
+  const page = (await (await web('queryNotes', { query: 'nested fixture' })).json()).data;
+  const [note] = page.notes;
+  assert.equal(note.relativePath, 'Vault B/Nested.md');
+  const scope = { vaultId: parent.vaultId };
+  await call('search_notes', scope, 'OVERLAPPING_VAULT');
+  await call('get_note', { ...scope, id: note.id }, 'OVERLAPPING_VAULT');
+  await call('list_tags', scope, 'OVERLAPPING_VAULT');
+  await call('update_note', { binding: parent.binding, id: note.id, baseHash: note.contentHash, body: 'blocked' }, 'OVERLAPPING_VAULT');
+  assert.equal(await readFile(join(nested, 'Nested.md'), 'utf8'), note.body);
+  const grant = await f.host.command('access', { name: 'Vault B', access: 'readOnly' });
+  assert.equal(grant.error, undefined, grant.message);
+  const { vaults } = await call('list_vaults');
+  assert.equal(vaults[0].error, 'OVERLAPPING_VAULT');
+  assert.equal(vaults[1].access, 'readOnly');
+  const result = await call('search_notes', { query: 'nested fixture' });
+  assert.equal(result.coverage.complete, false);
+  assert.deepEqual(result.notes.map(n => n.vaultId), [vaults[1].vaultId]);
+  await call('delete_note', { binding: parent.binding, id: note.id, baseHash: note.contentHash }, 'OVERLAPPING_VAULT');
+  await f.host.command('access', { name: 'Vault B', access: 'off' });
+  await call('search_notes', {}, 'OVERLAPPING_VAULT');
+  await rename(nested, original);
+  assert.deepEqual((await call('get_status')).binding, parent.binding);
+  assert.deepEqual((await call('search_notes')).notes, []);
+});
+
+test('a vault that goes offline while running does not block reads of the remaining vaults', async t => {
+  const f = await fixture(t);
+  const call = await vaultClient(t, f.path);
+  await f.host.command('access', { name: 'Vault B', access: 'readWrite' });
+  const [a, b] = (await call('list_vaults')).vaults;
+  const { binding } = await call('get_status', { vaultId: b.vaultId });
+  await call('create_note', { binding, body: 'available #other' });
+  const folder = join(f.root, 'Vault A'), moved = join(f.root, 'Detached A');
+  const manifest = join(folder, '.memocard/vault.json');
+  const original = await readFile(manifest);
+  async function partial(code) {
+    const { vaults } = await call('list_vaults');
+    assert.deepEqual(vaults.map(v => v.connected), [false, true]);
+    assert.equal(vaults[0].error, code);
+    assert.equal(vaults[0].binding, undefined);
+    assert.deepEqual(vaults[1].binding, binding);
+    const page = await call('search_notes', { query: 'available' });
+    assert.equal(page.coverage.complete, false);
+    assert.deepEqual(page.notes.map(note => note.vaultId), [b.vaultId]);
+    const tags = await call('list_tags');
+    assert.equal(tags.coverage.complete, false);
+    assert.equal(tags.tags.find(tag => tag.name === 'other').count, 1);
+    await call('search_notes', { vaultId: a.vaultId }, code);
+  }
+  await rename(folder, moved);
+  await partial('INVALID_LOCAL_DATA');
+  await rename(moved, folder);
+  await writeFile(manifest, JSON.stringify({ ...JSON.parse(original), formatVersion: 200 }));
+  await partial('UNSUPPORTED_FORMAT');
+  await writeFile(manifest, original);
+  assert.equal((await call('search_notes')).coverage.complete, true);
+});
+
+test('MCP restores other grants when the Web vault is unavailable and reports partial search coverage', async t => {
+  const f = await fixture(t);
+  const call = await vaultClient(t, f.path);
+  const a = await call('get_status');
+  const result = await f.host.command('access', { name: 'Vault B', access: 'readWrite' });
+  assert.equal(result.error, undefined, result.message);
+  const b = (await call('list_vaults')).vaults.find(v => v.vaultName === 'Vault B');
+  const status = await call('get_status', { vaultId: b.vaultId });
+  await call('create_note', { binding: status.binding, id: randomUUID(), body: 'independent #offline' });
+  await rm(join(f.root, 'Vault A'), { recursive: true });
+  const restored = await f.restart();
+  assert.equal(restored.running, true);
+  assert.equal(restored.vaultName, '未选择笔记库');
+  const page = await call('search_notes');
+  assert.equal(page.coverage.complete, false);
+  assert.equal(page.vaults.find(v => v.vaultId === a.vaultId).error, 'VAULT_UNAVAILABLE');
+  assert.deepEqual(page.notes.map(n => n.vaultId), [b.vaultId]);
+  assert.equal((await call('list_tags')).coverage.complete, false);
+  await call('get_status', { vaultId: a.vaultId }, 'VAULT_UNAVAILABLE');
+  await f.host.command('access', { name: 'Vault A', access: 'off' });
+  assert.equal((await call('get_status')).vaultId, b.vaultId);
+});
+
+test('a failed export grants no new vault and a downgrade revokes old write consent even if export fails', async t => {
+  const f = await fixture(t);
+  await f.host.command('enable');
+  const original = await f.call('getStatus');
+  const oldPath = join(f.root, 'old.json');
+  await rename(f.path, oldPath);
+  await mkdir(f.path);
+  const change = (name, access) => f.host.command('access', { name, access });
+  assert.equal((await change('Vault B', 'readWrite')).error, 'INVALID_ARGUMENT');
+  assert.deepEqual((await requestNativeWithBinding(oldPath, 'getStatus')).binding, original.binding);
+  assert.equal((await change('Vault A', 'readOnly')).error, 'INVALID_ARGUMENT');
+  await assert.rejects(requestNativeWithBinding(oldPath, 'createNote', { binding: original.binding, body: 'denied' }));
+  await rm(f.path, { recursive: true });
+  assert.equal((await f.restart()).writes, false);
+  assert.equal((await f.config()).version, 1);
+  assert.equal((await f.call('getStatus')).data.vaultName, 'Vault A');
+});
+
+test('legacy write consent migrates only to the previously connected vault', async t => {
+  const f = await fixture(t);
+  await f.host.command('legacy-write');
+  assert.equal((await f.restart()).writes, true);
+  const a = await f.call('getStatus');
+  assert.equal(a.data.vaultName, 'Vault A');
+  await f.host.command('switch', { name: 'Vault B' });
+  assert.deepEqual((await f.call('getStatus')).binding, a.binding);
+  await f.host.command('access', { name: 'Vault B', access: 'readOnly' });
+  assert.equal((await f.restart()).vaultName, 'Vault B');
+  const { vaults } = await f.config();
+  assert.deepEqual(vaults.map(v => [v.name, v.access]), [['Vault A', 'readWrite'], ['Vault B', 'readOnly']]);
+  await f.host.command('disable');
+  assert.equal((await f.restart()).running, false);
+  await f.host.command('access', { name: 'Vault B', access: 'readOnly' });
+  const only = await f.call('getStatus');
+  assert.equal(only.data.vaultName, 'Vault B');
+  assert.ok(!only.data.capabilities.includes('createNote'));
+  await assert.rejects(f.call('getStatus', { vaultId: a.binding.vaultId }), { code: 'VAULT_NOT_FOUND' });
 });

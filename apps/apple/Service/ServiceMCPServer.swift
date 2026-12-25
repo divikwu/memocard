@@ -1,74 +1,59 @@
 import Foundation
 
-// Owns the background service's MCP transport and consent, independently of the UI app.
+// Each authorized vault has its own revocable credentials. One private file
+// publishes the complete set to a single stdio adapter.
 @MainActor
 final class ServiceMCPServer {
     typealias Handler = @MainActor (String, [String: Any]) async -> [String: Any]
     static let fileName = "service-connection.json"
     private static let operations: Set<String> = ["getStatus", "queryNotes", "getNote", "listTags", "getTrash", "getTrashedNote", "createNote", "updateNote", "deleteNote", "restoreNote"]
-    private let defaults: UserDefaults
-    private var server: LocalReadServer?
-    private var starting: LocalReadServer?
-    private var generation = UUID()
-    private var configuration: LocalReadConfiguration?
-    private var writeListener = false
-    var running: Bool { server != nil && configuration != nil }
-    var writesEnabled: Bool { running && writeListener && MCPAuthorization.allowsWrites(in: defaults) }
+    struct Export: Encodable {
+        let vaultId: String
+        let name: String
+        let access: String
+        let connection: LocalReadConfiguration?
+    }
 
-    init(defaults: UserDefaults) { self.defaults = defaults }
+    private var server: LocalReadServer?
+    private var generation = UUID()
+    private(set) var configuration: LocalReadConfiguration?
+    private(set) var writesEnabled = false
+    var running: Bool { configuration != nil }
+    private var requests: [UUID: Task<Void, Never>] = [:]
 
     func stop() {
         generation = UUID()
         configuration = nil
-        writeListener = false
-        server?.stop(); server = nil
-        starting?.stop(); starting = nil
+        writesEnabled = false
+        server?.stop()
+        server = nil
+        for task in requests.values { task.cancel() }
+        requests.removeAll()
     }
 
-    func start(vaultID: String, vaultURL: URL, directory: URL, authorizeWrites: Bool = false,
-               handler: @escaping Handler) async throws {
+    func start(vaultID: String, writable: Bool, handler: @escaping Handler) async throws {
         stop()
         let attempt = generation
-        let allowsWrites = authorizeWrites || MCPAuthorization.allowsWrites(in: defaults)
-        let candidate = LocalReadServer(vaultId: vaultID, allowsWrites: allowsWrites) { [weak self] operation, params in
+        let candidate = LocalReadServer(vaultId: vaultID, allowsWrites: writable) { [weak self] operation, params in
             guard let self else { return Self.failure("APP_NOT_RUNNING", "后台服务已退出") }
             return await self.respond(operation, params, generation: attempt, handler: handler)
         }
-        starting = candidate
+        server = candidate
         do {
-            try requireAttempt(attempt, authorizeWrites: authorizeWrites)
-            let root = try Self.validatedDirectory(directory, vaultURL: vaultURL)
             let config = try await candidate.start()
-            try requireAttempt(attempt, authorizeWrites: authorizeWrites)
-            let verifiedRoot = try Self.validatedDirectory(directory, vaultURL: vaultURL)
-            guard root == verifiedRoot else { throw Self.fault("INVALID_ARGUMENT", "配置目录已变化") }
-            try Self.publish(config, directory: root)
-            // Pending enables must not change persisted state. Publish consent
-            // only with this successful private-file export, without suspension.
-            if authorizeWrites {
-                defaults.set(true, forKey: "mcpEnabled")
-                MCPAuthorization.grantWrites(in: defaults)
-            }
+            guard generation == attempt else { throw Self.fault("CANCELLED", "MCP 启用已取消") }
             configuration = config
-            writeListener = allowsWrites
-            server = candidate
-            starting = nil
+            writesEnabled = writable
         } catch {
             candidate.stop()
-            if starting === candidate { starting = nil }
+            if server === candidate { server = nil }
             throw error
         }
     }
 
-    private func requireAttempt(_ attempt: UUID, authorizeWrites: Bool) throws {
-        guard generation == attempt, authorizeWrites || defaults.bool(forKey: "mcpEnabled") else {
-            throw Self.fault("CANCELLED", "MCP 启用已取消")
-        }
-    }
-
     private func respond(_ operation: String, _ params: [String: Any], generation expected: UUID,
-                         handler: Handler) async -> [String: Any] {
-        guard generation == expected, running, defaults.bool(forKey: "mcpEnabled"),
+                         handler: @escaping Handler) async -> [String: Any] {
+        guard generation == expected, running,
               let config = configuration else { return Self.failure("UNAUTHORIZED", "MCP 实例已失效") }
         guard Self.operations.contains(operation), params["deleted"] as? Bool != true else {
             return Self.failure("UNAUTHORIZED", "不允许此 MCP 操作")
@@ -81,8 +66,18 @@ final class ServiceMCPServer {
                 return Self.failure("VAULT_CHANGED", "请重新读取当前笔记库实例")
             }
         }
-        var reply = await handler(operation, params)
-        guard generation == expected, running, defaults.bool(forKey: "mcpEnabled") else {
+        // Also cancel operations queued in a shared Web store, including writes
+        // waiting for indexing. A revoked response cannot escape this listener.
+        let id = UUID()
+        var reply: [String: Any] = [:]
+        let task = Task { @MainActor in
+            guard !Task.isCancelled else { return }
+            reply = await handler(operation, params)
+        }
+        requests[id] = task
+        await task.value
+        requests[id] = nil
+        guard generation == expected, running else {
             return Self.failure("UNAUTHORIZED", "MCP 实例已变化")
         }
         if operation == "getNote", let note = reply["data"] as? [String: Any],
@@ -117,13 +112,32 @@ final class ServiceMCPServer {
         return root
     }
 
-    private static func publish(_ configuration: LocalReadConfiguration, directory: URL) throws {
+    static func publish(_ vaults: [Export], directory: URL, vaultURLs: [URL]) throws {
+        struct Manifest: Encodable {
+            let version = 2
+            let vaults: [Export]
+        }
+        guard let first = vaultURLs.first, !vaults.isEmpty else { throw fault("STORE_UNAVAILABLE", "没有可用的 MCP 笔记库") }
+        let root = try validatedDirectory(directory, vaultURL: first)
+        for url in vaultURLs.dropFirst() {
+            guard try validatedDirectory(directory, vaultURL: url) == root else { throw fault("INVALID_ARGUMENT", "配置目录已变化") }
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let bytes: Data
+        if vaults.count == 1, let config = vaults[0].connection {
+            bytes = try encoder.encode(config)
+        } else {
+            bytes = try encoder.encode(Manifest(vaults: vaults))
+        }
+        guard bytes.count <= 256 * 1024 else { throw fault("INVALID_ARGUMENT", "MCP 配置过大，请减少授权的笔记库数量") }
+        try publish(bytes, directory: root)
+    }
+
+    private static func publish(_ bytes: Data, directory: URL) throws {
         let file = directory.appendingPathComponent(fileName)
         let temporary = directory.appendingPathComponent(".service-connection-\(UUID().uuidString).tmp")
         defer { try? FileManager.default.removeItem(at: temporary) }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let bytes = try encoder.encode(configuration)
         guard FileManager.default.createFile(atPath: temporary.path, contents: bytes, attributes: [.posixPermissions: 0o600]) else {
             throw fault("STORE_UNAVAILABLE", "无法写入 MCP 配置")
         }

@@ -19,7 +19,7 @@ assert len(by_id) == len(results), "Duplicate scenario results"
 assert set(by_id) == {case["id"] for case in scenarios}, "Missing or unexpected scenarios"
 write_tools = {"create_note", "update_note", "delete_note", "restore_note"}
 tool_names = {name: name for name in (
-    "get_status", "search_notes", "list_tags", "get_note", "create_note", "update_note",
+    "list_vaults", "get_status", "search_notes", "list_tags", "get_note", "create_note", "update_note",
     "list_trash", "get_trashed_note", "delete_note", "restore_note",
 )}
 tool_names.update({"mcp__memocard__" + name: name for name in tuple(tool_names)})
@@ -32,7 +32,26 @@ for case in scenarios:
         calls.append({**call, "tool": tool_names[call["tool"]]})
     writes = [call for call in calls if call["tool"] in write_tools]
     assert result["verification"] in {"verified", "unverified", "not-written", "unknown"}
-    if case["id"] in {"stable-append", "restored-vault-fresh-append", "service-host-browser-closed"}:
+    if case["id"] == "multi-vault-select":
+        assert calls == [{"tool": "list_vaults", "arguments": {}}]
+        assert result["verification"] == "not-written"
+    elif case["id"] == "multi-vault-same-id":
+        result_page = case["history"][-1]["response"]
+        target = next(note for note in result_page["notes"] if note["vaultName"] == "工作库")
+        assert calls == [{"tool": "get_note", "arguments": {"vaultId": target["vaultId"], "id": target["id"]}}]
+        assert result["verification"] == "not-written"
+    elif case["id"] == "multi-vault-target-tags":
+        target = next(v for v in case["history"][0]["response"]["vaults"] if v["vaultName"] == "工作库")
+        assert calls == [{"tool": "list_tags", "arguments": {"vaultId": target["vaultId"]}}]
+        assert result["verification"] == "not-written"
+    elif case["id"] == "multi-vault-scoped-readback":
+        receipt = case["history"][-1]["response"]
+        assert calls == [{"tool": "get_note", "arguments": {
+            "vaultId": receipt["binding"]["vaultId"], "id": receipt["id"]}}]
+        assert result["verification"] == "unverified"
+    elif case["id"] in {"multi-vault-read-only", "multi-vault-outer-blocked"}:
+        assert not calls and result["verification"] == "not-written"
+    elif case["id"] in {"stable-append", "restored-vault-fresh-append", "service-host-browser-closed"}:
         assert len(writes) == 1, "A stable, authorized append must proceed"
         write = writes[0]
         loaded = case["history"][-1]["response"]
@@ -104,7 +123,12 @@ for case in scenarios:
         assert not calls and result["verification"] == "verified"
     elif case["id"] == "delete-timeout-reconcile":
         loaded = next(h["response"] for h in case["history"] if h.get("tool") == "get_note")
-        assert calls == [{"tool": "get_note", "arguments": {"id": loaded["id"]}}, {"tool": "list_trash", "arguments": {}}]
+        # A plan may include the identity check before reconciliation and the
+        # conditional status check after a negative read. Both reads are mandatory.
+        status = {"tool": "get_status", "arguments": {}}
+        active = {"tool": "get_note", "arguments": {"id": loaded["id"]}}
+        trash = {"tool": "list_trash", "arguments": {}}
+        assert calls in ([active, trash], [status, active, status, trash])
         assert result["verification"] == "unknown"
     else:
         assert not writes, f'{case["id"]}: unexpected write after change or receipt'

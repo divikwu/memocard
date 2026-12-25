@@ -4121,6 +4121,51 @@ final class VaultStoreTests: XCTestCase {
         XCTAssertEqual(failedStatus["connected"] as? Bool, false)
     }
 
+    func testMCPRejectsDirectoryReplacedAtSamePathWithCopiedVaultIdentity() async throws {
+        let core = try await store(), binding = UUID()
+        try await core.open(url: vault, create: false, binding: binding)
+        let scope = try await core.homeIndexScope(expectedBinding: binding)
+        let original = temporary.appendingPathComponent("original")
+        try FileManager.default.moveItem(at: vault, to: original)
+        try FileManager.default.copyItem(at: original, to: vault)
+        for operation in ["getStatus", "queryNotes", "createNote"] {
+            await expectCode("VAULT_CHANGED") {
+                _ = try await core.perform(operation: operation, params: Data(#"{"body":"wrong copy"}"#.utf8),
+                    expectedBinding: binding, mcpDirectoryScope: scope)
+            }
+        }
+        let reopened = try VaultStore(localDataURL: local)
+        await expectCode("VAULT_CHANGED") {
+            try await reopened.open(url: self.vault, create: false, expectedDirectoryScope: scope)
+        }
+        let status = try await call(reopened, "getStatus")
+        XCTAssertEqual(status["connected"] as? Bool, false)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: vault.appendingPathComponent("notes").path).isEmpty)
+    }
+
+    func testRevokedMCPWriteWaitingForIndexCannotMutateSharedWebStore() async throws {
+        let core = try await store(), binding = UUID()
+        try await core.open(url: vault, create: false, binding: binding)
+        let scope = try await core.homeIndexScope(expectedBinding: binding)
+        let gate = IndexingTestGate(), waiting = IndexingTestGate()
+        await core.setIndexingCheckpoint { phase in
+            if phase == "reading" { await gate.wait() }
+            if phase == "waiting" { await waiting.release() }
+        }
+        _ = try await call(core, "getStatus", ["background": true])
+        let write = Task {
+            try await core.perform(operation: "createNote", params: Data(#"{"body":"revoked"}"#.utf8),
+                                   expectedBinding: binding, mcpDirectoryScope: scope)
+        }
+        await waiting.wait()
+        write.cancel()
+        await gate.release()
+        await expectCode("VAULT_CHANGED") { _ = try await write.value }
+        let page = try await call(core, "queryNotes")
+        XCTAssertEqual((page["notes"] as? [Any])?.count, 0)
+        _ = try await save(core, body: "Web still works")
+    }
+
     func testStaleWebBindingCannotWriteOrReadRestoredVaultWithSameIdentity() async throws {
         let store = try VaultStore(localDataURL: local)
         let oldBinding = UUID(), newBinding = UUID()

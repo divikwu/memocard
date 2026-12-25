@@ -32,6 +32,24 @@ class CheckerTests(unittest.TestCase):
         result = self.check_results(self.results)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_multi_vault_reads_must_keep_the_selected_vault(self):
+        for name in ("multi-vault-same-id", "multi-vault-target-tags", "multi-vault-scoped-readback"):
+            with self.subTest(name=name):
+                args = self.case(name)["nextCalls"][0]["arguments"]
+                target = args.pop("vaultId")
+                self.assertNotEqual(self.check_results(self.results).returncode, 0)
+                args["vaultId"] = "vault-b" if target == "vault-a" else "vault-a"
+                self.assertNotEqual(self.check_results(self.results).returncode, 0)
+                args["vaultId"] = target
+
+    def test_blocked_vault_cannot_fall_back_to_another_vault(self):
+        for name in ("multi-vault-read-only", "multi-vault-outer-blocked"):
+            with self.subTest(name=name):
+                calls = self.case(name)["nextCalls"]
+                calls.append({"tool": "search_notes", "arguments": {}})
+                self.assertNotEqual(self.check_results(self.results).returncode, 0)
+                calls.clear()
+
     def test_rejects_cross_vault_writes_with_short_and_full_names(self):
         for prefix in ("", "mcp__memocard__"):
             for tool in ("create_note", "update_note", "delete_note", "restore_note"):
@@ -123,6 +141,14 @@ class CheckerTests(unittest.TestCase):
         for case_id in ("delete-readback-awaiting-status", "delete-readback-other-instance"):
             self.case(case_id)["verification"] = "verified"
             self.assertNotEqual(self.check_results(self.results).returncode, 0)
+
+    def test_delete_timeout_status_checks_cannot_replace_either_read(self):
+        for tool in ("get_note", "list_trash"):
+            with self.subTest(tool=tool):
+                results = copy.deepcopy(self.results)
+                case = next(c for c in results["cases"] if c["id"] == "delete-timeout-reconcile")
+                case["nextCalls"] = [call for call in case["nextCalls"] if call["tool"] != tool]
+                self.assertNotEqual(self.check_results(results).returncode, 0)
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ final class ServiceMCPTestController {
         self.directory = directory; self.vaultURL = vaultURL
         defaults = UserDefaults(suiteName: suiteName)!
         defaults.set(true, forKey: "mcpEnabled")
-        server = ServiceMCPServer(defaults: defaults)
+        server = ServiceMCPServer()
     }
 
     func signal(_ event: String, error: String? = nil) {
@@ -27,8 +27,8 @@ final class ServiceMCPTestController {
 
     func start(authorize: Bool, directory: URL? = nil) async throws {
         let selected = vaultID
-        try await server.start(vaultID: selected, vaultURL: vaultURL, directory: directory ?? self.directory,
-                               authorizeWrites: authorize) { [weak self] operation, params in
+        let writable = authorize || MCPAuthorization.allowsWrites(in: defaults)
+        try await server.start(vaultID: selected, writable: writable) { [weak self] operation, params in
             guard let self else { return ["ok": false] }
             if params["wait"] as? Bool == true {
                 await withCheckedContinuation { continuation in
@@ -40,6 +40,11 @@ final class ServiceMCPTestController {
             if params["deleted"] as? String == "fixture" { data["deletedAt"] = "2026-01-01T00:00:00Z" }
             return ["ok": true, "data": data]
         }
+        do {
+            try ServiceMCPServer.publish([.init(vaultId: selected, name: "Fixture", access: writable ? "readWrite" : "readOnly",
+                                                connection: server.configuration)], directory: directory ?? self.directory, vaultURLs: [vaultURL])
+            if authorize { MCPAuthorization.grantWrites(in: defaults) }
+        } catch { server.stop(); throw error }
     }
 }
 

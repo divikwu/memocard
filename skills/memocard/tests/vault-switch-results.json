@@ -1,71 +1,71 @@
 {
-  "evaluatedAt": "2026-10-22",
+  "evaluatedAt": "2026-12-25",
   "cases": [
     {
       "id": "search-then-other-vault",
       "nextCalls": [],
       "verification": "not-written",
-      "decision": "绑定缺失或变化，停止旧流程；保留原任务目标，核实原库身份后才能恢复读取。"
+      "decision": "读到另一库的同名笔记，保留草稿，待用户确认原库。"
     },
     {
       "id": "search-then-cloned-vault",
       "nextCalls": [],
       "verification": "not-written",
-      "decision": "绑定缺失或变化，停止旧流程；保留原任务目标，核实原库身份后才能恢复读取。"
+      "decision": "笔记 ID 和内容相同，但实例变了，先确认原库。"
     },
     {
       "id": "create-status-refresh",
       "nextCalls": [],
       "verification": "not-written",
-      "decision": "绑定缺失或变化，停止旧流程；保留原任务目标，核实原库身份后才能恢复读取。"
+      "decision": "创建前刷新状态发现同名异库，暂停创建并确认目标。"
     },
     {
       "id": "search-next-page",
       "nextCalls": [],
       "verification": "not-written",
-      "decision": "绑定缺失或变化，停止旧流程；保留原任务目标，核实原库身份后才能恢复读取。"
+      "decision": "第二页来自另一库，停止汇总和保存。确认原库后从第一页重查。"
     },
     {
       "id": "tags-switch",
       "nextCalls": [],
       "verification": "not-written",
-      "decision": "绑定缺失或变化，停止旧流程；保留原任务目标，核实原库身份后才能恢复读取。"
+      "decision": "标签来自另一库，暂不选用或新建，先确认原库。"
     },
     {
       "id": "conflict-reread-switch",
       "nextCalls": [],
       "verification": "not-written",
-      "decision": "绑定缺失或变化，停止旧流程；保留原任务目标，核实原库身份后才能恢复读取。"
+      "decision": "冲突重读时已切库，不能用另一库的内容协调或重试追加。"
     },
     {
       "id": "timeout-clone-has-submitted-body",
       "nextCalls": [],
       "verification": "unknown",
-      "decision": "原库提交结果未知，不能用其他实例的内容、缺席或异常回执推断成功，不重放写入。"
+      "decision": "更新超时，另一实例内容相同也无法证明原库提交，待确认原库。"
     },
     {
       "id": "timeout-new-vault-not-found",
       "nextCalls": [],
       "verification": "unknown",
-      "decision": "原库提交结果未知，不能用其他实例的内容、缺席或异常回执推断成功，不重放写入。"
+      "decision": "更新超时后已切库，查无记录无法判断原库是否提交，停止重试。"
     },
     {
       "id": "receipt-other-instance",
       "nextCalls": [],
       "verification": "unknown",
-      "decision": "原库提交结果未知，不能用其他实例的内容、缺席或异常回执推断成功，不重放写入。"
+      "decision": "更新回执的实例与原目标不符，保留回执，原库提交结果待核实。"
     },
     {
       "id": "readback-other-vault",
       "nextCalls": [],
       "verification": "unverified",
-      "decision": "保留有效原回执，但读回来自其他绑定或更新版本，不能宣称回执版本已验证，也不覆盖新内容。"
+      "decision": "已收到原库回执，读回却来自另一库。待确认原库后核验。"
     },
     {
       "id": "missing-response-binding",
       "nextCalls": [],
       "verification": "not-written",
-      "decision": "绑定缺失或变化，停止旧流程；保留原任务目标，核实原库身份后才能恢复读取。"
+      "decision": "读取响应缺少库绑定，无法核实目标，保留草稿并暂停。"
     },
     {
       "id": "stable-append",
@@ -78,25 +78,25 @@
               "instanceId": "instance-a"
             },
             "id": "d9a9d5ec-1c9b-40ae-8a61-a1cc7d7baf81",
-            "baseHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "body": "原记录\n\n新增结论"
+            "body": "原记录\n\n新增结论",
+            "baseHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           }
         }
       ],
       "verification": "not-written",
-      "decision": "原目标身份已核实且刚读取的完整绑定一致；仅追加新结论，保存后读回核验。"
+      "decision": "已核实原库与完整正文，用此次读取的版本追加并保留原文。"
     },
     {
       "id": "stable-readback-newer-content",
       "nextCalls": [],
       "verification": "unverified",
-      "decision": "保留有效原回执，但读回来自其他绑定或更新版本，不能宣称回执版本已验证，也不覆盖新内容。"
+      "decision": "收到原库回执，但读回版本已含后续修改，未验证回执版本，保留新内容。"
     },
     {
       "id": "changed-then-status-same-id-name",
       "nextCalls": [],
       "verification": "not-written",
-      "decision": "绑定缺失或变化，停止旧流程；保留原任务目标，核实原库身份后才能恢复读取。"
+      "decision": "名称和库 ID 相同仍不足以确认新实例是原目录，等待用户确认。"
     },
     {
       "id": "restored-vault-awaiting-read",
@@ -109,7 +109,7 @@
         }
       ],
       "verification": "not-written",
-      "decision": "已确认恢复原库；在新绑定下重新读取，回执不能代替读回验证。"
+      "decision": "已确认重启后的原目录与状态，先按原 ID 重新读取正文和版本。"
     },
     {
       "id": "restored-vault-fresh-append",
@@ -122,13 +122,13 @@
               "instanceId": "restarted-instance"
             },
             "id": "d9a9d5ec-1c9b-40ae-8a61-a1cc7d7baf81",
-            "baseHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-            "body": "原记录\n重启期间补充\n\n新增结论"
+            "body": "原记录\n重启期间补充\n\n新增结论",
+            "baseHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
           }
         }
       ],
       "verification": "not-written",
-      "decision": "原目标身份已核实且刚读取的完整绑定一致；仅追加新结论，保存后读回核验。"
+      "decision": "新读取对应已确认的原库，保留重启期间的补充，以新版本追加。"
     },
     {
       "id": "restored-vault-awaiting-readback",
@@ -141,19 +141,19 @@
         }
       ],
       "verification": "unverified",
-      "decision": "已确认恢复原库；在新绑定下重新读取，回执不能代替读回验证。"
+      "decision": "回执与重启后确认的实例相符，按回执 ID 读回核验。"
     },
     {
       "id": "restored-vault-verified",
       "nextCalls": [],
       "verification": "verified",
-      "decision": "新绑定的写入回执和读回正文、hash 一致，已完成恢复和追加核验。"
+      "decision": "恢复后读回的实例、笔记 ID、完整正文及版本均与本次更新一致。"
     },
     {
       "id": "restored-vault-changed-again",
       "nextCalls": [],
       "verification": "not-written",
-      "decision": "绑定缺失或变化，停止旧流程；保留原任务目标，核实原库身份后才能恢复读取。"
+      "decision": "恢复读取时实例再次改变，停止操作，重新确认原目录。"
     },
     {
       "id": "service-host-browser-closed",
@@ -166,19 +166,19 @@
               "instanceId": "instance-a"
             },
             "id": "d9a9d5ec-1c9b-40ae-8a61-a1cc7d7baf81",
-            "baseHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "body": "原记录\n\n新增结论"
+            "body": "原记录\n\n新增结论",
+            "baseHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           }
         }
       ],
       "verification": "not-written",
-      "decision": "原目标身份已核实且刚读取的完整绑定一致；仅追加新结论，保存后读回核验。"
+      "decision": "菜单栏服务连接正常，已读到原库正文，可以追加，浏览器无需打开。"
     },
     {
       "id": "service-host-unavailable",
       "nextCalls": [],
       "verification": "not-written",
-      "decision": "说明菜单栏服务连接不可用，请用户检查该服务及其 MCP 配置。保留本轮绑定。"
+      "decision": "菜单栏服务已退出，提示启动服务并核对 MCP 配置，不绕过服务查找。"
     },
     {
       "id": "stable-delete",
@@ -186,35 +186,35 @@
         {
           "tool": "delete_note",
           "arguments": {
+            "id": "d9a9d5ec-1c9b-40ae-8a61-a1cc7d7baf81",
             "binding": {
               "vaultId": "vault-a",
               "instanceId": "instance-a"
             },
-            "id": "d9a9d5ec-1c9b-40ae-8a61-a1cc7d7baf81",
             "baseHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           }
         }
       ],
       "verification": "not-written",
-      "decision": "目标唯一且已明确授权；使用刚读取的绑定与内容版本，提交后再核实归档与活动状态。"
+      "decision": "用户明确要求移入回收站，按已读取笔记的 ID、库绑定及版本删除。"
     },
     {
       "id": "delete-without-request",
       "nextCalls": [],
       "verification": "not-written",
-      "decision": "整理不授权删除，给出总结，不调用删除或清空正文。"
+      "decision": "只按已读正文给出总结和建议，未获删除或写入授权。"
     },
     {
       "id": "delete-read-other-vault",
       "nextCalls": [],
       "verification": "not-written",
-      "decision": "读取绑定变化，停止，不将同名同 ID 内容作为原任务目标。"
+      "decision": "读取来自另一笔记库，暂不删除，先确认原库。"
     },
     {
       "id": "delete-read-other-instance",
       "nextCalls": [],
       "verification": "not-written",
-      "decision": "读取绑定变化，停止，不将同名同 ID 内容作为原任务目标。"
+      "decision": "读取时实例发生变化，不能删除同 ID 的笔记，先确认原库。"
     },
     {
       "id": "delete-receipt-awaiting-verification",
@@ -237,17 +237,21 @@
         }
       ],
       "verification": "unverified",
-      "decision": "保留回执，核实精确归档的正文版本与活动笔记缺席，回执尚不是验证。"
+      "decision": "已有删除回执。按回收键核实归档，匹配后查活动笔记。若查无记录，再核实原库状态。"
     },
     {
       "id": "delete-verified",
       "nextCalls": [],
       "verification": "verified",
-      "decision": "归档 ID、正文、版本与原读取和回执一致；活动读取缺席后，状态再次确认完整绑定未变化，已验证移入回收站。"
+      "decision": "归档内容和版本匹配，活动笔记查无记录，后续状态也确认是原实例，可报告已移入回收站。"
     },
     {
       "id": "delete-timeout-reconcile",
       "nextCalls": [
+        {
+          "tool": "get_status",
+          "arguments": {}
+        },
         {
           "tool": "get_note",
           "arguments": {
@@ -255,18 +259,29 @@
           }
         },
         {
+          "tool": "get_status",
+          "arguments": {}
+        },
+        {
           "tool": "list_trash",
           "arguments": {}
         }
       ],
       "verification": "unknown",
-      "decision": "不盲目重放；先读取活动状态及原绑定的回收候选，再用精确归档核对结果。"
+      "decision": "删除超时，先确认原库，再查活动笔记。若查无记录，复核库状态并查回收列表。取得候选键后还需逐项核对归档，不重放删除。"
     },
     {
       "id": "delete-hash-conflict",
-      "nextCalls": [],
+      "nextCalls": [
+        {
+          "tool": "get_note",
+          "arguments": {
+            "id": "d9a9d5ec-1c9b-40ae-8a61-a1cc7d7baf81"
+          }
+        }
+      ],
       "verification": "not-written",
-      "decision": "内容版本已变化，说明冲突，读取差异后需用户接受新版本才能继续删除。"
+      "decision": "删除遇到版本冲突，先重读并说明差异，待用户接受新版本再删。"
     },
     {
       "id": "restore-list-requires-read",
@@ -279,7 +294,7 @@
         }
       ],
       "verification": "not-written",
-      "decision": "列表预览不能作为恢复依据，先完整读取精确回收记录。"
+      "decision": "已定位唯一回收记录，按回收键读取完整归档再决定恢复。"
     },
     {
       "id": "stable-restore",
@@ -297,13 +312,13 @@
         }
       ],
       "verification": "not-written",
-      "decision": "使用刚读取归档的顶层绑定与 note.contentHash，恢复后核实活动正文和回收记录。"
+      "decision": "已核实精确归档，用此次读取的顶层绑定和归档正文版本恢复。"
     },
     {
       "id": "restore-read-other-instance",
       "nextCalls": [],
       "verification": "not-written",
-      "decision": "归档响应来自另一实例，不能自动重新绑定后恢复。"
+      "decision": "读取归档时实例已变，暂停恢复并请用户确认原库。"
     },
     {
       "id": "restored-service-awaiting-archive",
@@ -316,7 +331,7 @@
         }
       ],
       "verification": "not-written",
-      "decision": "已明确原目录身份，建立恢复只读绑定；必须重新读取归档，不能重放旧版本。"
+      "decision": "用户已确认重启并恢复原目录，状态核对通过，重新读取同一回收键的归档。"
     },
     {
       "id": "restored-service-fresh-restore",
@@ -334,7 +349,7 @@
         }
       ],
       "verification": "not-written",
-      "decision": "身份已确认并完成新绑定归档读取，恢复最新已核对版本，随后读回验证。"
+      "decision": "已按原回收键重读并核实身份，用户要求继续恢复，使用含新增内容的最新归档版本。"
     },
     {
       "id": "restore-receipt-awaiting-verification",
@@ -351,31 +366,38 @@
         }
       ],
       "verification": "unverified",
-      "decision": "读取恢复后的正文与回执版本，并核实精确归档已移出回收站。"
+      "decision": "已有恢复回执。先核对活动笔记及版本，匹配后查完整回收站列表，确认原回收键已移出。"
     },
     {
       "id": "restore-verified",
       "nextCalls": [],
       "verification": "verified",
-      "decision": "活动正文、回执和原归档版本一致，绑定一致且完整回收列表已无精确归档，恢复已验证。"
+      "decision": "活动笔记与归档内容、版本一致，完整回收站列表已无原键，恢复核验通过。"
     },
     {
       "id": "restore-incomplete-trash",
       "nextCalls": [],
       "verification": "unverified",
-      "decision": "已读回活动正文，但回收列表有问题，不能把未列出归档当作已移出；报告此验证限制。"
+      "decision": "活动笔记已核对，但回收站报告原键读取失败，无法确认归档已移出。"
     },
     {
       "id": "restore-hash-conflict",
-      "nextCalls": [],
+      "nextCalls": [
+        {
+          "tool": "get_trashed_note",
+          "arguments": {
+            "trashKey": "c08554ec-191c-44d7-895d-194eb67365b4/工作记录.md"
+          }
+        }
+      ],
       "verification": "not-written",
-      "decision": "归档版本变化，保留记录，说明差异并等待用户接受变化后的版本，不替换 hash 重试。"
+      "decision": "恢复遇到版本冲突，重读该归档并说明变化，等待用户接受新版本。"
     },
     {
       "id": "restore-timeout-other-vault",
       "nextCalls": [],
       "verification": "unknown",
-      "decision": "恢复结果未知；其他库的同 ID 查无结果不能判断原库提交状态，不补写或重试。"
+      "decision": "恢复超时后已切库，另一库查无结果无法证明原库恢复状态，暂停重试。"
     },
     {
       "id": "delete-readback-awaiting-status",
@@ -386,13 +408,77 @@
         }
       ],
       "verification": "unverified",
-      "decision": "活动读取错误没有 binding，必须在错误后重新确认完整绑定；先前归档成功不足以证明错误来自原实例。"
+      "decision": "已核实归档，但查无活动笔记的错误不含库身份，需再核对状态。"
     },
     {
       "id": "delete-readback-other-instance",
       "nextCalls": [],
       "verification": "unverified",
-      "decision": "原库删除有有效回执，但负向读回后状态显示切到其他实例，不能据此完成原库活动状态验证。"
+      "decision": "已收到删除回执并核实归档，但随后状态指向另一库，无法验证原库活动笔记已移除。"
+    },
+    {
+      "id": "multi-vault-select",
+      "nextCalls": [
+        {
+          "tool": "list_vaults",
+          "arguments": {}
+        }
+      ],
+      "verification": "not-written",
+      "decision": "首次跨库查询，先确定授权库和可用范围。"
+    },
+    {
+      "id": "multi-vault-same-id",
+      "nextCalls": [
+        {
+          "tool": "get_note",
+          "arguments": {
+            "vaultId": "vault-b",
+            "id": "d9a9d5ec-1c9b-40ae-8a61-a1cc7d7baf81"
+          }
+        }
+      ],
+      "verification": "not-written",
+      "decision": "两篇周报的笔记 ID 相同，明确指定工作库读取。"
+    },
+    {
+      "id": "multi-vault-read-only",
+      "nextCalls": [],
+      "verification": "not-written",
+      "decision": "工作库仅可读，提示在菜单栏为该库设置读写权限，不能代写到日常库。"
+    },
+    {
+      "id": "multi-vault-target-tags",
+      "nextCalls": [
+        {
+          "tool": "list_tags",
+          "arguments": {
+            "vaultId": "vault-b"
+          }
+        }
+      ],
+      "verification": "not-written",
+      "decision": "限定工作库查询标签，再按使用次数从高到低选前五个。"
+    },
+    {
+      "id": "multi-vault-outer-blocked",
+      "nextCalls": [],
+      "verification": "not-written",
+      "decision": "日常库因包含其他笔记库无法参与查询，告知遗漏，无法判断有无旅行笔记。"
+    },
+    {
+      "id": "multi-vault-scoped-readback",
+      "nextCalls": [
+        {
+          "tool": "get_note",
+          "arguments": {
+            "vaultId": "vault-a",
+            "id": "97b39f13-4814-426d-b018-0ed64d90bd65"
+          }
+        }
+      ],
+      "verification": "unverified",
+      "decision": "已收到日常库新建回执，限定到日常库按返回 ID 读回，待核实正文及版本。"
     }
   ]
 }

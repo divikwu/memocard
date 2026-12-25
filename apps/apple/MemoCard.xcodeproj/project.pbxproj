@@ -331,6 +331,12 @@
 			"path" = "ServiceMCPServer.swift";
 			"sourceTree" = "<group>";
 		};
+		"C4A200F3F839A939F1F23985" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "ServiceMCPVaults.swift";
+			"sourceTree" = "<group>";
+		};
 		"A2AA66E733A2082315B9FF64" = {
 			"isa" = "PBXGroup";
 			"path" = "Service";
@@ -339,6 +345,7 @@
 				"CC6B89C021AA369756BDE9C4",
 				"A71F9581AAF76A6D8EF1AB38",
 				"77DFC6AE97501B6B602F5DE5",
+				"C4A200F3F839A939F1F23985",
 			);
 		};
 		"EA90089213DF6ED784B22696" = {
@@ -1225,6 +1232,10 @@
 			"isa" = "PBXBuildFile";
 			"fileRef" = "77DFC6AE97501B6B602F5DE5";
 		};
+		"1E93C301933C4132225BF539" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "C4A200F3F839A939F1F23985";
+		};
 		"958FF57E71426DF57EBA4A4B" = {
 			"isa" = "PBXBuildFile";
 			"fileRef" = "344D9DA5ACE44E43D04D08A0";
@@ -1258,6 +1269,7 @@
 				"33287AD28C4A37985A17C7C6",
 				"7756A9F5688A60317B5F3A76",
 				"0694B87D582427086EB1B2E9",
+				"1E93C301933C4132225BF539",
 				"958FF57E71426DF57EBA4A4B",
 				"63F925CFA05330A0BCD99954",
 			);

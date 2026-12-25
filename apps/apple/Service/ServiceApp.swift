@@ -116,12 +116,13 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(item("复制访问链接", #selector(copyLink), enabled: true))
         menu.addItem(item("停止 Web", #selector(stopWeb), enabled: host.webRunning))
         menu.addItem(.separator())
-        let mcpStatus = NSMenuItem(title: host.mcpRunning ? (host.mcpWritesEnabled ? "MCP：读写已开启" : "MCP：仅读取") : "MCP：已停止", action: nil, keyEquivalent: "")
+        let summary = host.mcpGrantCount == 0 ? "已停止" : "\(host.mcpOnlineCount) / \(host.mcpGrantCount) 个笔记库已连接"
+        let mcpStatus = NSMenuItem(title: "MCP：\(summary)", action: nil, keyEquivalent: "")
         mcpStatus.isEnabled = false
         menu.addItem(mcpStatus)
-        menu.addItem(item("启用 MCP 读写…", #selector(enableMCP), enabled: !host.mcpWritesEnabled))
+        menu.addItem(mcpPermissions(host))
         menu.addItem(item("复制 MCP 配置路径", #selector(copyMCPPath), enabled: host.mcpRunning))
-        menu.addItem(item("停用 MCP", #selector(disableMCP), enabled: host.mcpEnabled))
+        menu.addItem(item("停用 MCP 并撤销全部授权", #selector(disableMCP), enabled: host.mcpEnabled))
         menu.addItem(.separator())
         let login = item("登录时启动", #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
@@ -131,6 +132,34 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
         menu.addItem(item("退出 MemoCard 服务", #selector(quit), key: "q"))
+    }
+
+    private func mcpPermissions(_ host: ServiceHost) -> NSMenuItem {
+        let entry = NSMenuItem(title: "MCP 笔记库权限", action: nil, keyEquivalent: "")
+        let list = NSMenu()
+        let vaults = host.registeredVaults
+        if vaults.isEmpty { list.addItem(withTitle: "请先打开或创建笔记库", action: nil, keyEquivalent: "") }
+        for vault in vaults {
+            let current = host.mcpAccess(for: vault.id)
+            let offline = current != .off && !host.mcpOnline(vault.id)
+            let duplicate = vaults.contains { $0.name == vault.name && $0.id != vault.id }
+            let name = duplicate ? "\(vault.name) (\(vault.id.prefix(8)))" : vault.name
+            let title = "\(name) · \(current.title)" + (offline ? "（未连接）" : "")
+            let row = list.addItem(withTitle: title, action: nil, keyEquivalent: "")
+            let choices = NSMenu()
+            choices.autoenablesItems = false
+            for access in MCPAccess.allCases {
+                let pick = access != .off && host.mcpDirectory == nil
+                let option = item(access.title + (pick ? "…" : ""), #selector(changeMCPAccess(_:)),
+                                  enabled: current != access || offline)
+                option.state = current == access ? .on : .off
+                option.representedObject = (vault.id, access)
+                choices.addItem(option)
+            }
+            row.submenu = choices
+        }
+        entry.submenu = list
+        return entry
     }
 
     private func item(_ title: String, _ action: Selector, enabled: Bool = true, key: String = "") -> NSMenuItem {
@@ -168,7 +197,13 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openWeb() { run { try await self.host.openWeb() } }
     @objc private func copyLink() { run { try await self.host.copyWebLink() } }
     @objc private func stopWeb() { host.stopWeb(); rebuildMenu() }
-    @objc private func enableMCP() { run { try await self.host.enableMCP() } }
+    @objc private func changeMCPAccess(_ sender: NSMenuItem) {
+        guard let (id, access) = sender.representedObject as? (String, MCPAccess) else { return }
+        run(failureTitle: "无法更新 MCP 权限") {
+            do { try await self.host.setMCPAccess(for: id, to: access) }
+            catch let error as NSError where error.domain == "CANCELLED" { return }
+        }
+    }
     @objc private func copyMCPPath() { host.copyMCPConfigurationPath() }
     @objc private func disableMCP() { host.disableMCP(); rebuildMenu() }
     @objc private func quit() { host.stopWeb(); NSApp.terminate(nil) }
@@ -188,5 +223,15 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         } catch { NSAlert(error: error).runModal() }
         rebuildMenu()
+    }
+}
+
+private extension MCPAccess {
+    var title: String {
+        switch self {
+        case .off: return "关闭"
+        case .readOnly: return "只读"
+        case .readWrite: return "读写"
+        }
     }
 }

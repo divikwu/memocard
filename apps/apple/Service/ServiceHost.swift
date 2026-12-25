@@ -13,13 +13,15 @@ final class ServiceHost {
 
     private let defaults: UserDefaults
     private let localDataURL: URL
-    private let mcpDirectoryPicker: @MainActor () async throws -> URL
-    private var store: VaultStore
-    private var vaultURL: URL?
-    private var vaultID: String?
-    private var vaultGeneration = UUID()
+    private let mcpDirectoryPicker: @MainActor (String, MCPAccess) async throws -> URL
+    private let emptyStore: VaultStore
+    private var webVault: ServiceVaultSession?
+    private var store: VaultStore { webVault?.store ?? emptyStore }
+    private var vaultURL: URL? { webVault?.url }
+    private var vaultID: String? { webVault?.id }
+    private var vaultGeneration: UUID { webVault?.binding ?? webBinding }
+    private var webBinding = UUID()
     private var vaultAttempt = UUID()
-    private var presenter: ServiceVaultPresenter?
     private var webServer: LocalWebServer?
     private var startingWebServer: LocalWebServer?
     private var webStartTask: Task<Void, Error>?
@@ -27,8 +29,8 @@ final class ServiceHost {
     private var selectingVault = false
     private var restoreTask: Task<Void, Never>?
     private var vaultRegistry: VaultRegistry
-    private lazy var mcp = ServiceMCPServer(defaults: defaults)
-    private var mcpDirectory: URL?
+    private let mcp: ServiceMCPVaults
+    private(set) var mcpDirectory: URL?
     private var mcpAttempt = UUID()
     private var mcpSelection = UUID()
     // Tests can suspend a host start without depending on actor or listener timing.
@@ -47,22 +49,34 @@ final class ServiceHost {
     }
 
     init(defaults: UserDefaults = .standard, localDataURL: URL? = nil,
-         mcpDirectoryPicker: (@MainActor () async throws -> URL)? = nil) throws {
+         mcpDirectoryPicker: (@MainActor (String, MCPAccess) async throws -> URL)? = nil) throws {
         self.defaults = defaults
         self.mcpDirectoryPicker = mcpDirectoryPicker ?? Self.pickMCPDirectory
         self.localDataURL = localDataURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("MemoCard", isDirectory: true)
-        store = try VaultStore(localDataURL: self.localDataURL, cardThumbnailCacheURL: Self.cardThumbnailCacheURL)
+        mcp = ServiceMCPVaults(defaults: defaults)
+        emptyStore = try VaultStore(localDataURL: self.localDataURL, cardThumbnailCacheURL: Self.cardThumbnailCacheURL)
         let records = (defaults.data(forKey: "vaultBookmarks").flatMap { try? JSONDecoder().decode([StoredVaultRecord].self, from: $0) }) ?? []
         vaultRegistry = VaultRegistry(records: records, activeID: defaults.string(forKey: "activeVaultID"))
-        let attempt = vaultAttempt
-        restoreTask = Task { [weak self] in await self?.restoreVault(attempt: attempt) }
+        let attempt = vaultAttempt, restore = mcpAttempt
+        restoreTask = Task { [weak self] in
+            guard let self else { return }
+            await self.restoreVault(attempt: attempt)
+            guard self.mcpAttempt == restore else { return }
+            self.mcp.migrateLegacy(attempt == self.vaultAttempt ? self.webVault : nil)
+            await self.restoreMCP()
+        }
     }
 
     var currentVaultName: String { vaultURL?.lastPathComponent ?? "未选择笔记库" }
     var webRunning: Bool { webServer != nil }
     var mcpRunning: Bool { mcp.running }
     var mcpWritesEnabled: Bool { mcp.writesEnabled }
+    var mcpWriteConsent: Bool { mcp.hasWriteConsent }
+    var mcpOnlineCount: Int { mcp.onlineCount }
+    var mcpGrantCount: Int { mcp.grantCount }
+    func mcpAccess(for id: String) -> MCPAccess { mcp.access(for: id) }
+    func mcpOnline(_ id: String) -> Bool { mcp.session(for: id) != nil }
     var mcpEnabled: Bool { defaults.bool(forKey: "mcpEnabled") }
     var registeredVaults: [(id: String, name: String, active: Bool)] { vaultRegistry.listed }
     private var webRestartFile: URL { localDataURL.appendingPathComponent("LocalWeb/restart.json") }
@@ -105,11 +119,7 @@ final class ServiceHost {
         vaultAttempt = UUID()
         stopMCP()
         stopWeb(preservingSessions: true)
-        if let presenter { NSFileCoordinator.removeFilePresenter(presenter) }
-        presenter = nil
-        Task { await store.close() }
-        vaultURL?.stopAccessingSecurityScopedResource()
-        vaultURL = nil
+        webVault = nil
     }
 
     func chooseVault(create: Bool) async throws {
@@ -140,19 +150,13 @@ final class ServiceHost {
             let status = try await status(of: candidate, binding: generation)
             guard attempt == vaultAttempt else { throw fault("CANCELLED", "笔记库恢复已被新的选择取代") }
             guard let id = status["vaultId"] as? String else { throw fault("STORE_UNAVAILABLE", "笔记库身份不可用") }
-            let previous = store
-            store = candidate
+            guard let scope = status["draftScope"] as? String else { throw fault("STORE_UNAVAILABLE", "笔记库目录身份不可用") }
+            webVault = ServiceVaultSession(store: candidate, url: url, id: id, scope: scope, binding: generation, bookmark: updatedBookmark)
             pendingStore = nil
-            vaultGeneration = generation
-            vaultURL = url
-            vaultID = id
+            webBinding = generation
             rememberVault(id: id, name: url.lastPathComponent, bookmark: updatedBookmark)
             restored = nil
-            watch(url)
-            await previous.close()
-            guard attempt == vaultAttempt else { return }
             stateChanged?()
-            await restoreMCP()
         } catch {
             if let pendingStore { await pendingStore.close() }
             restored?.stopAccessingSecurityScopedResource()
@@ -171,7 +175,7 @@ final class ServiceHost {
         guard let root = Bundle.main.resourceURL?.appendingPathComponent("Web", isDirectory: true) else {
             throw fault("STORE_UNAVAILABLE", "应用内的网页资源不可用，请重新安装")
         }
-        let scope = vaultID.map { LocalWebServer.VaultScope(id: $0, binding: vaultGeneration) }
+        let scope = vaultID.map { LocalWebServer.VaultScope(id: $0, binding: webBinding) }
         let candidate = LocalWebServer(resourceRoot: root, authorizationEpoch: webAuthorizationEpoch,
                                        restartFile: webRestartFile, vaultScope: scope, handler: { [weak self] request in
             guard let self else { return Self.failure(Self.fault("APP_NOT_RUNNING", "菜单栏服务已退出")) }
@@ -225,7 +229,7 @@ final class ServiceHost {
         guard let webServer, !selectingVault, let vaultID, UUID(uuidString: vaultID) == linkedVault else {
             throw fault("VAULT_CHANGED", "请在菜单栏切换到链接对应的笔记库，再打开这篇笔记。")
         }
-        return try await webServer.makeLaunchURL(note: (noteID, .init(id: vaultID, binding: vaultGeneration)))
+        return try await webServer.makeLaunchURL(note: (noteID, .init(id: vaultID, binding: webBinding)))
     }
 
     private let webOperations: Set<String> = [
@@ -238,7 +242,7 @@ final class ServiceHost {
         do {
             guard request["version"] as? Int == 1, request["requestId"] as? String != nil,
                   let operation = request["operation"] as? String, webOperations.contains(operation),
-                  let params = request["params"] as? [String: Any],
+                  var params = request["params"] as? [String: Any],
                   let requestEpoch = request["_authorizationEpoch"] as? Int else {
                 throw fault("INVALID_ARGUMENT", "本机 Web 不支持此操作")
             }
@@ -256,12 +260,21 @@ final class ServiceHost {
             }
             if operation == "getEnvironment" {
                 return ["ok": true, "data": [
-                    "platform": "web", "phase": "M1", "storage": "local-web", "mcpEnabled": mcp.running, "mcpWritesEnabled": mcp.writesEnabled,
-                    "webEnabled": true, "vaultBinding": vaultGeneration.uuidString.lowercased(), "capabilities": ["selectVault", "createVault", "listVaults", "activateVault", "pickImage", "openExternal"],
+                    "platform": "web", "phase": "M1", "storage": "local-web", "mcpEnabled": vaultID.map { mcp.session(for: $0) === webVault } ?? false,
+                    "mcpWritesEnabled": vaultID.map { mcp.session(for: $0) === webVault && mcp.access(for: $0) == .readWrite } ?? false,
+                    "webEnabled": true, "vaultBinding": webBinding.uuidString.lowercased(), "capabilities": ["selectVault", "createVault", "listVaults", "activateVault", "pickImage", "openExternal"],
                 ]]
             }
             let selectedStore = store
             let generation = vaultGeneration
+            // An MCP-retained store survives A → B → A. Web callers still
+            // receive a fresh binding on each activation of that directory.
+            if let supplied = params["vaultBinding"] as? String {
+                guard UUID(uuidString: supplied) == webBinding else {
+                    throw fault("UNAUTHORIZED", "笔记库授权已变化，请重新连接")
+                }
+                params["vaultBinding"] = generation.uuidString.lowercased()
+            }
             let data: Any
             if operation == "getPhotoMap" || operation == "getPhotoPlace" || operation == "openPhotoMap" {
                 data = try await photoMap(params, operation: operation, epoch: requestEpoch)
@@ -277,7 +290,7 @@ final class ServiceHost {
                 let encoded = try JSONSerialization.data(withJSONObject: params)
                 data = try JSONSerialization.jsonObject(with: await selectedStore.perform(operation: operation, params: encoded, expectedBinding: vaultURL == nil ? nil : generation))
             }
-            guard selectedStore === store, generation == vaultGeneration else {
+            guard selectedStore === store, generation == vaultGeneration, requestEpoch == webAuthorizationEpoch else {
                 throw fault("UNAUTHORIZED", "笔记库已切换，请重新连接")
             }
             return ["ok": true, "data": data]
@@ -436,48 +449,58 @@ final class ServiceHost {
     }
 
     private func switchVault(to selected: URL, bookmark: Data, create: Bool, reconnect: Bool, expectedVaultID: String? = nil) async throws -> [String: Any] {
+        let attempt = UUID()
+        vaultAttempt = attempt
+        let session = try await openSession(at: selected, bookmark: bookmark, create: create, expectedVaultID: expectedVaultID)
+        guard attempt == vaultAttempt else { throw fault("CANCELLED", "笔记库选择已取消。请重新选择笔记库。") }
+        let nextBinding = UUID()
+        let reconnectURL = try await rotateAuthorization(reconnect: reconnect, vaultID: session.id, binding: nextBinding)
+        guard attempt == vaultAttempt else { throw fault("CANCELLED", "笔记库选择已取消。请重新选择笔记库。") }
+        webVault = session
+        webBinding = nextBinding
+        rememberVault(id: session.id, name: selected.lastPathComponent, bookmark: bookmark)
+        stateChanged?()
+        if let reconnectURL { return ["reconnectUrl": reconnectURL.absoluteString] }
+        return ["vaultId": session.id]
+    }
+
+    // Takes ownership of the caller's security-scoped access, even on failure.
+    private func openSession(at selected: URL, bookmark: Data, create: Bool, expectedVaultID: String?, expectedScope: String? = nil) async throws -> ServiceVaultSession {
+        var transferred = false
+        defer { if !transferred { selected.stopAccessingSecurityScopedResource() } }
+        if !create {
+            let existing = registeredVaults.compactMap { mcp.session(for: $0.id) } + [webVault].compactMap { $0 }
+            if let session = existing.first(where: {
+                (expectedVaultID == nil || $0.id == expectedVaultID) && $0.url.standardizedFileURL == selected.standardizedFileURL
+            }) {
+                try await session.store.validateDirectory(expectedBinding: session.binding,
+                                                          expectedDirectoryScope: expectedScope ?? session.scope)
+                return session
+            }
+        }
         let candidate: VaultStore
         do { candidate = try VaultStore(localDataURL: localDataURL, cardThumbnailCacheURL: Self.cardThumbnailCacheURL) }
         catch {
-            selected.stopAccessingSecurityScopedResource()
             logVaultFailure("initialize local vault data", error)
             throw VaultError(code: "STORE_UNAVAILABLE", message: "无法准备本机笔记库数据。请检查 Mac 的可用空间和本机资料夹权限，然后再切换。")
         }
-        let candidateGeneration = UUID()
-        let attempt = UUID()
-        vaultAttempt = attempt
+        let binding = UUID()
         do {
-            let id = try await openVaultCandidate(candidate, at: selected, create: create, binding: candidateGeneration, expectedVaultID: expectedVaultID)
-            guard attempt == vaultAttempt else { throw fault("CANCELLED", "笔记库选择已取消。请重新选择笔记库。") }
-            let reconnectURL = try await rotateAuthorization(reconnect: reconnect, vaultID: id, binding: candidateGeneration)
-            guard attempt == vaultAttempt else { throw fault("CANCELLED", "笔记库选择已取消。请重新选择笔记库。") }
-            let previousStore = store
-            let previousURL = vaultURL
-            stopMCP()
-            store = candidate
-            vaultGeneration = candidateGeneration
-            vaultURL = selected
-            vaultID = id
-            rememberVault(id: id, name: selected.lastPathComponent, bookmark: bookmark)
-            watch(selected)
-            await previousStore.close()
-            previousURL?.stopAccessingSecurityScopedResource()
-            stateChanged?()
-            await restoreMCP()
-            if let reconnectURL { return ["reconnectUrl": reconnectURL.absoluteString] }
-            return ["vaultId": id]
+            let id = try await openVaultCandidate(candidate, at: selected, create: create, binding: binding, expectedVaultID: expectedVaultID, expectedScope: expectedScope)
+            let scope = try await candidate.homeIndexScope(expectedBinding: binding)
+            transferred = true
+            return ServiceVaultSession(store: candidate, url: selected, id: id, scope: scope, binding: binding, bookmark: bookmark)
         } catch {
             await candidate.close()
-            selected.stopAccessingSecurityScopedResource()
             throw error
         }
     }
 
-    private func openVaultCandidate(_ candidate: VaultStore, at url: URL, create: Bool, binding: UUID, expectedVaultID: String?) async throws -> String {
+    private func openVaultCandidate(_ candidate: VaultStore, at url: URL, create: Bool, binding: UUID, expectedVaultID: String?, expectedScope: String?) async throws -> String {
         let name = "「\(url.lastPathComponent)」"
         let id: String?
         do {
-            try await candidate.open(url: url, create: create, binding: binding, expectedVaultID: expectedVaultID)
+            try await candidate.open(url: url, create: create, binding: binding, expectedVaultID: expectedVaultID, expectedDirectoryScope: expectedScope)
             id = try await status(of: candidate, binding: binding)["vaultId"] as? String
         } catch let error as VaultError {
             let recovery: String
@@ -543,25 +566,49 @@ final class ServiceHost {
         defaults.removeObject(forKey: "vaultBookmark")
     }
 
+    // The URL entry point still requires an explicit directory selection for
+    // the Web vault that was visible when the picker opened.
     func enableMCP() async throws {
         await waitUntilRestored()
-        guard vaultURL != nil else { throw fault("STORE_UNAVAILABLE", "请先选择笔记库") }
-        mcpSelection = UUID()
-        let selection = mcpSelection, selectedGeneration = vaultGeneration
-        let directory = try await mcpDirectoryPicker()
-        guard selection == mcpSelection, selectedGeneration == vaultGeneration else {
-            throw fault("CANCELLED", "笔记库或 MCP 设置已变化，请重新启用")
-        }
-        let bookmark = try authorize(directory)
-        try await startMCP(directory: directory, bookmark: bookmark, authorizeWrites: true)
-        stateChanged?()
+        guard let id = vaultID else { throw fault("STORE_UNAVAILABLE", "请先选择笔记库") }
+        try await setMCPAccess(for: id, to: .readWrite, pickDirectory: true)
     }
 
-    private static func pickMCPDirectory() async throws -> URL {
+    func setMCPAccess(for id: String, to access: MCPAccess, pickDirectory: Bool = false) async throws {
+        await waitUntilRestored()
+        guard let record = vaultRegistry.record(id: id) else { throw fault("NOT_FOUND", "找不到这条笔记库记录。") }
+        mcpSelection = UUID()
+        let selection = mcpSelection, selectedVault = vaultAttempt
+        defer { stateChanged?() }
+        let directory: URL, bookmark: Data?
+        if access == .off || (access == .readOnly && mcp.access(for: id) == .readWrite) {
+            mcpAttempt = UUID()
+            mcp.restrictAccess(for: id, to: access)
+            if mcp.grantCount == 0 { disableMCP(); return }
+        }
+        if pickDirectory || (mcpDirectory == nil && access != .off) {
+            directory = try await mcpDirectoryPicker(record.name, access)
+            guard selection == mcpSelection, selectedVault == vaultAttempt else {
+                throw fault("CANCELLED", "笔记库或 MCP 设置已变化，请重新启用")
+            }
+            bookmark = try authorize(directory)
+        } else {
+            guard let current = mcpDirectory else { return }
+            directory = current
+            bookmark = nil
+        }
+        try await startMCP(directory: directory, bookmark: bookmark, change: access == .off ? nil : (record, access),
+                           selectedVault: pickDirectory ? selectedVault : nil)
+    }
+
+    private static func pickMCPDirectory(name: String, access: MCPAccess) async throws -> URL {
         NSApp.activate(ignoringOtherApps: true)
         return try await withCheckedThrowingContinuation { continuation in
             let panel = NSOpenPanel()
-            panel.title = "选择 MCP 配置目录（笔记库和代码仓库之外）"
+            panel.title = "选择 MCP 配置目录"
+            panel.message = "请选择笔记库、iCloud 和 Git 仓库之外的本机目录。使用此配置的客户端将能" +
+                (access == .readWrite ? "读写" : "读取") + "「\(name)」中的笔记。"
+            panel.prompt = access == .readWrite ? "允许读写" : "允许读取"
             panel.canChooseDirectories = true
             panel.canChooseFiles = false
             panel.canCreateDirectories = true
@@ -574,8 +621,7 @@ final class ServiceHost {
     }
 
     func disableMCP() {
-        defaults.set(false, forKey: "mcpEnabled")
-        MCPAuthorization.revokeWrites(in: defaults)
+        mcp.disable()
         stopMCP()
         stateChanged?()
     }
@@ -595,55 +641,37 @@ final class ServiceHost {
     }
 
     private func restoreMCP() async {
-        guard defaults.bool(forKey: "mcpEnabled"),
+        guard mcpEnabled, mcp.grantCount > 0,
               let bookmark = defaults.data(forKey: "mcpDirectoryBookmark") else { return }
         do {
-            let (directory, _) = try restore(bookmark)
-            try await startMCP(directory: directory)
-        } catch {
-            // A failed restore never grants consent or stops a newer attempt.
-            stateChanged?()
-        }
+            let (directory, renewed) = try restore(bookmark, renewIfStale: true)
+            try await startMCP(directory: directory, bookmark: renewed, change: nil)
+        } catch { stateChanged?() }
     }
 
-    private func startMCP(directory: URL, bookmark: Data? = nil, authorizeWrites: Bool = false) async throws {
-        // Each invocation owns its cleanup, including automatic restores that can
-        // overlap a manual enable while the previous store is closing.
+    private func startMCP(directory: URL, bookmark: Data?, change: (StoredVaultRecord, MCPAccess)?, selectedVault: UUID? = nil) async throws {
         mcpAttempt = UUID()
-        let attempt = mcpAttempt, selectedGeneration = vaultGeneration, selectedStore = store
-        mcp.stop()
-        mcpDirectory?.stopAccessingSecurityScopedResource()
-        mcpDirectory = nil
+        let attempt = mcpAttempt
         do {
-            guard let selectedID = vaultID, let selectedURL = vaultURL else { throw fault("STORE_UNAVAILABLE", "请先选择笔记库") }
+            let root = directory.resolvingSymlinksInPath().standardizedFileURL
+            if let vaultURL { _ = try ServiceMCPServer.validatedDirectory(directory, vaultURL: vaultURL) }
             await mcpStartCheckpoint?()
-            let info = try await status(of: selectedStore, binding: selectedGeneration)
-            guard attempt == mcpAttempt, selectedGeneration == vaultGeneration, selectedStore === store,
-                  info["vaultId"] as? String == selectedID else { throw fault("UNAUTHORIZED", "笔记库已变化") }
-            try await mcp.start(vaultID: selectedID, vaultURL: selectedURL, directory: directory,
-                                authorizeWrites: authorizeWrites) { [weak self] operation, params in
-                guard let self else { return Self.failure(Self.fault("APP_NOT_RUNNING", "后台服务已退出")) }
-                do {
-                    guard selectedGeneration == self.vaultGeneration, selectedStore === self.store,
-                          self.vaultID == selectedID else { throw self.fault("UNAUTHORIZED", "笔记库已切换") }
-                    let encoded = try JSONSerialization.data(withJSONObject: params)
-                    let data = try JSONSerialization.jsonObject(with: await selectedStore.perform(operation: operation, params: encoded, expectedBinding: selectedGeneration))
-                    guard selectedGeneration == self.vaultGeneration, selectedStore === self.store,
-                          self.vaultID == selectedID else { throw self.fault("UNAUTHORIZED", "笔记库已切换") }
-                    return ["ok": true, "data": data]
-                } catch { return Self.failure(error) }
+            let moving = mcpDirectory.map { $0.standardizedFileURL != directory.standardizedFileURL } ?? false
+            try await mcp.configure(in: root, change: change, movingDirectory: moving, open: { record, scope in
+                let (url, renewed) = try self.restore(record.bookmark, renewIfStale: true)
+                return try await self.openSession(at: url, bookmark: renewed, create: false, expectedVaultID: record.id, expectedScope: scope)
+            }, isCurrent: {
+                self.mcpAttempt == attempt && (selectedVault == nil || selectedVault == self.vaultAttempt)
+                    && directory.resolvingSymlinksInPath().standardizedFileURL == root
+            })
+            if let bookmark {
+                mcpDirectory?.stopAccessingSecurityScopedResource()
+                mcpDirectory = directory
+                defaults.set(bookmark, forKey: "mcpDirectoryBookmark")
             }
-            guard attempt == mcpAttempt, selectedGeneration == vaultGeneration, selectedStore === store else {
-                throw fault("UNAUTHORIZED", "MCP 启用期间笔记库已变化")
-            }
-            mcpDirectory = directory
-            if let bookmark { defaults.set(bookmark, forKey: "mcpDirectoryBookmark") }
             stateChanged?()
         } catch {
-            if attempt == mcpAttempt {
-                mcp.stop()
-            }
-            directory.stopAccessingSecurityScopedResource()
+            if bookmark != nil { directory.stopAccessingSecurityScopedResource() }
             throw error
         }
     }
@@ -685,24 +713,11 @@ final class ServiceHost {
         return try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
     }
 
-    private func watch(_ url: URL) {
-        if let presenter { NSFileCoordinator.removeFilePresenter(presenter) }
-        let next = ServiceVaultPresenter(url: url) { [weak self] in
-            Task { @MainActor in
-                guard let self else { return }
-                await self.store.invalidateSnapshot()
-                self.stateChanged?()
-            }
-        }
-        presenter = next
-        NSFileCoordinator.addFilePresenter(next)
-    }
-
     private func fault(_ code: String, _ message: String) -> NSError { Self.fault(code, message) }
     nonisolated private static func fault(_ code: String, _ message: String) -> NSError {
         NSError(domain: code, code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }
-    nonisolated private static func failure(_ error: Error) -> [String: Any] {
+    nonisolated static func failure(_ error: Error) -> [String: Any] {
         if let value = error as? VaultError {
             return ["ok": false, "error": ["code": value.code, "message": value.message, "retryable": value.retryable]]
         }

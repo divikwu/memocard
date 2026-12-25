@@ -45,7 +45,7 @@ final class ServiceHostController {
             defaults.synchronize()
             try Data().write(to: root.appendingPathComponent("seeded"))
         }
-        host = try ServiceHost(defaults: defaults, localDataURL: local, mcpDirectoryPicker: { [unowned self] in
+        host = try ServiceHost(defaults: defaults, localDataURL: local, mcpDirectoryPicker: { [unowned self] _, _ in
             if self.holdPicker {
                 return try await withCheckedThrowingContinuation { continuation in
                     self.picker = continuation
@@ -66,7 +66,7 @@ final class ServiceHostController {
     func signal(_ event: String, requestID: String? = nil, error: Error? = nil, data: [String: Any]? = nil) {
         var result: [String: Any] = ["event": event, "pid": ProcessInfo.processInfo.processIdentifier,
             "running": host.mcpRunning, "writes": host.mcpWritesEnabled, "enabled": host.mcpEnabled,
-            "consent": MCPAuthorization.allowsWrites(in: defaults), "vaultName": host.currentVaultName]
+            "consent": host.mcpWriteConsent, "vaultName": host.currentVaultName]
         if let requestID { result["requestID"] = requestID }
         if let error {
             result["error"] = (error as? VaultError)?.code ?? (error as NSError).domain
@@ -80,7 +80,16 @@ final class ServiceHostController {
         var data: [String: Any]?
         do {
             switch command["action"] {
+            case "legacy-write":
+                host.shutdown()
+                defaults.removeObject(forKey: "mcpVaultGrantsV1")
+                defaults.set(true, forKey: "mcpEnabled")
+                MCPAuthorization.grantWrites(in: defaults)
             case "enable": try await host.enableMCP()
+            case "access":
+                guard let vault = host.registeredVaults.first(where: { $0.name == command["name"] }),
+                      let access = command["access"].flatMap(MCPAccess.init(rawValue:)) else { throw NSError(domain: "BAD_FIXTURE", code: 1) }
+                try await host.setMCPAccess(for: vault.id, to: access)
             case "switch":
                 guard let vault = host.registeredVaults.first(where: { $0.name == command["name"] }) else { throw NSError(domain: "BAD_FIXTURE", code: 1) }
                 try await host.chooseRegisteredVault(id: vault.id)
@@ -102,6 +111,7 @@ final class ServiceHostController {
                 let pending = picker; picker = nil; holdPicker = false
                 if command["result"] == "cancel" { pending?.resume(throwing: NSError(domain: "CANCELLED", code: 1)) }
                 else { pending?.resume(returning: directory) }
+            case "retry-mcp": await host.regressionRestoreMCP()
             case "hold-start":
                 host.mcpStartCheckpoint = { [unowned self] in
                     self.host.mcpStartCheckpoint = nil

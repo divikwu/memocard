@@ -6,7 +6,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { fixture, reply, status, coverage, note, sharedFixture } from './fixture.ts';
 
-test('official SDK stdio client discovers six read tools and four write tools against mocked TCP host', async t => {
+test('official SDK stdio client discovers seven read tools and four write tools against mocked TCP host', async t => {
   let includeDeleted = false;
   let returnError = false;
   const f = await fixture(t, (request, socket) => {
@@ -37,7 +37,7 @@ test('official SDK stdio client discovers six read tools and four write tools ag
   t.after(() => client.close());
   await client.connect(transport);
   const tools = await client.listTools();
-  assert.deepEqual(tools.tools.map(tool => tool.name).sort(), ['create_note', 'delete_note', 'get_note', 'get_status', 'get_trashed_note', 'list_tags', 'list_trash', 'restore_note', 'search_notes', 'update_note']);
+  assert.deepEqual(tools.tools.map(tool => tool.name).sort(), ['create_note', 'delete_note', 'get_note', 'get_status', 'get_trashed_note', 'list_tags', 'list_trash', 'list_vaults', 'restore_note', 'search_notes', 'update_note']);
   for (const tool of tools.tools) {
     assert.equal(tool.annotations?.readOnlyHint, !['create_note', 'update_note', 'delete_note', 'restore_note'].includes(tool.name));
     assert.equal(tool.annotations?.destructiveHint, ['update_note', 'delete_note'].includes(tool.name));
