@@ -21,6 +21,20 @@ final class LocalWebServerTests: XCTestCase {
         XCTAssertEqual(restored, registry.records)
     }
 
+    func testRemoveOnlyInactiveVaultRecordByID() {
+        let records = ["a", "b", "c"].map { StoredVaultRecord(id: $0, name: "Same", bookmark: Data($0.utf8)) }
+        var registry = VaultRegistry(records: records, activeID: "a")
+        XCTAssertFalse(registry.removeInactive(id: "a"))
+        XCTAssertFalse(registry.removeInactive(id: "missing"))
+        XCTAssertTrue(registry.removeInactive(id: "b"))
+        XCTAssertEqual(registry.records, [records[0], records[2]])
+        XCTAssertEqual(registry.activeID, "a")
+        XCTAssertFalse(registry.activate(id: "b"))
+        registry.remember(records[1])
+        XCTAssertEqual(registry.listed.map(\.id), ["a", "c", "b"])
+        XCTAssertTrue(registry.removeInactive(id: "a"))
+    }
+
     func testLoginItemStatusMapsToTheExpectedUserAction() {
         XCTAssertEqual(loginItemDecision(for: .enabled), .unregister)
         XCTAssertEqual(loginItemDecision(for: .notRegistered), .register)

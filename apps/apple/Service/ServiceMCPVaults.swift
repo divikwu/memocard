@@ -71,6 +71,9 @@ final class ServiceMCPVaults {
     var writesEnabled: Bool { connections.values.contains { $0.server.writesEnabled } }
     var onlineCount: Int { connections.count }
     var grantCount: Int { grants.count }
+    var grantedRecords: [StoredVaultRecord] {
+        grants.map { StoredVaultRecord(id: $0.id, name: $0.name, bookmark: $0.bookmark) }
+    }
     var hasWriteConsent: Bool { grants.contains { $0.access == .readWrite } }
 
     init(defaults: UserDefaults) {

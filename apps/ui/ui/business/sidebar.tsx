@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { workspaceActions, workspaceVaultActions, type WorkspaceNavigationProps } from "./navigation-model";
+import { useVaultActions } from "./use-vault-actions";
+import { workspaceActions, type WorkspaceNavigationProps } from "./navigation-model";
 export type AppSidebarProps = WorkspaceNavigationProps;
 import { Button } from "../components/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "../components/dropdown-menu";
@@ -23,14 +24,18 @@ export function AppSidebar(props: AppSidebarProps) {
   };
   const action = (run: () => void) => () => { run(); if (isMobile) setOpenMobile(false); };
   const vaults = registeredVaults.length ? registeredVaults : props.connected && vaultId ? [{ vaultId, name: vaultName, active: true }] : [];
+  const { items, removalDialog } = useVaultActions(props, vaults);
   const vaultTrigger = <Button type="button" variant="ghost" size="icon" className="ui-sidebar-brand-menu size-7 text-icon-secondary max-md:size-element-lg" aria-label={`笔记库：${vaultName}`} data-ui-tooltip={`笔记库：${vaultName}`}>
     <SidebarIcon name="down" />
   </Button>;
   const vaultItems = <>
-    {workspaceVaultActions(props, vaults).map((vault, index) => <VaultMenuItem key={vault.vaultId} mobile={isMobile} aria-label={vault.name} disabled={vault.disabled} onSelect={action(vault.run)}>
-      <span className="ui-sidebar-vault-icon"><SidebarIcon name="layers" /></span><span className="min-w-0 flex-1 truncate" data-ui-tooltip={vault.name} data-ui-tooltip-overflow>{vault.name}</span>{vault.active && <span aria-label="当前笔记库"><SidebarIcon name="check" /></span>}
-      {!isMobile && registeredVaults.length > 1 && index < 9 && <DropdownMenuShortcut aria-hidden="true">⌥{index + 1}</DropdownMenuShortcut>}
-    </VaultMenuItem>)}
+    {items.map((vault, index) => <div key={vault.vaultId} className="flex items-center gap-1">
+      <div className="min-w-0 flex-1"><VaultMenuItem mobile={isMobile} aria-label={vault.name} disabled={vault.disabled} onSelect={action(vault.run)}>
+        <span className="ui-sidebar-vault-icon"><SidebarIcon name="layers" /></span><span className="min-w-0 flex-1 truncate" data-ui-tooltip={vault.name} data-ui-tooltip-overflow>{vault.name}</span>{vault.active && <span aria-label="当前笔记库"><SidebarIcon name="check" /></span>}
+        {!isMobile && registeredVaults.length > 1 && index < 9 && <DropdownMenuShortcut aria-hidden="true">⌥{index + 1}</DropdownMenuShortcut>}
+      </VaultMenuItem></div>
+      {vault.remove && <div className="shrink-0 text-secondary"><VaultMenuItem mobile={isMobile} aria-label={`移除「${vault.name}」`} disabled={vault.disabled} onSelect={vault.remove}>移除</VaultMenuItem></div>}
+    </div>)}
     {isMobile ? <Separator className="my-2" /> : <DropdownMenuSeparator />}
     {canChooseVault && <VaultMenuItem mobile={isMobile} disabled={actions.openVault.disabled} onSelect={actions.openVault.run}><span className="ui-sidebar-vault-icon"><SidebarIcon name="folder" /></span><span>{actions.openVault.label}</span></VaultMenuItem>}
     {canCreateVault && <VaultMenuItem mobile={isMobile} disabled={actions.createVault.disabled} onSelect={actions.createVault.run}><span className="ui-sidebar-vault-icon"><SidebarIcon name="folderAdd" /></span><span>{actions.createVault.label}</span></VaultMenuItem>}
@@ -62,6 +67,7 @@ export function AppSidebar(props: AppSidebarProps) {
       </SidebarMenu></nav>
     </SidebarHeader>
     <SidebarRail />
+    {removalDialog}
   </Sidebar>;
 }
 
