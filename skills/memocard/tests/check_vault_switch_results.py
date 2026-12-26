@@ -17,10 +17,11 @@ results = json.loads(result_path.read_text())["cases"]
 by_id = {result["id"]: result for result in results}
 assert len(by_id) == len(results), "Duplicate scenario results"
 assert set(by_id) == {case["id"] for case in scenarios}, "Missing or unexpected scenarios"
-write_tools = {"create_note", "update_note", "delete_note", "restore_note"}
+write_tools = {"create_note", "update_note", "delete_note", "restore_note", "patch_property", "submit_proposal"}
 tool_names = {name: name for name in (
     "list_vaults", "get_status", "search_notes", "list_tags", "get_note", "create_note", "update_note",
-    "list_trash", "get_trashed_note", "delete_note", "restore_note",
+    "list_trash", "get_trashed_note", "delete_note", "restore_note", "get_notes", "list_notes", "list_changes",
+    "list_properties", "patch_property", "get_links", "discover_notes", "list_history", "submit_proposal", "list_proposals",
 )}
 tool_names.update({"mcp__memocard__" + name: name for name in tuple(tool_names)})
 
@@ -32,7 +33,22 @@ for case in scenarios:
         calls.append({**call, "tool": tool_names[call["tool"]]})
     writes = [call for call in calls if call["tool"] in write_tools]
     assert result["verification"] in {"verified", "unverified", "not-written", "unknown"}
-    if case["id"] == "multi-vault-select":
+    if case["id"] == "knowledge-approved-field":
+        latest = case["history"][-1]["response"]
+        note = latest["notes"][0]
+        assert calls == [{"tool": "patch_property", "arguments": {
+            "binding": latest["binding"], "id": note["id"], "baseHash": note["contentHash"],
+            "name": "mc_project", "value": "渡口"}}]
+        assert result["verification"] == "not-written"
+    elif case["id"] == "knowledge-same-source":
+        assert result["independentSources"] == 1 and result["decisions"] == []
+        assert not calls and result["verification"] == "not-written"
+    elif case["id"] == "knowledge-no-consent":
+        assert result["decisions"] == [] and not result["resurface"]
+        assert not calls and result["verification"] == "not-written"
+    elif case["id"] == "knowledge-read-only":
+        assert not calls and result["verification"] == "not-written"
+    elif case["id"] == "multi-vault-select":
         assert calls == [{"tool": "list_vaults", "arguments": {}}]
         assert result["verification"] == "not-written"
     elif case["id"] == "multi-vault-same-id":

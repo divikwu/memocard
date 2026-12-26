@@ -250,7 +250,7 @@ final class ServiceHost {
 
     private let webOperations: Set<String> = [
         "getPhotoMap", "getPhotoPlace", "openPhotoMap",
-        "getEnvironment", "getStatus", "selectVault", "listVaults", "activateVault", "removeVaultRecord", "queryNotes", "getNote", "listTags", "listFolders",
+        "getEnvironment", "getStatus", "selectVault", "listVaults", "activateVault", "removeVaultRecord", "listProposals", "reviewProposal", "listHistory", "getRevision", "restoreRevision", "listNotes", "queryNotes", "getNote", "listTags", "listFolders",
         "resolveLink", "getPhotoInfo", "getDrafts", "saveDraft", "dismissDraftReminder", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "saveNote", "getNotePins", "setNotePinned", "getTagPreferences", "setTagPreferences", "getNoteProperties", "updateNoteProperty", "setNoteCreatedAt", "getPropertyLabels", "renamePropertyLabel", "getPropertyLayout", "setPropertyLayout", "getPropertyIcons", "setPropertyIcon", "importAttachment",
     ]
 
@@ -281,7 +281,7 @@ final class ServiceHost {
             if operation == "getEnvironment" {
                 return ["ok": true, "data": [
                     "platform": "web", "phase": "M1", "storage": "local-web", "mcpEnabled": vaultID.map { mcp.session(for: $0) === webVault } ?? false,
-                    "mcpWritesEnabled": vaultID.map { mcp.session(for: $0) === webVault && mcp.access(for: $0) == .readWrite } ?? false,
+                    "mcpWritesEnabled": vaultID.map { mcp.session(for: $0) === webVault && mcp.writesEnabled(for: $0) } ?? false,
                     "webEnabled": true, "vaultBinding": webBinding.uuidString.lowercased(), "capabilities": ["selectVault", "createVault", "listVaults", "activateVault", "removeVaultRecord", "pickImage", "openExternal"],
                 ]]
             }
@@ -592,6 +592,21 @@ final class ServiceHost {
         await waitUntilRestored()
         guard let id = vaultID else { throw fault("STORE_UNAVAILABLE", "请先选择笔记库") }
         try await setMCPAccess(for: id, to: .readWrite, pickDirectory: true)
+    }
+
+    func mcpRules(for id: String) -> String { mcp.rules(for: id) }
+
+    func setMCPRules(for id: String, rules: String) async throws {
+        await waitUntilRestored()
+        guard mcpVaults.contains(where: { $0.id == id }) else { throw fault("NOT_FOUND", "找不到这条笔记库记录。") }
+        try mcp.replaceRules(for: id, with: rules)
+        mcpSelection = UUID()
+        mcpAttempt = UUID()
+        defer { stateChanged?() }
+        guard mcp.access(for: id) != .off else { return }
+        guard let directory = mcpDirectory else { throw fault("VAULT_UNAVAILABLE", "范围已保存，MCP 尚未连接。") }
+        try await startMCP(directory: directory, bookmark: nil, change: nil)
+        guard mcpOnline(id) else { throw fault("VAULT_UNAVAILABLE", "规则已保存，笔记库尚未连接。") }
     }
 
     func setMCPAccess(for id: String, to access: MCPAccess, pickDirectory: Bool = false) async throws {

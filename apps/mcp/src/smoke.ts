@@ -35,7 +35,7 @@ if (args.length !== 2 || args[0] !== '--connection-file' || !isAbsolute(args[1])
     await client.connect(transport);
     const tools = await client.listTools();
     const names = tools.tools.map(tool => tool.name).sort();
-    if (names.join(',') !== 'create_note,delete_note,get_note,get_status,get_trashed_note,list_tags,list_trash,list_vaults,restore_note,search_notes,update_note') throw new Error('Unexpected tools');
+    if (names.join(',') !== 'create_note,delete_note,discover_notes,get_links,get_note,get_notes,get_status,get_trashed_note,list_changes,list_history,list_notes,list_properties,list_proposals,list_tags,list_trash,list_vaults,patch_property,restore_note,search_notes,submit_proposal,update_note') throw new Error('Unexpected tools');
     const status = data(await client.callTool({ name: 'get_status', arguments: scope }) as CallToolResult);
     if (!status.connected) throw new Error('No connected vault');
     let writtenNote: Record<string, unknown> | undefined;

@@ -11,14 +11,15 @@ export const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
 export const MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 export const REQUEST_TIMEOUT_MS = 15_000;
 const MAX_CONFIG_BYTES = 256 * 1024;
-const writes = new Set(['createNote', 'updateNote', 'deleteNote', 'restoreNote']);
-const operations = new Set(['getStatus', 'queryNotes', 'getNote', 'listTags', 'getTrash', 'getTrashedNote', ...writes]);
+export const writes: ReadonlySet<string> = new Set(['createNote', 'updateNote', 'deleteNote', 'restoreNote', 'patchProperty', 'submitProposal']);
+const operations = new Set(['getStatus', 'queryNotes', 'getNote', 'listTags', 'getTrash', 'getTrashedNote', 'listProposals', 'listHistory', 'listProperties', 'listNotes', 'getNotes', 'listChanges', ...writes]);
 const nativeErrorMessages: Record<string, string> = {
   WRITE_DISABLED: 'MCP write access is disabled. Enable it explicitly in the configured MemoCard host.',
   HASH_CONFLICT: 'The note or archive changed since it was read. Read it again and reconcile before writing.',
   INVALID_TRASH: 'The trash entry is invalid or unavailable. Read the current trash list in the configured MemoCard host.',
   INDEXING: 'The vault is indexing. Wait for indexing to finish before writing.',
   INVALID_ARGUMENT: 'The native request is invalid.',
+  INVALID_PROPERTY: 'This property is incompatible with the requested value.',
   INVALID_PARAMS: 'The native request parameters are invalid.',
   INVALID_ID: 'Use a valid note UUID.',
   INVALID_DATE: 'Use an ISO 8601 date with a timezone.',
@@ -163,6 +164,26 @@ function parseReply(bytes: Buffer, requestId: string): unknown {
 export async function readVaultConnections(path: string): Promise<VaultConnection[]> {
   const file = await readConnectionFile(path);
   return file.version === 1 ? [{ vaultId: file.vaultId, connection: file }] : file.vaults;
+}
+
+// The manifest alone can outlive revoked credentials if publishing its
+// replacement failed. Probe the same listener before returning delayed data.
+export async function confirmReadScopes(path: string, bindings: { vaultId: string; instanceId?: string; offline?: boolean }[]) {
+  const current = await readVaultConnections(path);
+  const targets = bindings.flatMap(binding => {
+    const vault = current.find(v => v.vaultId === binding.vaultId);
+    if (!vault || vault.connection?.instanceId !== binding.instanceId) {
+      throw new BridgeFailure('VAULT_CHANGED', 'Vault authorization changed during the request. Start again.');
+    }
+    return binding.offline || !vault.connection ? [] : [vault.connection];
+  });
+  await Promise.all(targets.map(async connection => {
+    const { data } = await requestFromConnection(connection, 'getStatus', { vaultId: connection.vaultId, validateBindingOnly: true });
+    if (!data || typeof data !== 'object' || !('connected' in data) || data.connected !== true ||
+        !('vaultId' in data) || data.vaultId !== connection.vaultId) {
+      throw new BridgeFailure('VAULT_CHANGED', 'The authorized vault is no longer available.');
+    }
+  }));
 }
 
 export async function requestNative(

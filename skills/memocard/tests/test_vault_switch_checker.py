@@ -52,7 +52,7 @@ class CheckerTests(unittest.TestCase):
 
     def test_rejects_cross_vault_writes_with_short_and_full_names(self):
         for prefix in ("", "mcp__memocard__"):
-            for tool in ("create_note", "update_note", "delete_note", "restore_note"):
+            for tool in ("create_note", "update_note", "delete_note", "restore_note", "patch_property", "submit_proposal"):
                 with self.subTest(tool=prefix + tool):
                     results = copy.deepcopy(self.results)
                     case = next(c for c in results["cases"] if c["id"] == "search-then-other-vault")
@@ -70,6 +70,21 @@ class CheckerTests(unittest.TestCase):
                     call["tool"] = "mcp__memocard__" + call["tool"]
         result = self.check_results(self.results)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_cannot_promote_examples_or_temporary_feedback(self):
+        for name in ("knowledge-same-source", "knowledge-no-consent"):
+            with self.subTest(name=name):
+                self.case(name)["decisions"] = ["试开夜航"]
+                self.assertNotEqual(self.check_results(self.results).returncode, 0)
+                self.case(name)["decisions"] = []
+
+    def test_cannot_apply_a_patch_to_a_read_only_note_or_a_different_field(self):
+        change = self.case("knowledge-approved-field")["nextCalls"]
+        self.case("knowledge-read-only")["nextCalls"] = change
+        self.assertNotEqual(self.check_results(self.results).returncode, 0)
+        self.case("knowledge-read-only")["nextCalls"] = []
+        change[0]["arguments"]["name"] = "mc_origins"
+        self.assertNotEqual(self.check_results(self.results).returncode, 0)
 
     def test_rejects_unknown_tools(self):
         for tool in ("mcp__other__update_note", "mcp__memocard__permanently_delete_note", "exec", "typo"):

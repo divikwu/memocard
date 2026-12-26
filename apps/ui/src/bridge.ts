@@ -12,7 +12,7 @@ type Transport = (request: BridgeRequest, signal?: AbortSignal) => Promise<unkno
 // the queue waiting for the actual reply.
 const untimedOperations = new Set([
   "selectVault", "reauthorizeVault", "pickImage",
-  "saveDraft", "saveNote", "updateNoteProperty", "setNoteCreatedAt", "renamePropertyLabel",
+  "reviewProposal", "restoreRevision", "saveDraft", "saveNote", "updateNoteProperty", "setNoteCreatedAt", "renamePropertyLabel",
   "setPropertyLayout", "setPropertyIcon", "deleteNote", "restoreNote", "permanentlyDeleteNote",
 ]);
 

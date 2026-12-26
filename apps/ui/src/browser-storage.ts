@@ -1,3 +1,4 @@
+import type { Version } from './browser-history';
 import type { BrowserDirectoryHandle, FileIdentity } from "./browser-files";
 import { createId } from "./uuid";
 import type { Draft } from "./bridge";
@@ -6,6 +7,9 @@ export type BrowserDraft = Draft & { updatedAt: string; draftKey: string };
 export type StoredSelection = { directoryId: string; vaultId: string; handle: BrowserDirectoryHandle };
 export type RenameJournal = { changes: { path: string; before: string | null; after: string | null; exactName?: boolean }[]; identities: FileIdentity[] };
 export type BrowserVaultStorage = {
+  versions(scope: string): Promise<Version[]>;
+  original(scope: string, version: string): Promise<string | undefined>;
+  saveVersion(scope: string, entries: Version[], before: string, prune: string[]): Promise<void>;
   renameJournal(scope: string): Promise<RenameJournal | undefined>;
   saveRenameJournal(scope: string, journal: RenameJournal | undefined, retainBackup?: boolean): Promise<void>;
   identities(scope: string): Promise<FileIdentity[]>;
@@ -49,10 +53,11 @@ export class IndexedDBVaultStorage implements BrowserVaultStorage {
     });
   }
 
-  private async write(entries: [string, unknown][]): Promise<void> {
+  private async write(entries: [string, unknown][], remove: string[] = []): Promise<void> {
     const db = await this.db();
     return new Promise((resolve, reject) => {
       const transaction = db.transaction("state", "readwrite");
+      for (const key of remove) transaction.objectStore("state").delete(key);
       for (const [key, value] of entries) transaction.objectStore("state").put(value, key);
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => reject(transaction.error);
@@ -63,6 +68,13 @@ export class IndexedDBVaultStorage implements BrowserVaultStorage {
   renameJournal(scope: string): Promise<RenameJournal | undefined> { return this.read(`rename:${scope}`); }
   saveRenameJournal(scope: string, journal: RenameJournal | undefined, retainBackup = true): Promise<void> {
     return this.write([...(journal && retainBackup ? [[`rename-backup:${scope}:${createId()}`, journal] as [string, unknown]] : []), [`rename:${scope}`, journal]]);
+  }
+
+  async versions(scope: string): Promise<Version[]> { return await this.read('versions-v1:' + scope) ?? []; }
+  original(scope: string, version: string): Promise<string | undefined> { return this.read('original:' + scope + ':' + version); }
+  saveVersion(scope: string, entries: Version[], before: string, prune: string[]): Promise<void> {
+    const prefix = 'original:' + scope + ':';
+    return this.write([['versions-v1:' + scope, entries], [prefix + entries[0]!.version, before]], prune.map(version => prefix + version));
   }
 
   async identities(scope: string): Promise<FileIdentity[]> { return await this.read(`identities:${scope}`) ?? []; }
@@ -86,7 +98,7 @@ export class IndexedDBVaultStorage implements BrowserVaultStorage {
   async drafts(scope: string): Promise<BrowserDraft[]> {
     const db = await this.db();
     return new Promise((resolve, reject) => {
-      const request = db.transaction("state").objectStore("state").getAll();
+      const request = db.transaction("state").objectStore("state").getAll(IDBKeyRange.bound("draft:", "draft;"));
       request.onsuccess = () => resolve((request.result as unknown[]).filter((value): value is DraftRecord => !!value && typeof value === "object" && "scope" in value && value.scope === scope && "draft" in value).map((value) => value.draft));
       request.onerror = () => reject(request.error);
     });

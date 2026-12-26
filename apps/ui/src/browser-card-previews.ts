@@ -1,5 +1,6 @@
 import type { CardPreviewProperties, NoteProperty } from '@memocard/contracts';
 import type { BrowserDirectoryHandle, ParsedBrowserNote } from './browser-files';
+import { BrowserVaultError } from './browser-file-io';
 import { readProperties } from './note-properties';
 import { convertedProperty, groupProperties, inheritedProperties, parsePropertyDefinitions, propertyDefinitionPath } from './property-definitions';
 import { renameSource } from './browser-transaction-files';
@@ -14,6 +15,15 @@ export function cachedProperties(item:ParsedBrowserNote) {
   const data = readProperties(item.header ?? item.source ?? `---\n${item.frontmatter.toString()}---\n`,item.note.contentHash);
   parsedProperties.set(item,data);
   return data;
+}
+
+// For read projections and defaults only. Mutations still use the strict parser.
+export function readableProperties(item: ParsedBrowserNote) {
+  try { return cachedProperties(item); }
+  catch (error) {
+    if (error instanceof BrowserVaultError && error.code === 'INVALID_PROPERTY') return undefined;
+    throw error;
+  }
 }
 
 export async function cardPreviewProperties(root:BrowserDirectoryHandle, compatible:boolean, all:ParsedBrowserNote[], active:()=>Promise<unknown>) {

@@ -140,6 +140,10 @@
 | `apps/ui/ui/native/IOSAppChrome.tsx` | iOS原生表面producer | 保留chrome/sidebar/vault/draft/tag与原生动作；解析当前主题palette/radius | native / palette / runtime | `apps/ui/ui/native/IOSAppChrome.test.tsx`；`apps/ui/src/ios-native.test.tsx` | React投影回归不代替SwiftUI/WKWebView真机验收 |
 | `apps/ui/ui/preview-mode.tsx` | 当前产品与Storybook共享外观上下文 | 模式、字体加载结果、重试及CSS偏好输出 | theme / font / radius | `apps/ui/ui/web/WebAppearance.test.tsx` | 生产偏好与示例存储隔离；真实字体加载另验 |
 | `apps/ui/ui/showcase-icons.tsx` | 当前图标适配与目录 | 生产图标引用、运行时组件和静态映射 | icon / color / size | `apps/ui/ui/stories/icons.stories.tsx` | 内部映射无需独立Story；全图标组合另验 |
+| `apps/ui/ui/web/KnowledgeDialog.tsx` | 知识整理 | 属性、归属、筛选、维护、空状态与重试 | theme / layout / state | `apps/ui/test-support/knowledge-web.mjs` | 本机与文件夹按需加载 |
+| `apps/ui/ui/web/KnowledgeReview.tsx` | 单篇审阅 | 入链、出链、建议、历史与差异 | theme / layout / state | `apps/ui/test-support/knowledge-web.mjs` | 写入和恢复前确认 |
+| `apps/ui/ui/web/Discovery.tsx` | 发现 | 命中段落、筛选、来源与降级 | theme / layout / state | `apps/ui/src/knowledge.test.ts` | 离线模型 |
+| `apps/ui/ui/web/ProposalReview.tsx` | 助手提案 | 审阅、冲突、采用、暂缓、反馈 | theme / layout / state | `apps/ui/test-support/knowledge-web.mjs` | 仅本机服务 |
 | `apps/ui/ui/web/WebAppView.tsx` | 当前产品视图编排 | AppViewState；主页/编辑/设置/回收站、通知和草稿 | theme / layout / state | `apps/ui/ui/web/WebApp.test.tsx`；`apps/ui/ui/stories/web-workspace.stories.tsx` | 生产文件操作通过专用测试笔记库验证生命周期 |
 | `apps/ui/ui/web/CollectionEmpty.tsx` | 笔记集合空状态 | 按筛选条件和固定状态选择提示及操作 | collection / state | `apps/ui/ui/web/WebApp.test.tsx` | 移动端复用提示卡片 |
 | `apps/ui/ui/web/WebDraftsDialog.tsx` | 草稿列表与删除确认 | 草稿恢复、提醒与删除 | theme / state | `apps/ui/ui/web/WebApp.test.tsx` | Web 工作区按需挂载 |

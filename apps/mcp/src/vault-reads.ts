@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { BridgeFailure, bindingSchema, readVaultConnections, requestFromConnection, type VaultConnection } from './native-client.ts';
+import { BridgeFailure, bindingSchema, confirmReadScopes, readVaultConnections, requestFromConnection, writes, type VaultConnection } from './native-client.ts';
 
 export const coverageSchema = z.object({
   complete: z.boolean(), indexed: z.number().int().nonnegative(),
@@ -18,7 +18,11 @@ const vaultSchema = z.object({
 });
 export const vaultListSchema = z.object({ vaults: z.array(vaultSchema) });
 const nativeTags = z.object({ tags: z.array(z.object({ name: z.string(), count: z.number().int().nonnegative() })), coverage: coverageSchema });
-const nativePage = z.object({ notes: z.array(baseNoteSchema), nextCursor: z.string().nullable().default(null), coverage: coverageSchema });
+const nativePage = z.object({
+  notes: z.array(baseNoteSchema), nextCursor: z.string().nullable().default(null), coverage: coverageSchema,
+});
+const activePage = nativePage.refine(page => (!page.nextCursor || page.notes.length > 0) &&
+  page.notes.every(n => n.deletedAt === undefined && Number.isFinite(Date.parse(n.createdAt))));
 const resultScope = { binding: bindingSchema.optional(), vaults: vaultListSchema.shape.vaults.optional() };
 export const tagsSchema = nativeTags.extend(resultScope);
 export const pageSchema = nativePage.extend({ ...resultScope, notes: z.array(baseNoteSchema.extend({
@@ -60,7 +64,7 @@ const unavailable = new Set([
 // No credentials or cached note data are returned for unavailable vaults.
 async function readAll<T extends { coverage: Coverage }>(path: string, vaults: VaultConnection[],
   operation: string, schema: z.ZodType<T>, params: (i: number) => Record<string, unknown>) {
-  const results = await Promise.all(vaults.map(async (vault, i): Promise<{ info: Vault; data?: T }> => {
+  const settled = await Promise.allSettled(vaults.map(async (vault, i): Promise<{ info: Vault; data?: T }> => {
     if (!vault.connection) return { info: offline(vault, 'VAULT_UNAVAILABLE') };
     try {
       const reply = await requestFromConnection(vault.connection, operation, params(i));
@@ -72,22 +76,26 @@ async function readAll<T extends { coverage: Coverage }>(path: string, vaults: V
       return { info: offline(vault, error.code) };
     }
   }));
+  const results = settled.map(result => {
+    if (result.status === 'rejected') throw result.reason;
+    return result.value;
+  });
   if (!results.some(r => r.data)) throw new BridgeFailure('VAULT_UNAVAILABLE', 'No selected vault is available.');
   if (vaults.length > 1) {
     // An earlier response may be waiting for a slower sibling when consent changes.
-    const latest = await readVaultConnections(path);
-    if (vaults.some(v => !latest.some(next => v.vaultId === next.vaultId && v.connection?.instanceId === next.connection?.instanceId))) {
-      throw new BridgeFailure('VAULT_CHANGED', 'Vault authorization changed during the request. Start again.');
-    }
+    await confirmReadScopes(path, vaults.map((v, i) => ({
+      vaultId: v.vaultId, instanceId: v.connection?.instanceId, offline: !results[i].data,
+    })));
   }
   return results;
 }
 
 export async function listVaults(path: string) {
   const status = z.object({ vaultName: z.string().nullable(), capabilities: z.array(z.string()), coverage: coverageSchema });
-  const results = await readAll(path, await readVaultConnections(path), 'getStatus', status, () => ({}));
-  return { vaults: results.map(({ info, data }) => !data ? info : { ...info, vaultName: data.vaultName,
-    access: data.capabilities.includes('createNote') ? 'readWrite' : 'readOnly' }) };
+  const vaults = await readVaultConnections(path);
+  const results = await readAll(path, vaults, 'getStatus', status, () => ({}));
+  return { vaults: results.map(({ info, data }, index) => !data ? info : { ...info, vaultName: data.vaultName,
+    access: vaults[index].access !== 'readOnly' && data.capabilities.some(op => writes.has(op)) ? 'readWrite' : 'readOnly' }) };
 }
 
 function aggregate(vaults: Vault[]) {
@@ -148,12 +156,8 @@ export async function searchNotes(path: string, params: Search) {
   const scope = digest(vaults.map(v => [v.vaultId, v.connection?.instanceId]));
   if (!multi && cursor?.startsWith(prefix)) throw stale();
   const positions = multi ? resume(cursor, filters, scope, vaults.length) : [{ cursor, skip: 0, page: undefined }];
-  const results = await readAll(path, vaults, 'queryNotes', nativePage, i => ({ ...query, cursor: positions[i].cursor }));
+  const results = await readAll(path, vaults, 'queryNotes', activePage, i => ({ ...query, cursor: positions[i].cursor }));
   for (const [i, { data }] of results.entries()) {
-    if (data?.notes.some(n => n.deletedAt !== undefined || !Number.isFinite(Date.parse(n.createdAt))) ||
-        (data?.nextCursor && !data.notes.length)) {
-      throw new BridgeFailure('PROTOCOL_ERROR', 'Native search returned an invalid page.');
-    }
     const position = positions[i];
     if ((!data && position.cursor) || position.skip > (data?.notes.length ?? 0) || (position.page && position.page !== fingerprint(data))) throw stale();
   }

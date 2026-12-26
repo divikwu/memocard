@@ -48,6 +48,7 @@ final class ServiceMCPVaults {
         let bookmark: Data
         let scope: String
         var access: MCPAccess
+        var rules: String?
 
         init(_ session: ServiceVaultSession, access: MCPAccess) {
             id = session.id
@@ -99,7 +100,33 @@ final class ServiceMCPVaults {
     }
 
     func access(for id: String) -> MCPAccess { grants.first { $0.id == id }?.access ?? .off }
+    func writesEnabled(for id: String) -> Bool { connections[id]?.server.writesEnabled == true }
     func session(for id: String) -> ServiceVaultSession? { connections[id]?.session }
+
+    // With access off, retain only the user's scope text, never a live
+    // credential or bookmark. Re-granting cannot silently widen that scope.
+    private func savedRulesKey(_ id: String) -> String { "mcpInactiveRulesV1." + id }
+    private func saveInactiveRules(_ source: String?, for id: String) {
+        if let source, !source.isEmpty { defaults.set(source, forKey: savedRulesKey(id)) }
+        else { defaults.removeObject(forKey: savedRulesKey(id)) }
+    }
+    func rules(for id: String) -> String {
+        if let grant = grants.first(where: { $0.id == id }) { return grant.rules ?? "" }
+        return defaults.string(forKey: savedRulesKey(id)) ?? ""
+    }
+
+    func replaceRules(for id: String, with source: String) throws {
+        _ = try MCPPolicy(rules: source, writable: access(for: id) == .readWrite)
+        guard let index = grants.firstIndex(where: { $0.id == id }) else {
+            saveInactiveRules(source, for: id)
+            return
+        }
+        // A narrower policy must take effect even if exporting the new manifest fails.
+        connections.removeValue(forKey: id)?.server.stop()
+        var next = grants
+        next[index].rules = source
+        save(next)
+    }
 
     func stop() {
         for connection in connections.values { connection.server.stop() }
@@ -108,6 +135,7 @@ final class ServiceMCPVaults {
 
     func disable() {
         stop()
+        for grant in grants { saveInactiveRules(grant.rules, for: grant.id) }
         save([])
     }
 
@@ -117,8 +145,10 @@ final class ServiceMCPVaults {
               access == .off || (access == .readOnly && grants[index].access == .readWrite) else { return }
         connections.removeValue(forKey: id)?.server.stop()
         var next = grants
-        if access == .off { next.remove(at: index) }
-        else { next[index].access = access }
+        if access == .off {
+            saveInactiveRules(next[index].rules, for: id)
+            next.remove(at: index)
+        } else { next[index].access = access }
         save(next)
     }
 
@@ -131,7 +161,8 @@ final class ServiceMCPVaults {
         if let (record, access) = change {
             let session = try await open(record, grants.first { $0.id == record.id }?.scope)
             selected = session
-            let grant = Grant(session, access: access)
+            var grant = Grant(session, access: access)
+            grant.rules = rules(for: record.id)
             if let index = next.firstIndex(where: { $0.id == record.id }) {
                 next[index] = grant
             } else { next.append(grant) }
@@ -151,18 +182,23 @@ final class ServiceMCPVaults {
                 if let selected, selected.id == record.id { session = selected }
                 else { session = try await open(record, grant.scope) }
                 guard session.id == grant.id, session.scope == grant.scope else { throw Self.cancelled }
+                let policy = try MCPPolicy(rules: grant.rules ?? "", writable: grant.access == .readWrite)
                 let server = ServiceMCPServer()
                 pending.append(server)
-                try await server.start(vaultID: grant.id, writable: grant.access == .readWrite) { operation, params in
+                var excluded = Set<String>()
+                if policy.restricted { excluded.insert("createNote") }
+                if !policy.canPatch { excluded.insert("patchProperty") }
+                try await server.start(vaultID: grant.id, writable: policy.permitsNoteWrites, excluded: excluded) { operation, params in
                     do {
                         let encoded = try JSONSerialization.data(withJSONObject: params)
                         let data = try await session.store.perform(operation: operation, params: encoded,
-                            expectedBinding: session.binding, mcpDirectoryScope: session.scope)
+                            expectedBinding: session.binding, mcpDirectoryScope: session.scope, mcpPolicy: policy)
                         return ["ok": true, "data": try JSONSerialization.jsonObject(with: data)]
                     } catch { return ServiceHost.failure(error) }
                 }
                 ready[grant.id] = Connection(session: session, server: server)
                 next[index] = Grant(session, access: grant.access)
+                next[index].rules = grant.rules
             } catch {
                 // A disconnected drive must not take the remaining vaults offline.
                 if grant.id == change?.0.id { throw error }
@@ -170,8 +206,10 @@ final class ServiceMCPVaults {
         }
         guard isCurrent() else { throw Self.cancelled }
         let entries = next.map { grant in
-            ServiceMCPServer.Export(vaultId: grant.id, name: grant.name, access: grant.access.rawValue,
-                                    connection: ready[grant.id]?.server.configuration)
+            let server = ready[grant.id]?.server
+            let canWrite = server?.writesEnabled ?? ((try? MCPPolicy(rules: grant.rules ?? "", writable: grant.access == .readWrite))?.permitsNoteWrites == true)
+            return ServiceMCPServer.Export(vaultId: grant.id, name: grant.name, access: canWrite ? "readWrite" : "readOnly",
+                                           connection: server?.configuration)
         }
         try ServiceMCPServer.publish(entries, directory: directory, vaultURLs: ready.values.map { $0.session.url })
         // Publish and commit without suspension. Keep unrelated instances alive.
@@ -179,6 +217,7 @@ final class ServiceMCPVaults {
         connections = ready
         pending.removeAll()
         save(next)
+        if let id = change?.0.id { saveInactiveRules(nil, for: id) }
     }
 
     private static var cancelled: NSError {

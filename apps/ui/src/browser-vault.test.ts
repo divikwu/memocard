@@ -533,6 +533,14 @@ class TestDirectory implements BrowserDirectoryHandle {
 }
 
 class TestStorage implements BrowserVaultStorage {
+  history = new Map<string, import('./browser-history').Version[]>();
+  originals = new Map<string, string>();
+  async versions(scope: string) { return this.history.get(scope) ?? []; }
+  async original(scope: string, key: string) { return this.originals.get(scope + key); }
+  async saveVersion(scope: string, entries: import('./browser-history').Version[], before: string, prune: string[]) {
+    this.history.set(scope, entries); this.originals.set(scope + entries[0]!.version, before);
+    prune.forEach(key => this.originals.delete(scope + key));
+  }
   journals = new Map<string, import('./browser-storage').RenameJournal>();
   async renameJournal(scope: string) { return this.journals.get(scope); }
   async saveRenameJournal(scope: string, journal: import('./browser-storage').RenameJournal | undefined) {
@@ -2200,4 +2208,77 @@ it.each(['', 'contentTypeOverride: image\n', 'contentTypeOverride: text\n', 'con
   if (legacy) expect(file.text).toContain(legacy);
   else expect(file.text).not.toContain('contentTypeOverride');
   expect(file.text).toContain('内容类型: 自定义');
+});
+
+it('isolates uneditable YAML from knowledge, quick capture and edits to other notes', async () => {
+  const root = new TestDirectory('Imported');
+  const raw = '---\n2024: legacy\n---\n旧内容';
+  const imported = new TestFile('Legacy.md', raw);
+  root.children.set(imported.name, imported);
+  root.children.set('Current.md', new TestFile('Current.md', '正文'));
+  const h = harness(root);
+  await call(h.core, 'selectVault');
+  const page = await call<{notes: import('@memocard/contracts/knowledge').KnowledgeNote[]}>(h.core, 'listNotes', { includeBody: true });
+  const original = page.notes.find(n => n.title === 'Legacy')!;
+  const current = page.notes.find(n => n.title === 'Current')!;
+  expect(original.propertiesReadOnly).toBe(true);
+  expect(original.body).toBe('旧内容');
+  const change = { name: 'mc_project', type: 'text', create: true, value: '访谈' };
+  await expect(call(h.core, 'updateNoteProperty', { ...change, id: original.id, baseHash: original.contentHash })).rejects.toMatchObject({ code: 'INVALID_PROPERTY' });
+  await call(h.core, 'updateNoteProperty', { ...change, id: current.id, baseHash: current.contentHash });
+  await call(h.core, 'saveNote', { id: secondId, body: '随手记', tags: [], baseHash: null });
+  expect(imported.text).toBe(raw);
+});
+
+it('keeps the exact legacy YAML and CRLF on save and rename, including nested numbers', async () => {
+  const h = await open();
+  const extra = 'foreign: {large: 90071992547409931234} # preserve\nnested:\n  updatedAt: original\n';
+  const raw = source(secondId, '正文', extra).replace(/\n/g, '\r\n').replace('updatedAt: "2026-09-28T04:00:00Z"', 'updatedAt: "2026-09-28T04:00:00Z" # date');
+  h.notes.children.set('旧稿.md', new TestFile('旧稿.md', raw));
+  let note = await call<Note>(h.core, 'getNote', { id: secondId });
+  for (const title of ['旧稿', '移动后']) {
+    note = await call<Note>(h.core, 'saveNote', { ...save(note, '新正文 ![[old.png]]'), title });
+    const text = (await h.notes.getFileHandle(title + '.md')).text;
+    expect(text.replace(note.updatedAt, '2026-09-28T04:00:00Z')).toBe(raw.replace('正文', '新正文 ![[old.png]]'));
+  }
+});
+
+it('pages knowledge using the selected directory and keeps mixed origins and unknown metadata on patch', async () => {
+  const h = await open();
+  const raw = source(secondId, '原话\n假设', 'foreign: {a: 2} # keep\nmc_kind: 旧稿\n');
+  h.notes.children.set('draft.md', new TestFile('draft.md', raw));
+  const light = await call<NotePage>(h.core, 'listNotes', { limit: 1 });
+  expect(light.notes[0]!.body).toBeUndefined();
+  const page = await call<{notes: import('@memocard/contracts/knowledge').KnowledgeNote[]}>(h.core, 'listNotes', { includeBody: true });
+  const old = page.notes.find(note => note.id === secondId)!;
+  expect(old.fields.mc_kind).toBe('旧稿');
+  const params = { id: old.id, vaultId, baseHash: old.contentHash, name: 'mc_origins', type: 'text', create: true,
+    value: JSON.stringify([{ kind: 'example', quote: '假设', source: '模型 A' }]) };
+  const note = await call<Note>(h.core, 'updateNoteProperty', params);
+  expect(note.body).toBe('原话\n假设');
+  expect(await (await (await h.notes.getFileHandle('draft.md')).getFile()).text()).toContain('foreign: {a: 2} # keep');
+  await expect(call(h.core, 'updateNoteProperty', params)).rejects.toMatchObject({ code: 'HASH_CONFLICT' });
+  await expect(call(h.core, 'listNotes', { limit: 1, cursor: light.nextCursor })).rejects.toMatchObject({ code: 'STALE_CURSOR' });
+  await expect(call(h.core, 'listNotes', { vaultId: 'other' })).rejects.toMatchObject({ code: 'VAULT_CHANGED' });
+});
+
+it('keeps local revisions bounded, compares exact bytes and refuses unconfirmed or stale restore', async () => {
+  const h = await open();
+  let note = await call<Note>(h.core, 'getNote', { id: noteId });
+  const body = note.body;
+  const edited = await call<Note>(h.core, 'saveNote', save(note, '新版本'));
+  const list = () => call<{ versions: import('./browser-history').Version[] }>(h.core, 'listHistory', { id: noteId });
+  const [version] = (await list()).versions;
+  const args = { id: noteId, baseHash: edited.contentHash, version: version!.version };
+  const diff = await call<{ before: string; current: string }>(h.core, 'getRevision', args);
+  expect(diff.before).toBe(source());
+  expect(diff.current).toContain('新版本');
+  await expect(call(h.core, 'restoreRevision', args)).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+  note = await call<Note>(h.core, 'restoreRevision', { ...args, confirm: true });
+  expect(note.body).toBe(body);
+  await expect(call(h.core, 'restoreRevision', { ...args, confirm: true })).rejects.toMatchObject({ code: 'HASH_CONFLICT' });
+  expect((await list()).versions[0]!.source).toBe('restore');
+  for (let i = 0; i < 22; i++) note = await call<Note>(h.core, 'saveNote', save(note, '修订 ' + i));
+  expect((await list()).versions).toHaveLength(20);
+  expect(h.storage.originals.size).toBe(20);
 });

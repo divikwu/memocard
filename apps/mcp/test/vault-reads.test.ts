@@ -13,6 +13,7 @@ test('merged cursors advance through interleaved short native pages without losi
   const rows = { a: [9, 8, 6, 3], b: [10, 8, 7, 5, 4], c: [8, 5, 1] };
   const f = await fixture(t, (request, socket) => {
     const vaultId = request.vaultId as keyof typeof rows;
+    if (request.operation === 'getStatus') return reply(socket, request, { vaultId, connected: true });
     const offset = Number(request.params.cursor ?? 0);
     const size = vaultId === 'a' ? 1 : 2;
     assert.equal(request.params.deleted, false);
@@ -77,9 +78,20 @@ test('a cross-vault page never returns deleted notes or a result revoked while w
   await assert.rejects(searchNotes(f.path, {}), { code: 'VAULT_CHANGED' });
 });
 
+test('does not merge a previously connected vault after its live grant is revoked', async t => {
+  const f = await fixture(t, (request, socket) => {
+    if (request.operation === 'getStatus') return reply(socket, request, { connected: request.vaultId !== 'a', vaultId: request.vaultId });
+    reply(socket, request, { notes: [note], tags: [{ name: 'private', count: 1 }], coverage });
+  });
+  await f.write({ version: 2, vaults: [entry(f.config, 'a'), entry(f.config, 'b')] });
+  await assert.rejects(searchNotes(f.path, {}), { code: 'VAULT_CHANGED' });
+  await assert.rejects(listTags(f.path, {}), { code: 'VAULT_CHANGED' });
+});
+
 test('large merged pages apply one byte budget and reject changes to a partially consumed page', async t => {
   let changed = false;
-  const f = await fixture(t, (request, socket) => reply(socket, request, { coverage, notes: [{
+  const f = await fixture(t, (request, socket) => reply(socket, request, request.operation === 'getStatus'
+    ? { connected: true, vaultId: request.vaultId } : { coverage, notes: [{
     ...note, body: 'x'.repeat(1100 * 1024), contentHash: changed ? 'changed' : note.contentHash,
   }] }));
   await f.write({ version: 2, vaults: [entry(f.config, 'a'), entry(f.config, 'b')] });

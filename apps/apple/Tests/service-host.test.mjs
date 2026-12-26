@@ -714,8 +714,9 @@ test('MCP restore rereads changed archives, rejects unsafe keys and cannot overw
 async function vaultClient(t, file) {
   const client = new Client({ name: 'multi-vault-service-regression', version: '1' });
   t.after(() => client.close());
+  const entry = process.env.MEMOCARD_KNOWLEDGE_WEB === '1' ? 'apps/mcp/dist/index.js' : 'apps/mcp/src/index.ts';
   await client.connect(new StdioClientTransport({ command: process.execPath,
-    args: [join(repository, 'apps/mcp/src/index.ts'), '--connection-file', file], stderr: 'pipe' }));
+    args: [join(repository, entry), '--connection-file', file], stderr: 'pipe' }));
   return async (name, args = {}, expected) => {
     const result = await client.callTool({ name, arguments: args });
     if (expected) {
@@ -766,6 +767,15 @@ test('one MCP client reads two vaults with matching note IDs, scoped permissions
   assert.match(first.body, /关键词 A/);
   assert.match(second.body, /关键词 B/);
   assert.deepEqual(second.binding, bRead.binding);
+  for (const tool of ['list_notes', 'list_changes', 'list_proposals']) await call(tool, {}, 'VAULT_REQUIRED');
+  for (const note of [first, second]) {
+    const batch = await call('get_notes', { vaultId: note.binding.vaultId, ids: [id] });
+    assert.equal(batch.notes[0].body, note.body);
+    assert.deepEqual(batch.binding, note.binding);
+  }
+  const checkpointA = (await call('list_changes', { vaultId: a.vaultId })).checkpoint;
+  await call('list_changes', { vaultId: bId, cursor: checkpointA }, 'STALE_CURSOR');
+  assert.deepEqual((await call('list_changes', { vaultId: a.vaultId, cursor: checkpointA })).changes, []);
   await call('update_note', { binding: b.binding, id, body: 'stale', baseHash: bNote.contentHash }, 'VAULT_CHANGED');
   await call('create_note', { binding: { ...a.binding, vaultId: bId }, body: 'wrong target' }, 'VAULT_CHANGED');
   for (const [name, args] of [
@@ -879,6 +889,8 @@ test('a vault that goes offline while running does not block reads of the remain
     assert.equal(tags.coverage.complete, false);
     assert.equal(tags.tags.find(tag => tag.name === 'other').count, 1);
     await call('search_notes', { vaultId: a.vaultId }, code);
+    await call('list_changes', { vaultId: a.vaultId }, code);
+    assert.equal((await call('list_changes', { vaultId: b.vaultId })).changes.length, 1);
   }
   await rename(folder, moved);
   await partial('INVALID_LOCAL_DATA');
@@ -950,3 +962,287 @@ test('legacy write consent migrates only to the previously connected vault', asy
   assert.ok(!only.data.capabilities.includes('createNote'));
   await assert.rejects(f.call('getStatus', { vaultId: a.binding.vaultId }), { code: 'VAULT_NOT_FOUND' });
 });
+
+test('knowledge rules can narrow a retained MCP grant after removing its Web shortcut', async t => {
+  const f = await fixture(t);
+  const call = await vaultClient(t, f.path);
+  const name = 'Vault B';
+  const web = await webSession((await f.host.command('web-launch')).data.url);
+  await writeFile(join(f.root, name, '公开.md'), '可查看');
+  await writeFile(join(f.root, name, '私人.md'), '保留原文');
+  assert.equal((await f.host.command('access', { name, access: 'readWrite' })).error, undefined);
+  const { vaultId } = (await call('list_vaults')).vaults.find(v => v.vaultName === name);
+  const result = await (await web('removeVaultRecord', { vaultId })).json();
+  assert.equal(result.data.vaults.some(v => v.vaultId === vaultId), false);
+  await f.restart();
+  assert.equal((await f.host.command('rules', { name, rules: 'read 公开.md' })).error, undefined);
+  const next = await webSession((await f.host.command('web-launch')).data.url);
+  assert.equal((await (await next('listVaults')).json()).data.vaults.some(v => v.vaultId === vaultId), false);
+  assert.deepEqual((await call('list_notes', { vaultId })).notes.map(n => n.title), ['公开']);
+  assert.equal((await call('list_vaults')).vaults.find(v => v.vaultId === vaultId).access, 'readOnly');
+  assert.equal((await f.host.command('access', { name, access: 'off' })).error, undefined);
+  await call('list_notes', { vaultId }, 'VAULT_NOT_FOUND');
+  assert.equal(await readFile(join(f.root, name, '私人.md'), 'utf8'), '保留原文');
+});
+
+test('knowledge scopes can be prepared offline and survive revoke and regrant without widening access', async t => {
+  const f = await fixture(t);
+  const call = await vaultClient(t, f.path);
+  const name = 'Vault B';
+  await writeFile(join(f.root, name, '可见.md'), '可见内容');
+  await writeFile(join(f.root, name, '个人.md'), '本人保留 #私密');
+  const policy = rules => f.host.command('rules', { name, rules });
+  const grant = access => f.host.command('access', { name, access });
+  const initial = await call('get_status');
+  assert.equal((await policy('read 可见.md\nfield mc_project')).error, undefined);
+  assert.ok((await policy('write ../')).error);
+  assert.deepEqual((await call('get_status')).binding, initial.binding);
+  assert.equal((await call('list_vaults')).vaults.length, 1);
+  for (let round = 0; round < 2; round++) {
+    assert.equal((await grant('readWrite')).error, undefined);
+    const { vaults } = await call('list_vaults');
+    const b = vaults.find(v => v.vaultName === name);
+    assert.equal(b.access, 'readOnly');
+    const args = { vaultId: b.vaultId };
+    assert.deepEqual((await call('list_notes', args)).notes.map(n => n.title), ['可见']);
+    const search = await call('search_notes');
+    assert.doesNotMatch(JSON.stringify(search), /个人|保留|私密/);
+    assert.equal(search.vaults.find(v => v.vaultId === b.vaultId).access, 'readOnly');
+    await call('create_note', { binding: b.binding, body: '不可写' }, 'WRITE_DISABLED');
+    await grant('off');
+    await call('list_notes', args, 'VAULT_NOT_FOUND');
+    await f.restart();
+  }
+  assert.equal((await policy('')).error, undefined);
+  await grant('readOnly');
+  assert.equal((await call('search_notes')).notes.length, 2);
+});
+
+test('knowledge Web status reflects the effective write scope of its own vault', async t => {
+  const f = await fixture(t);
+  const name = 'Vault A';
+  const web = await webSession((await f.host.command('web-launch')).data.url);
+  const writable = async () => (await (await web('getEnvironment')).json()).data.mcpWritesEnabled;
+  assert.equal((await f.host.command('access', { name, access: 'readWrite' })).error, undefined);
+  assert.equal(await writable(), true);
+  assert.equal((await f.host.command('rules', { name, rules: 'read *' })).error, undefined);
+  assert.equal(await writable(), false);
+});
+
+test('knowledge scope, projections, attributed paragraphs, conditional patch and replay across revocation', async t => {
+  const f = await fixture(t);
+  const call = await vaultClient(t, f.path);
+  const rule = async rules => {
+    const response = await f.host.command('rules', { name: 'Vault A', rules });
+    assert.equal(response.error, undefined, JSON.stringify(response));
+  };
+  await f.host.command('access', { name: 'Vault A', access: 'readWrite' });
+  const before = await call('get_status');
+  const id = randomUUID(), other = randomUUID(), hidden = randomUUID();
+  const root = join(f.root, 'Vault A');
+  const file = await call('create_note', { binding: before.binding, id, title: '旧稿', body: '先在南岸试行\nAI 假设开通轮渡\n#公开 ![[photo.png]]' });
+  await call('create_note', { binding: before.binding, id: other, title: '线索', body: '[[旧稿]] #公开' });
+  await call('create_note', { binding: before.binding, id: hidden, title: '私密', body: 'secret-only #classified' });
+  const path = join(root, file.relativePath);
+  const origins = [{ quote: '先在南岸试行', kind: 'decision', source: '会议 A' },
+    { quote: 'AI 假设开通轮渡', kind: 'example', source: '模型 A' }];
+  const header = '---\r\nforeign: {key: [1, 2]} # keep\r\nmc_kind: 旧稿\r\nmc_origins: ' + JSON.stringify(JSON.stringify(origins)) + '\r\n---\r\n';
+  const body = await readFile(path, 'utf8');
+  await writeFile(path, header + body);
+  const related = await call('discover_notes', { query: '渡船' });
+  assert.equal(related.mode, 'local-ppmi');
+  assert.equal(related.results[0].id, id);
+  assert.equal(related.results[0].confirmedDecision, false);
+  const old = await call('list_changes');
+  const legacyPage = await call('search_notes', { limit: 1 });
+  await rule('read *\nhide 私密.md\nwrite id:' + id + '\nfield mc_project');
+  const { binding, coverage, capabilities } = await call('get_status');
+  assert.ok(!capabilities.includes('createNote'));
+  assert.ok(capabilities.includes('patchProperty'));
+  assert.equal((await call('list_vaults')).vaults[0].access, 'readWrite');
+  assert.notDeepEqual(binding, before.binding);
+  assert.equal(coverage.indexed, 2);
+  await call('list_changes', { cursor: old.checkpoint }, 'STALE_CURSOR');
+  await call('search_notes', { limit: 1, cursor: legacyPage.nextCursor }, 'CURSOR_QUERY_MISMATCH');
+  for (const name of ['search_notes', 'list_tags', 'list_properties', 'list_notes', 'list_changes']) {
+    assert.doesNotMatch(JSON.stringify(await call(name)), /classified|secret-only|私密/);
+  }
+  await call('get_note', { id: hidden }, 'NOTE_NOT_FOUND');
+  await call('get_links', { id: hidden }, 'NOTE_NOT_FOUND');
+  await call('list_history', { id: hidden }, 'NOTE_NOT_FOUND');
+  assert.deepEqual((await call('discover_notes', { query: 'secret-only' })).results, []);
+  await call('discover_notes', { relatedTo: hidden }, 'NOTE_NOT_FOUND');
+  const batch = await call('get_notes', { ids: [id, other, hidden] });
+  assert.deepEqual(batch.unavailable, [hidden]);
+  assert.deepEqual(batch.notes.map(n => n.access), ['write', 'read']);
+  assert.deepEqual(batch.notes[0].origins.passages.map(p => p.confirmedDecision), [true, false]);
+  assert.equal(batch.notes[1].origins.attribution, 'unknown');
+  const baseHash = batch.notes[0].contentHash;
+  const catalog = await call('list_properties');
+  assert.deepEqual(catalog.allowedFields, ['mc_project']);
+  assert.deepEqual(catalog.fields.mc_kind, ['text']);
+  const page = await call('list_notes', { limit: 1 });
+  assert.ok(!('body' in page.notes[0]));
+  assert.doesNotMatch(JSON.stringify(await call('list_notes')), /先在南岸试行|AI 假设开通/);
+  assert.notEqual((await call('list_notes', { limit: 1, cursor: page.nextCursor })).notes[0].id, page.notes[0].id);
+  const first = await call('list_changes', { limit: 1 });
+  const initial = await call('list_changes', { limit: 1, cursor: first.nextCursor });
+  assert.ok(initial.checkpoint);
+  assert.deepEqual(initial.changes, (await call('list_changes', { limit: 1, cursor: first.nextCursor })).changes);
+  const patch = { binding, id, baseHash, name: 'mc_project', value: '港湾' };
+  await call('patch_property', { ...patch, name: 'mc_stage' }, 'WRITE_DISABLED');
+  await call('patch_property', { ...patch, id: other }, 'WRITE_DISABLED');
+  await call('update_note', { binding, id: other, baseHash, body: 'denied' }, 'WRITE_DISABLED');
+  await call('update_note', { binding, id, baseHash, title: 'rename', body }, 'WRITE_DISABLED');
+  await call('create_note', { binding, body }, 'WRITE_DISABLED');
+  await call('update_note', { binding, id, baseHash, body: '---\nmc_origins: fake\n---\n' }, 'INVALID_PARAMS');
+  await call('update_note', { binding, id, baseHash, body: '\uFEFF---\r\nmc_origins: fake\r\n---\r\n' }, 'INVALID_PARAMS');
+  const saved = await call('patch_property', patch);
+  await call('patch_property', patch, 'HASH_CONFLICT');
+  const source = await readFile(path, 'utf8');
+  assert.ok(source.includes('foreign: {key: [1, 2]} # keep\r\n'));
+  assert.ok(source.endsWith(body));
+  assert.deepEqual((await call('list_notes', { fields: { mc_project: '港湾' } })).notes.map(n => n.id), [id]);
+  await call('list_notes', { cursor: page.nextCursor, limit: 1 }, 'STALE_CURSOR');
+  await call('list_changes', { limit: 1, cursor: first.nextCursor }, 'STALE_CURSOR');
+  const delta = await call('list_changes', { cursor: initial.checkpoint });
+  assert.equal(delta.changes.find(n => n.id === id).kind, 'modified');
+  assert.equal(delta.changes.find(n => n.id === other).kind, 'modified');
+  const deletion = await call('delete_note', { binding, id, baseHash: saved.contentHash });
+  const gone = await call('list_changes', { cursor: delta.checkpoint });
+  assert.ok(gone.changes.some(n => n.id === id && n.kind === 'removed'));
+  await call('restore_note', { binding, trashKey: deletion.trashKey, baseHash: deletion.contentHash });
+  const back = await call('list_changes', { cursor: gone.checkpoint });
+  assert.ok(back.changes.some(n => n.id === id && n.kind === 'restored'));
+  await f.restart();
+  await call('list_changes', { cursor: back.checkpoint }, 'STALE_CURSOR');
+  await call('get_note', { id: hidden }, 'NOTE_NOT_FOUND');
+  await call('patch_property', patch, 'VAULT_CHANGED');
+  const next = await call('get_note', { id });
+  const deleted = await call('delete_note', { binding: next.binding, id, baseHash: next.contentHash });
+  await rule('write *\nread 线索.md\nhide *\nread 线索.md\nfield mc_project');
+  assert.equal((await call('list_vaults')).vaults[0].access, 'readOnly');
+  assert.deepEqual((await call('list_properties')).allowedFields, []);
+  assert.ok(!(await call('get_status')).capabilities.includes('updateNote'));
+  assert.deepEqual((await call('list_trash')).notes, []);
+  await call('get_trashed_note', { trashKey: deleted.trashKey }, 'NOTE_NOT_FOUND');
+  await call('restore_note', { binding: (await call('get_status')).binding, trashKey: deleted.trashKey, baseHash: deleted.contentHash }, 'WRITE_DISABLED');
+  const web = await webSession((await f.host.command('web-launch')).data.url);
+  assert.equal((await (await web('listNotes')).json()).data.notes.length, 2);
+});
+
+test('knowledge assistant edits cannot change the title in body or reactivate a stale decision', async t => {
+  const f = await fixture(t);
+  const call = await vaultClient(t, f.path);
+  const path = join(f.root, 'Vault A', '旧稿.md');
+  const origins = [{ kind: 'decision', quote: '旧决定', source: '曾经' }];
+  const raw = '---\nmc_origins: ' + JSON.stringify(JSON.stringify(origins)) + '\n---\n已撤回';
+  await writeFile(path, raw);
+  await f.host.command('access', { name: 'Vault A', access: 'readWrite' });
+  await f.host.command('rules', { name: 'Vault A', rules: 'write 旧稿.md' });
+  const { binding, notes: [{ id, contentHash: baseHash }] } = await call('list_notes');
+  const update = { binding, id, baseHash };
+  for (const body of ['\n<!-- memocard:title=Other -->\n已撤回', '旧决定\n已撤回']) {
+    await call('update_note', { ...update, body }, 'INVALID_PARAMS');
+    await call('submit_proposal', { binding, id: randomUUID(), kind: 'edit', title: '修改', sample: body,
+      reason: '改动', nextStep: '核对', sources: [{ id, baseHash }] }, 'INVALID_PARAMS');
+    assert.equal(await readFile(path, 'utf8'), raw);
+  }
+  const row = await call('submit_proposal', { binding, id: randomUUID(), kind: 'edit', title: '调整', sample: '合法改动',
+    reason: '修改', nextStep: '复核', sources: [{ id, baseHash }] });
+  const web = await webSession((await f.host.command('web-launch')).data.url);
+  const response = await web('reviewProposal', { id: row.input.id, revision: row.revision, confirm: true, action: 'apply', body: '旧决定' });
+  assert.equal((await response.json()).error.code, 'INVALID_PARAMS');
+  assert.equal(await readFile(path, 'utf8'), raw);
+  const updated = await call('update_note', { ...update, body: '已取消' });
+  const retry = { ...row.input, binding, id: randomUUID(), sources: [{ id, baseHash: updated.contentHash }] };
+  await call('submit_proposal', retry);
+  assert.deepEqual((await call('list_proposals')).items.map(item => item.state), ['pending', 'superseded']);
+  await call('submit_proposal', { ...retry, id: randomUUID() }, 'HASH_CONFLICT');
+});
+
+test('knowledge unusual YAML on a single old note leaves other notes usable', async t => {
+  const f = await fixture(t);
+  const call = await vaultClient(t, f.path);
+  const old = '---\n2024: legacy\n---\n旧记录';
+  const path = join(f.root, 'Vault A', '旧记录.md');
+  await writeFile(path, old);
+  await writeFile(join(f.root, 'Vault A', '新稿.md'), '---\nmc_kind: {x: 1}\n---\n新内容');
+  await f.host.command('access', { name: 'Vault A', access: 'readWrite' });
+  const { notes, binding } = await call('list_notes');
+  assert.equal(notes.length, 2);
+  assert.equal(notes.find(n => n.title === '旧记录').propertiesReadOnly, true);
+  assert.equal(notes.find(n => n.title === '新稿').types.mc_kind, 'unsupported');
+  await call('create_note', { binding, title: '快速记录', body: '追加内容' });
+  assert.equal(await readFile(path, 'utf8'), old);
+});
+
+test('knowledge proposals require current sources, local consent and visibility of every linked note', async t => {
+  const f = await fixture(t);
+  const call = await vaultClient(t, f.path);
+  await f.host.command('access', { name: 'Vault A', access: 'readWrite' });
+  const { binding } = await call('get_status');
+  const source = await call('create_note', { binding, title: '访谈', body: '虚构访谈内容' });
+  const work = await call('create_note', { binding, title: '作品', body: '虚构作品内容' });
+  const input = { id: randomUUID(), kind: 'idea', round: 'r1', title: '样稿', reason: '来源核验', nextStep: '核对采访',
+    sample: '虚构小样', sources: [{ id: source.id, baseHash: source.contentHash }], binding };
+  await call('submit_proposal', { ...input, sources: [{ id: source.id, baseHash: work.contentHash }] }, 'HASH_CONFLICT');
+  const row = await call('submit_proposal', input);
+  assert.equal((await call('submit_proposal', input)).revision, row.revision);
+  await call('submit_proposal', { ...input, sample: 'different' }, 'HASH_CONFLICT');
+  const action = { id: row.input.id, revision: row.revision, action: 'project', confirm: true,
+    targetId: work.id, targetHash: work.contentHash, decision: '未勾选不能保存' };
+  await assert.rejects(f.call('reviewProposal', action), { code: 'OPERATION_DENIED' });
+  const web = await webSession((await f.host.command('web-launch')).data.url);
+  const review = async params => (await web('reviewProposal', params)).json();
+  assert.equal((await review({ ...action, confirm: false })).error.code, 'HASH_CONFLICT');
+  assert.equal((await review({ ...action, targetHash: source.contentHash })).error.code, 'HASH_CONFLICT');
+  const approved = (await review(action)).data;
+  assert.equal(approved.projectId, work.id);
+  assert.equal(approved.decision, undefined);
+  assert.equal((await review(action)).error.code, 'HASH_CONFLICT');
+  await f.restart();
+  assert.equal((await call('list_proposals', { round: 'r2' })).items[0].projectId, work.id);
+  assert.equal((await f.host.command('rules', { name: 'Vault A', rules: 'read 访谈.md' })).error, undefined);
+  assert.deepEqual((await call('list_proposals')).items, []);
+  await call('submit_proposal', { ...input, binding: (await call('get_status')).binding }, 'WRITE_DISABLED');
+});
+
+test('knowledge concurrent patch and body save have one winner and a replayable change', async t => {
+  const f = await fixture(t);
+  const call = await vaultClient(t, f.path);
+  await f.host.command('access', { name: 'Vault A', access: 'readWrite' });
+  const initial = await call('get_status');
+  const note = await call('create_note', { binding: initial.binding, title: '观察', body: '原文 #观察' });
+  await f.host.command('rules', { name: 'Vault A', rules: 'write *\nfield mc_project' });
+  const { binding, checkpoint } = await call('list_changes');
+  const params = { binding, id: note.id, baseHash: note.contentHash };
+  const writes = await Promise.allSettled([
+    f.call('patchProperty', { ...params, name: 'mc_project', value: '虚构项目' }),
+    f.call('updateNote', { ...params, body: '并发新内容 #观察' }),
+  ]);
+  assert.equal(writes.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal(writes.find(result => result.status === 'rejected').reason.code, 'HASH_CONFLICT');
+  const current = (await call('get_notes', { ids: [note.id] })).notes[0];
+  if (current.fields.mc_project) {
+    assert.equal(current.fields.mc_project, '虚构项目');
+    assert.equal(current.body, '原文 #观察');
+  } else assert.equal(current.body, '并发新内容 #观察');
+  const delta = await call('list_changes', { cursor: checkpoint });
+  assert.deepEqual(delta.changes, [{ id: note.id, kind: 'modified', contentHash: current.contentHash }]);
+  assert.deepEqual((await call('list_changes', { cursor: checkpoint })).changes, delta.changes);
+  assert.equal((await call('list_history', { id: note.id })).versions[0].source, 'mcp');
+});
+
+// Opt-in because the real rendering check needs the production UI bundle and Chromium.
+if (process.env.MEMOCARD_KNOWLEDGE_WEB === '1') {
+  test('knowledge Web review in isolated Swift HTTP and browser directory modes', async t => {
+    const { cp } = await import('node:fs/promises');
+    const { dirname } = await import('node:path');
+    await cp(join(repository, 'apps/ui/dist'), join(dirname(executable), 'Web'), { recursive: true });
+    const f = await fixture(t);
+    const call = await vaultClient(t, f.path);
+    const { verifyKnowledgeWeb } = await import('../../ui/test-support/knowledge-web.mjs');
+    await verifyKnowledgeWeb({ f, call, output: join(repository, 'build/knowledge') });
+  });
+}

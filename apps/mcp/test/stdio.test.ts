@@ -6,7 +6,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { fixture, reply, status, coverage, note, sharedFixture } from './fixture.ts';
 
-test('official SDK stdio client discovers seven read tools and four write tools against mocked TCP host', async t => {
+test('official SDK stdio client discovers the read and write tools against mocked TCP host', async t => {
   let includeDeleted = false;
   let returnError = false;
   const f = await fixture(t, (request, socket) => {
@@ -37,10 +37,10 @@ test('official SDK stdio client discovers seven read tools and four write tools 
   t.after(() => client.close());
   await client.connect(transport);
   const tools = await client.listTools();
-  assert.deepEqual(tools.tools.map(tool => tool.name).sort(), ['create_note', 'delete_note', 'get_note', 'get_status', 'get_trashed_note', 'list_tags', 'list_trash', 'list_vaults', 'restore_note', 'search_notes', 'update_note']);
+  assert.deepEqual(tools.tools.map(tool => tool.name).sort(), ['create_note', 'delete_note', 'discover_notes', 'get_links', 'get_note', 'get_notes', 'get_status', 'get_trashed_note', 'list_changes', 'list_history', 'list_notes', 'list_properties', 'list_proposals', 'list_tags', 'list_trash', 'list_vaults', 'patch_property', 'restore_note', 'search_notes', 'submit_proposal', 'update_note']);
   for (const tool of tools.tools) {
-    assert.equal(tool.annotations?.readOnlyHint, !['create_note', 'update_note', 'delete_note', 'restore_note'].includes(tool.name));
-    assert.equal(tool.annotations?.destructiveHint, ['update_note', 'delete_note'].includes(tool.name));
+    assert.equal(tool.annotations?.readOnlyHint, !['create_note', 'update_note', 'delete_note', 'restore_note', 'patch_property', 'submit_proposal'].includes(tool.name));
+    assert.equal(tool.annotations?.destructiveHint, ['update_note', 'delete_note', 'patch_property'].includes(tool.name));
   }
   const searchProperties = tools.tools.find(tool => tool.name === 'search_notes')?.inputSchema.properties;
   assert.match(JSON.stringify(searchProperties?.from), /Inclusive creation time/);
@@ -72,6 +72,30 @@ test('official SDK stdio client discovers seven read tools and four write tools 
   assert.doesNotMatch(JSON.stringify(failed), /找不到此笔记/);
   await client.close();
   assert.equal(stderr, '');
+});
+
+test('derived results require a live authorization even if the old manifest survives revocation', async t => {
+  const f = await fixture(t, (request, socket) => {
+    if (request.operation === 'listNotes') {
+      const row = { ...note, body: 'sensitive-fixture', access: 'read', fields: {}, types: {} };
+      return reply(socket, request, { notes: [row], snapshot: 'old', coverage, unavailable: [] });
+    }
+    assert.equal(request.operation, 'getStatus');
+    assert.equal(request.params.vaultId, f.config.vaultId);
+    socket.end(JSON.stringify({ requestId: request.requestId, ok: false, error: { code: 'UNAUTHORIZED', message: 'revoked' } }) + '\n');
+  });
+  const client = new Client({ name: 'memocard-revocation-test', version: '0.1.0' });
+  const transport = new StdioClientTransport({
+    command: process.execPath, args: [fileURLToPath(new URL('../src/index.ts', import.meta.url)), '--connection-file', f.path],
+  });
+  t.after(() => client.close());
+  await client.connect(transport);
+  for (const [name, args] of [['discover_notes', { query: 'sensitive-fixture' }], ['get_links', { id: note.id }]] as const) {
+    const result = await client.callTool({ name, arguments: args });
+    assert.equal(result.isError, true);
+    assert.doesNotMatch(JSON.stringify(result), /sensitive-fixture/);
+  }
+  assert.deepEqual(f.requests.map(r => r.operation), ['listNotes', 'getStatus', 'listNotes', 'getStatus']);
 });
 
 test('official SDK preserves recovery codes without exposing native messages or unknown codes', async t => {

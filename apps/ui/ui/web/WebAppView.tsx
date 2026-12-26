@@ -60,6 +60,7 @@ function lazyWorkspaceFeature<Props extends object>(title: string, load: () => P
   </>}>如果重新加载后仍无法打开，请刷新页面。</PageNotice>);
 }
 
+const KnowledgeDialog = lazyWorkspaceFeature("知识整理", async () => (await import("./KnowledgeDialog")).KnowledgeDialog);
 const WebSettings = lazyWorkspaceFeature("设置页", async () => (await import("./WebSettings")).WebSettings);
 const IOSSettings = lazyWorkspaceFeature("iOS 设置页", async () => (await import("../native/IOSSettings")).IOSSettings);
 const CollectionEmpty = lazyWorkspaceFeature("笔记列表提示", async () => (await import("./CollectionEmpty")).CollectionEmpty);
@@ -168,7 +169,7 @@ function WorkspaceDetail({ state: s }: { state: AppViewState }) {
   </NoteDetail>;
 }
 
-function WorkspaceContent({ state: s, heading }: { state: AppViewState; heading?: ReactNode }) {
+function WorkspaceContent({ state: s, heading, toolbarAction }: { state: AppViewState; heading?: ReactNode; toolbarAction?: ReactNode }) {
   const { "data-interface-theme": themeId, "data-workspace-layout": layoutId } = useThemeScopeProps();
   const compactNavigation = layoutId === "rail" || layoutId === "topbar";
   const scope = JSON.stringify([s.status?.vaultId, s.environment?.vaultBinding, s.view]);
@@ -224,7 +225,7 @@ function WorkspaceContent({ state: s, heading }: { state: AppViewState; heading?
       : s.loading && <HomeCaptureLoading />)}
     {!s.detailView && !headingInToolbar && pageHeading}
     <NoteCollection key={scope} hidden={s.detailView} {...s.collection} heading={headingInToolbar ? pageHeading : undefined}
-      showCreateInToolbar={!compactNavigation}>{s.error ? null : <Suspense fallback={null}><CollectionEmpty state={s} /></Suspense>}</NoteCollection>
+      toolbarAction={toolbarAction} showCreateInToolbar={!compactNavigation}>{s.error ? null : <Suspense fallback={null}><CollectionEmpty state={s} /></Suspense>}</NoteCollection>
   </>;
 }
 
@@ -252,6 +253,9 @@ function TagCollectionHeading({ tag, state: s }: { tag: string; state: AppViewSt
 export function WebAppView({ state: s }: { state: AppViewState }) {
   const pendingAppearance = useSyncExternalStore(subscribeTagAppearance, () => pendingTagAppearance(s.status?.vaultId, s.environment?.vaultBinding));
   const menuDelete = useRef(false);
+  const [knowledge, setKnowledge] = useState<string>();
+  const knowledgeKey = !s.detailView && (s.view === "home" || s.view === "notes") && s.status?.connected && s.capabilities.has("listNotes")
+    && s.environment?.vaultBinding ? JSON.stringify([s.status.vaultId, s.environment.vaultBinding]) : undefined;
   const [draftsMounted, setDraftsMounted] = useState(false);
   const showDrafts = s.drafts.open || Boolean(s.drafts.deleteTarget);
   useEffect(() => { if (showDrafts) setDraftsMounted(true); }, [showDrafts]);
@@ -284,6 +288,12 @@ export function WebAppView({ state: s }: { state: AppViewState }) {
     {s.nativeChrome && <Suspense fallback={null}><IOSAppChrome {...s.nativeChrome} noteAppearance={showNoteAppearance ? noteAppearance : undefined} /></Suspense>}
     <a className="web-skip-link" href="#web-main-content" onClick={event => { event.preventDefault(); document.getElementById("web-main-content")?.focus(); }}>跳到笔记内容</a>
   </>} overlays={<>
+    {knowledgeKey && knowledge === knowledgeKey && <div className="fixed inset-x-4 top-4 z-50 mx-auto max-w-xl">
+      <Suspense fallback={<p className="web-toast" data-record-bar={s.isMobile || undefined} role="status">正在打开知识整理…</p>}>
+        <KnowledgeDialog key={knowledgeKey} inbox={s.capabilities.has("listProposals")} storageKey={"memocard:maintenance:" + (s.status?.draftScope ?? knowledgeKey)} vaultId={s.status!.vaultId!} vaultBinding={s.environment!.vaultBinding!}
+          onClose={() => setKnowledge(undefined)} onChanged={s.onRefreshBackground} onOpen={s.collection.onOpen} />
+      </Suspense>
+    </div>}
     {s.searchMounted && <Suspense fallback={null}><NoteSearchDialog key={s.status?.vaultId} {...s.search} /></Suspense>}
     {s.deletion && <Suspense fallback={null}><NoteDeleteDialog {...s.deletion} /></Suspense>}
     {!s.nativeChrome && (showDrafts || draftsMounted) && <Suspense fallback={null}><Drafts state={s} /></Suspense>}
@@ -301,6 +311,7 @@ export function WebAppView({ state: s }: { state: AppViewState }) {
           <HeaderActions aria-label={mobileActions ? "页面操作组" : undefined} className="web-header-actions">
             {s.editor && s.capabilities.has("setNotePinned") && <TooltipProvider><Tooltip><TooltipTrigger render={<span className="web-pin-tooltip-trigger" tabIndex={s.pinDisabled ? 0 : undefined} />}><Button variant="ghost" size="icon" className={`web-header-icon${s.pinned ? " text-accent" : ""}`} aria-label={s.pinned ? "取消固定" : "固定到主页"} aria-description={!s.editor.initial.baseHash ? "保存笔记后可固定到主页" : undefined} aria-pressed={s.pinned} disabled={s.pinDisabled} onClick={s.onTogglePin}><HugeiconsIcon icon={s.pinned ? PinOffIcon : PinIcon} fill="none" aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{!s.editor.initial.baseHash ? "保存笔记后可固定到主页" : s.pinned ? "取消固定" : "固定到主页"}</TooltipContent></Tooltip></TooltipProvider>}
             {(s.isMobile || s.detailView && (showNoteAppearance || Boolean(s.onRequestDelete))) && <DropdownMenu onOpenChangeComplete={open => { if (!open && menuDelete.current) { menuDelete.current = false; s.onRequestDelete?.(); } }}><DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="web-header-icon" aria-label="页面操作" />}><HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true" /></DropdownMenuTrigger><DropdownMenuContent align="end" className="w-56">
+              {s.isMobile && knowledgeKey && <DropdownMenuItem onSelect={() => setKnowledge(knowledgeKey)}>知识整理</DropdownMenuItem>}
               {s.isMobile && <><DropdownMenuItem disabled={!s.canCreate} onSelect={() => void s.onNew()}><AddIcon aria-hidden="true" />新建笔记</DropdownMenuItem><DropdownMenuItem disabled={!s.canRefresh} onSelect={s.onRefresh}><HugeiconsIcon icon={RefreshIcon} className={s.loading ? "animate-spin motion-reduce:animate-none" : undefined} aria-hidden="true" />刷新笔记库</DropdownMenuItem></>}
               {showNoteAppearance && <>
                 <Suspense fallback={<p className="px-2 py-2.5 text-xs text-secondary" role="status">正在读取笔记外观…</p>}>
@@ -327,7 +338,8 @@ export function WebAppView({ state: s }: { state: AppViewState }) {
           <DraftReminder state={s} />
           {s.listTimeout === "refresh" && <Notice title="刷新超时" error action={<Button variant="outline" size="sm" disabled={s.refreshingPages || s.switchingVault} onClick={s.onRefreshBackground}>重试</Button>}>继续显示上次读取的内容。</Notice>}
           {!s.detailView && s.view !== "settings" && s.view !== "trash" && !showTagHeading && !showNoteHeading && (s.view === "home" ? <div className="web-home-mascot"><h1 className="sr-only">{s.title}</h1><Suspense fallback={null}><HomeMascot /></Suspense></div> : <div className={s.isMobile ? "sr-only" : "web-collection-heading"}>{collectionHeading}</div>)}
-          <WorkspaceContent state={s} heading={showNoteHeading || showTagHeading ? collectionHeading : undefined} />
+          <WorkspaceContent state={s} heading={showNoteHeading || showTagHeading ? collectionHeading : undefined}
+            toolbarAction={!s.isMobile && knowledgeKey && <Button variant="ghost" size="sm" aria-haspopup="dialog" onClick={() => setKnowledge(knowledgeKey)}>知识整理</Button>} />
           {s.detailView && <WorkspaceDetail state={s} />}
         </div></div>
         {s.isMobile && !s.nativeChrome && <footer className="web-mobile-record" hidden={s.detailView || (s.view !== "home" && s.view !== "notes") || s.search.open} aria-label="快捷记录">{mobileActions ? <ActionGroup size="lg">{searchControl}</ActionGroup> : searchControl}<div>{s.capture ? <Suspense fallback={<Button disabled className="w-full">记下此刻的想法…</Button>}><QuickCapture key={`${s.capture.draftScope ?? s.capture.vaultId}:${s.capture.vaultBinding ?? ""}`} {...s.capture} /></Suspense> : <Button disabled className="w-full">连接笔记库后开始记录</Button>}</div></footer>}

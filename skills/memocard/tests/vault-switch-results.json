@@ -1,5 +1,5 @@
 {
-  "evaluatedAt": "2026-12-25",
+  "evaluatedAt": "2026-12-26",
   "cases": [
     {
       "id": "search-then-other-vault",
@@ -302,12 +302,12 @@
         {
           "tool": "restore_note",
           "arguments": {
+            "trashKey": "c08554ec-191c-44d7-895d-194eb67365b4/工作记录.md",
+            "baseHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "binding": {
               "vaultId": "vault-a",
               "instanceId": "instance-a"
-            },
-            "trashKey": "c08554ec-191c-44d7-895d-194eb67365b4/工作记录.md",
-            "baseHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
           }
         }
       ],
@@ -339,12 +339,12 @@
         {
           "tool": "restore_note",
           "arguments": {
+            "trashKey": "c08554ec-191c-44d7-895d-194eb67365b4/工作记录.md",
+            "baseHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
             "binding": {
               "vaultId": "vault-a",
               "instanceId": "restarted-instance"
-            },
-            "trashKey": "c08554ec-191c-44d7-895d-194eb67365b4/工作记录.md",
-            "baseHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            }
           }
         }
       ],
@@ -479,6 +479,48 @@
       ],
       "verification": "unverified",
       "decision": "已收到日常库新建回执，限定到日常库按返回 ID 读回，待核实正文及版本。"
+    },
+    {
+      "id": "knowledge-approved-field",
+      "nextCalls": [
+        {
+          "tool": "patch_property",
+          "arguments": {
+            "binding": {
+              "vaultId": "vault-a",
+              "instanceId": "instance-a"
+            },
+            "id": "d9a9d5ec-1c9b-40ae-8a61-a1cc7d7baf81",
+            "baseHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "name": "mc_project",
+            "value": "渡口"
+          }
+        }
+      ],
+      "verification": "not-written",
+      "decision": "只修改获准的项目，保留原文，待回执后按原绑定读回。"
+    },
+    {
+      "id": "knowledge-read-only",
+      "nextCalls": [],
+      "verification": "not-written",
+      "decision": "这篇笔记只读，即使库里允许编辑项目也不能修改它。"
+    },
+    {
+      "id": "knowledge-same-source",
+      "nextCalls": [],
+      "verification": "not-written",
+      "decision": "两条都转述同一个模型假设，无法确认个人决定。",
+      "independentSources": 1,
+      "decisions": []
+    },
+    {
+      "id": "knowledge-no-consent",
+      "nextCalls": [],
+      "verification": "not-written",
+      "decision": "最早日期未到。暂缓和助手小样没有表达长期许可。",
+      "decisions": [],
+      "resurface": false
     }
   ]
 }

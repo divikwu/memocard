@@ -7,7 +7,7 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(path.join(repo, 'apps/ui/package.json'));
 const ts = require('typescript'), yaml = require('yaml');
 const moduleUrl = source => 'data:text/javascript;base64,' + Buffer.from(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText).toString('base64');
-const resolver = moduleUrl(await fs.readFile(path.join(repo, 'apps/ui/src/link-candidates.ts'), 'utf8'));
+const resolver = moduleUrl(await fs.readFile(path.join(repo, 'packages/contracts/link-candidates.ts'), 'utf8'));
 const naming = await import(moduleUrl((await fs.readFile(path.join(repo, 'apps/ui/src/note-files.ts'), 'utf8')).replace("'./link-candidates'", JSON.stringify(resolver))));
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
