@@ -1,3 +1,4 @@
+import { recordVersion } from './browser-history';
 import { contentTypePropertyKey, creationTimePropertyKey } from '@memocard/contracts';
 import type { Coverage, Note, NoteProperty, PropertyChange, PropertyDefinition } from '@memocard/contracts';
 import type { BrowserDirectoryHandle, ParsedBrowserNote } from './browser-files';
@@ -8,7 +9,7 @@ import { patchProperty } from './patch-note-property';
 import { inheritedProperties, groupProperties, convertedProperty, losslessPropertyConversion, mergedPropertyOptions, newPropertyDefinition, parsePropertyDefinitions, propertyDefinitionPath, validPropertyDefinition, resolvedPropertyDefinition } from './property-definitions';
 import { listAsMultiSelect } from './property-type-change';
 import { commitRename, commitSource, renameSource } from './browser-rename';
-import { cachedProperties } from './browser-card-previews';
+import { cachedProperties, readableProperties } from './browser-card-previews';
 
 const bytes = (value:string) => new TextEncoder().encode(value);
 const invalid = (message:string):never => { throw new BrowserVaultError('INVALID_PROPERTY',message); };
@@ -20,7 +21,8 @@ export async function propertyOperation(operation:string, params:Record<string,u
   let definitions:Record<string,PropertyDefinition>;
   try { definitions = parsePropertyDefinitions(config ?? ''); } catch { return invalid('属性定义配置无法读取，请检查 .memocard/property-definitions.json。'); }
   const definitionHash = await sha256(bytes(config ?? ''));
-  const propertiesByPath = new Map(snapshot.parsed.filter(item => !item.note.deletedAt).sort((a,b) => a.note.relativePath.localeCompare(b.note.relativePath)).map(item => [item.note.relativePath,cachedProperties(item).properties]));
+  const propertiesByPath = new Map(snapshot.parsed.filter(item => !item.note.deletedAt).sort((a,b) => a.note.relativePath.localeCompare(b.note.relativePath)).map(item => [item.note.relativePath,
+    params.definition || params.remove ? cachedProperties(item).properties : readableProperties(item)?.properties ?? []]));
   const all = [...propertiesByPath.values()].flat();
   const groups = groupProperties(all);
   for (const [name,definition] of Object.entries(definitions)) definitions[name] = resolvedPropertyDefinition(definition,groups.get(name) ?? []);
@@ -116,6 +118,10 @@ export async function propertyOperation(operation:string, params:Record<string,u
     changes.push({path:propertyDefinitionPath,before:config,after:definitionSource});
     const data = readProperties(savedSource,saved.contentHash);
     const propertyData = {...effectiveData(data,removing ? all.filter(property => property.name !== change.name) : all),definitionHash:await sha256(bytes(definitionSource))};
+    for (const change of changes) {
+      const item = snapshot.parsed.find(n => n.note.relativePath === change.path);
+      if (item && change.before && change.after) await recordVersion(storage, scope, item.note.id, change.path, change.before, await sha256(bytes(change.after)), 'property');
+    }
     await commitRename(root,compatible,storage,scope,{changes,identities:await storage.identities(scope)},active,false);
     return {...saved,vaultBinding,propertyData};
   }
@@ -150,6 +156,6 @@ export async function propertyOperation(operation:string, params:Record<string,u
       };
       await verify(); await stream.write(data); await verify(); await stream.close();
     } catch (error) { await stream.abort().catch(() => undefined); throw error; }
-  });
+  }, 'property');
   return {...saved.note,vaultBinding,propertyData};
 }

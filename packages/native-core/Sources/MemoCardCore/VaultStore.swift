@@ -7,6 +7,7 @@ import Yams
 
 /// File-backed M1 foundation. The host retains the picker security scope while this store is open.
 public actor VaultStore {
+    private var changeLog = ChangeLog()
     private let localDataURL: URL
     private let cardThumbnailCacheURL: URL?
     private let fm = FileManager.default
@@ -79,7 +80,7 @@ public actor VaultStore {
         let modified: Date?
         let parsed: ParsedNote
         var sourceStamp: SourceStamp?
-        var properties: [NoteProperty]?
+        var propertyData: NoteProperties?
         var quickFilters: Set<NoteQuickFilter>?
         var inferredContentType: (covers: [String], type: ContentType)?
     }
@@ -1002,14 +1003,20 @@ public actor VaultStore {
         _ = try active()
     }
 
-    public func perform(operation: String, params: Data, expectedBinding: UUID? = nil, mcpDirectoryScope: String? = nil) async throws -> Data {
+    public func perform(operation: String, params: Data, expectedBinding: UUID? = nil, mcpDirectoryScope: String? = nil, mcpPolicy: MCPPolicy? = nil) async throws -> Data {
         do {
             try requireBinding(expectedBinding)
-            if ["getTagPreferences", "setTagPreferences", "getPropertyLayout", "setPropertyLayout", "getPropertyIcons", "setPropertyIcon", "getNoteProperties", "updateNoteProperty", "setNoteCreatedAt", "getPropertyLabels", "renamePropertyLabel", "listTags", "queryNotes", "getNote", "createNote", "updateNote", "saveNote", "saveDraft", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "importAttachment"].contains(operation) {
+            if mcpPolicy != nil && mcpDirectoryScope == nil { throw Self.mcpDenied }
+            if ["listProposals", "submitProposal", "reviewProposal", "listHistory", "getRevision", "restoreRevision", "listNotes", "getNotes", "listChanges", "listProperties", "patchProperty", "getTagPreferences", "setTagPreferences", "getPropertyLayout", "setPropertyLayout", "getPropertyIcons", "setPropertyIcon", "getNoteProperties", "updateNoteProperty", "setNoteCreatedAt", "getPropertyLabels", "renamePropertyLabel", "listTags", "queryNotes", "getNote", "createNote", "updateNote", "saveNote", "saveDraft", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "importAttachment"].contains(operation) {
                 struct Scope: Decodable { var vaultId: String?; var vaultBinding: UUID? }
                 let scope = try decode(Scope.self, params)
                 try requireBinding(scope.vaultBinding)
-                if let vaultId = scope.vaultId, vaultId != (try active()).1.vaultId { throw VaultError(code: "VAULT_CHANGED", message: "笔记库已切换，请重新打开笔记。") }
+                if let vaultId = scope.vaultId {
+                    // MCP validates the physical directory below, before reading
+                    // its manifest, including when the volume went offline.
+                    let current = try mcpDirectoryScope == nil ? active().1.vaultId : metadata?.vaultId
+                    guard vaultId == current else { throw VaultError(code: "VAULT_CHANGED", message: "笔记库已切换，请重新打开笔记。") }
+                }
             }
             if operation == "getPhotoInfo" {
                 struct Request: Decodable { let path: String; let vaultBinding: UUID }
@@ -1018,7 +1025,7 @@ public actor VaultStore {
             }
             let operationBinding = binding
             if let task = sourceIndexTask {
-                var wait = ["createNote", "updateNote", "saveNote", "updateNoteProperty", "setNoteCreatedAt", "getNoteProperties", "resolveLink", "deleteNote", "restoreNote"].contains(operation)
+                var wait = ["reviewProposal", "submitProposal", "restoreRevision", "patchProperty", "createNote", "updateNote", "saveNote", "updateNoteProperty", "setNoteCreatedAt", "getNoteProperties", "resolveLink", "deleteNote", "restoreNote"].contains(operation)
                 if operation == "getNote", let id = (try? JSONSerialization.jsonObject(with: params)) as? [String: Any] {
                     let requestedID = id["id"] as? String
                     wait = id["includeCardPreview"] as? Bool == true || initialScan?.result.notes.contains(where: { $0.note.id == requestedID }) != true
@@ -1045,16 +1052,62 @@ public actor VaultStore {
             // Check the same snapshot used by this request, including mutations.
             // Web and native clients retain their existing recursive folder view.
             let checked = try mcpDirectoryScope.map { scope in
-                let snapshot = try independentVaultSnapshot()
+                var snapshot = try independentVaultSnapshot()
                 // A grant may have been revoked during a long scan.
                 try validateDirectory(expectedBinding: expectedBinding, expectedDirectoryScope: scope)
+                if let policy = mcpPolicy {
+                    try protectMCP(&snapshot, policy: policy, operation: operation, params: params)
+                }
                 return snapshot
             }
+            let scope = mcpPolicy?.generation.uuidString ?? operationBinding.uuidString
             switch operation {
+            case "listProposals", "reviewProposal", "submitProposal":
+                return try proposals(operation, params: params, using: checked ?? scan(), policy: mcpPolicy)
+            case "listHistory", "getRevision", "restoreRevision":
+                return try historyOperation(operation, params, using: checked ?? scan())
+            case "listChanges":
+                let snapshot = try checked ?? scan()
+                return try encode(changeLog.page(params, notes: snapshot.notes.map(\.note).filter { $0.deletedAt == nil },
+                                                 coverage: snapshot.coverage, scope: scope))
+            case "listNotes", "getNotes", "listProperties":
+                let snapshot = try checked ?? scan()
+                var query = try decode(KnowledgeQuery.self, params)
+                if operation == "getNotes" {
+                    guard let ids = query.ids else { throw VaultError(code: "INVALID_PARAMS", message: "请提供笔记 ID。") }
+                    query.ids = try ids.map(canonicalID)
+                    query.includeBody = true
+                } else { query.ids = nil }
+                let selected = query.ids.map(Set.init)
+                let active = snapshot.notes.filter { $0.note.deletedAt == nil && (selected?.contains($0.note.id) ?? true) }
+                let rows = try active.sorted { $0.note.id < $1.note.id }.map { item in
+                    try KnowledgeRow(item.note, properties: readablePropertyData(item), policy: mcpPolicy, includeBody: query.includeBody == true)
+                }
+                if operation == "listProperties" {
+                    struct Catalog: Encodable { let fields: [String: [String]]; let allowedFields: [String]; let coverage: Coverage }
+                    var types = MCPPolicy.fields.mapValues { Set([$0]) }
+                    for row in rows { for (key, type) in row.types { types[key, default: []].insert(type) } }
+                    let allowed = mcpPolicy?.canPatch == true ? mcpPolicy!.allowedFields.sorted() : []
+                    return try encode(Catalog(fields: types.mapValues { $0.sorted() }, allowedFields: allowed, coverage: snapshot.coverage))
+                }
+                return try encode(KnowledgePage.read(query, rows: rows, coverage: snapshot.coverage, scope: scope))
+            case "patchProperty":
+                struct Patch: Decodable { let id, baseHash, name, value: String }
+                let patch = try decode(Patch.self, params)
+                guard let checked, let policy = mcpPolicy, policy.allowedFields.contains(patch.name),
+                      let type = MCPPolicy.fields[patch.name], !patch.baseHash.isEmpty,
+                      let item = checked.notes.first(where: { $0.note.id == patch.id.lowercased() }),
+                      policy.access(item.note) == .write else { throw Self.mcpDenied }
+                let property = try cachedNoteProperties(item).first { $0.name == patch.name }
+                guard property == nil || (property?.editable == true && property?.type == type) else { throw Self.mcpDenied }
+                let change = PropertyChange(id: item.note.id, baseHash: patch.baseHash, name: patch.name, type: type,
+                                            value: .text(patch.value), remove: nil, create: property == nil)
+                clearRefreshSnapshot()
+                return try encode(updateNoteProperty(change, using: checked).note)
             case "getStatus":
                 struct Request: Decodable { var background: Bool? }
                 let request = try decode(Request.self, params)
-                if request.background == true, root != nil, !backgroundIndexStarted {
+                if mcpPolicy == nil, request.background == true, root != nil, !backgroundIndexStarted {
                     try startBackgroundIndex()
                 }
                 return try getStatus(using: checked)
@@ -1062,7 +1115,7 @@ public actor VaultStore {
             case "getNote":
                 struct Request: Decodable { let id: String; var includeCardPreview: Bool? }
                 let request = try decode(Request.self, params)
-                return try encode(getNote(id: request.id, snapshot: checked ?? scan(), includeCardPreview: request.includeCardPreview == true))
+                return try encode(getNote(id: request.id, snapshot: checked ?? scan(), includeCardPreview: mcpPolicy == nil && request.includeCardPreview == true))
             case "createNote":
                 struct Request: Decodable { let id: String?; let title: String?; let body: String }
                 let request = try decode(Request.self, params)
@@ -1082,7 +1135,7 @@ public actor VaultStore {
                 let (root, _) = try active()
                 guard let id = try decode(Request.self, params).id else {
                     let config = try readPropertyDefinitions(root)
-                    let properties = try inheritedProperties(libraryProperties(scan()), stored: config.values)
+                    let properties = try inheritedProperties(libraryProperties(scan(), forDefaults: true), stored: config.values)
                     return try encode(NoteProperties(properties: properties, tagProperty: NoteProperty(name: "tags", type: "list", value: .list([]), editable: false), contentHash: "", writable: false, definitionHash: config.hash))
                 }
                 let snapshot = try scan()
@@ -1140,14 +1193,19 @@ public actor VaultStore {
                 struct Request: Decodable { let flat: Bool?; let includeRecent: Bool? }
                 let request = try decode(Request.self, params)
                 return try listTags(flat: request.flat == true, includeRecent: request.includeRecent == true, using: checked)
-            case "getTrash": return try getTrash()
+            case "getTrash": return try getTrash(policy: mcpPolicy)
             case "getTrashedNote":
                 struct Request: Decodable { let trashKey: String }
-                return try encode(readTrashedNote(try decode(Request.self, params).trashKey))
+                let key = try decode(Request.self, params).trashKey
+                if mcpPolicy?.restricted == true {
+                    guard let archived = try? readTrashedNote(key), mcpPolicy?.access(archived.note) != .hide else { throw Self.mcpMissing }
+                    return try encode(archived)
+                }
+                return try encode(readTrashedNote(key))
             case "restoreNote":
                 struct Request: Decodable { let trashKey: String; let baseHash: String }
                 let input = try decode(Request.self, params)
-                return try encode(restoreNote(input.trashKey, baseHash: input.baseHash, using: checked))
+                return try encode(restoreNote(input.trashKey, baseHash: input.baseHash, using: checked, policy: mcpPolicy))
             case "permanentlyDeleteNote":
                 struct Request: Decodable { let trashKey: String; let baseHash: String }
                 let input = try decode(Request.self,params)
@@ -1185,7 +1243,50 @@ public actor VaultStore {
         }
     }
 
+    private static let mcpDenied = VaultError(code: "WRITE_DISABLED", message: "此范围未授权该修改。")
+    private static let mcpMissing = VaultError(code: "NOTE_NOT_FOUND", message: "找不到笔记。")
+
+    private func protectMCP(_ snapshot: inout Snapshot, policy: MCPPolicy, operation: String, params: Data) throws {
+        snapshot.mcpScope = policy.generation.uuidString
+        snapshot.notes.removeAll { $0.note.deletedAt != nil || policy.access($0.note) == .hide }
+        snapshot.coverage.indexed = snapshot.notes.count
+        if policy.restricted {
+            // Do not expose even the number of inaccessible or malformed files.
+            snapshot.coverage.issues = 0
+            snapshot.coverage.pending = 0
+            snapshot.duplicateIDs = []
+        }
+        struct Input: Decodable { var id, title, body, trashKey: String? }
+        switch operation {
+        case "listProposals", "submitProposal", "listHistory", "getStatus", "listNotes", "listProperties", "getNotes", "listChanges", "listTags", "getTrash", "getTrashedNote", "getNote": break
+        case "queryNotes":
+            let query = try decode(Query.self, params)
+            guard query.deleted != true, query.includeCardPreview != true, query.pinned == nil, query.sort != "pinnedAt",
+                  query.propertyFilters == nil else { throw VaultError(code: "INVALID_PARAMS", message: "此筛选不适用于 MCP。") }
+        case "restoreNote":
+            guard policy.writable else { throw Self.mcpDenied }
+            if policy.restricted {
+                let input = try decode(Input.self, params)
+                guard let key = input.trashKey, let archive = try? readTrashedNote(key),
+                      policy.access(archive.note) == .write, !identities.contains(where: { $0.id == archive.note.id }) else { throw Self.mcpDenied }
+            }
+        case "createNote", "updateNote", "deleteNote", "patchProperty":
+            guard policy.writable else { throw Self.mcpDenied }
+            let input = try decode(Input.self, params)
+            if operation == "createNote" {
+                guard !policy.restricted else { throw Self.mcpDenied }
+            } else {
+                guard let note = snapshot.notes.first(where: { $0.note.id == input.id?.lowercased() })?.note else { throw Self.mcpMissing }
+                guard policy.access(note) == .write else { throw Self.mcpDenied }
+                // A rename can rewrite inbound links in other notes.
+                if policy.restricted, let title = input.title, title != note.title { throw Self.mcpDenied }
+            }
+        default: throw VaultError(code: "UNAUTHORIZED", message: "此操作不适用于 MCP。")
+        }
+    }
+
     private struct Snapshot {
+        var mcpScope: String?
         var folders: [String] = ["notes"]
         var notes: [ParsedNote] = []
         var duplicateIDs = Set<String>()
@@ -1654,7 +1755,7 @@ public actor VaultStore {
                 try values.encode(capabilities, forKey: .capabilities)
             }
         }
-        let capabilities = ["getStatus", "queryNotes", "getNote", "saveNote", "getNoteProperties", "updateNoteProperty", "setNoteCreatedAt", "getPropertyLabels", "renamePropertyLabel", "getPropertyLayout", "setPropertyLayout", "getPropertyIcons", "setPropertyIcon", "getNotePins", "setNotePinned", "getTagPreferences", "setTagPreferences", "listTags", "listFolders", "resolveLink", "getPhotoInfo", "saveDraft", "getDrafts", "dismissDraftReminder", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "importAttachment"]
+        let capabilities = ["listProposals", "reviewProposal", "listHistory", "getRevision", "restoreRevision", "listNotes", "getStatus", "queryNotes", "getNote", "saveNote", "getNoteProperties", "updateNoteProperty", "setNoteCreatedAt", "getPropertyLabels", "renamePropertyLabel", "getPropertyLayout", "setPropertyLayout", "getPropertyIcons", "setPropertyIcon", "getNotePins", "setNotePinned", "getTagPreferences", "setTagPreferences", "listTags", "listFolders", "resolveLink", "getPhotoInfo", "saveDraft", "getDrafts", "dismissDraftReminder", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "importAttachment"]
         guard let root, let metadata else {
             return try encode(Status(connected: false, vaultId: nil, vaultName: nil,
                 coverage: Coverage(complete: false, indexed: 0, pending: 0, issues: 0, indexedAt: nil),
@@ -1662,10 +1763,10 @@ public actor VaultStore {
         }
         if let indexFailure { throw indexFailure }
         let snapshot = try snapshot ?? scan()
-        seedRefreshSnapshot(snapshot)
+        if snapshot.mcpScope == nil { seedRefreshSnapshot(snapshot) }
         let coverage = snapshot.coverage
-        return try encode(Status(connected: true, vaultId: metadata.vaultId, vaultName: root.lastPathComponent, draftScope: localScope,
-            coverage: coverage, indexing: indexing, phase: "M1", syncState: coverage.complete ? "localReadComplete" : "incomplete",
+        return try encode(Status(connected: true, vaultId: metadata.vaultId, vaultName: root.lastPathComponent, draftScope: snapshot.mcpScope == nil ? localScope : nil,
+            coverage: coverage, indexing: snapshot.mcpScope == nil ? indexing : nil, phase: "M1", syncState: coverage.complete ? "localReadComplete" : "incomplete",
             capabilities: capabilities))
     }
 
@@ -1708,7 +1809,7 @@ public actor VaultStore {
         guard (1...100).contains(limit) else { throw VaultError(code: "INVALID_PARAMS", message: "limit 必须为 1 至 100。") }
         var fingerprintQuery = query
         fingerprintQuery.cursor = nil
-        let queryHash = sha256(try encode(fingerprintQuery))
+        let queryHash = sha256(try encode(fingerprintQuery) + Data((snapshot.mcpScope ?? "").utf8))
         // indexedAt changes on every scan and must not invalidate an unchanged snapshot.
         // Source hashes cover the whole Markdown; do not encode every body again to fingerprint a page.
         let quickFilters = Set((query.quickFilters ?? []) + (query.quickFilter.map { [$0] } ?? []))
@@ -1888,7 +1989,7 @@ public actor VaultStore {
         return try saveNote(request, clearingCovers: covers, remainingOrder: remainingOrder).contentHash
     }
 
-    private func saveNote(_ request: SaveRequest, using checked: Snapshot? = nil, clearingCovers: Set<String> = [], remainingOrder: [String]? = nil) throws -> Note {
+    private func saveNote(_ request: SaveRequest, using checked: Snapshot? = nil, reviewed: Bool = false, clearingCovers: Set<String> = [], remainingOrder: [String]? = nil) throws -> Note {
         let id = try canonicalID(request.id)
         try validateDraftRequest(request, id: id)
         let tags = try validatedTags(inlineTags(request.body))
@@ -1900,6 +2001,7 @@ public actor VaultStore {
             throw VaultError(code: "SCAN_INCOMPLETE", message: "笔记库包含待下载、冲突或格式异常文件，可以先保存本机草稿，处理后再提交。", retryable: true)
         }
         let existing = snapshot.notes.first { $0.note.id == id }
+        if checked?.mcpScope != nil || reviewed { try validateAssistantBody(request.body, original: existing) }
         if existing?.note.deletedAt != nil { throw VaultError(code: "NOTE_DELETED", message: "此笔记已删除，无法编辑。") }
         var requestedPath = request.relativePath
         if existing == nil && request.baseHash == nil && (requestedPath == nil || requestedPath!.hasSuffix(id + ".md")) {
@@ -1911,7 +2013,7 @@ public actor VaultStore {
         }
         let target = try root.appendingPathComponent(existing?.note.relativePath ?? newNotePath(requestedPath, id: id, root: root))
         let config = existing == nil ? try readPropertyDefinitions(root) : nil
-        let inherited = try config.map { try inheritedProperties(libraryProperties(snapshot), stored: $0.values) } ?? []
+        let inherited = try config.map { try inheritedProperties(libraryProperties(snapshot, forDefaults: true), stored: $0.values) } ?? []
         let saved: Note
         do { saved = try coordinateWrite(target, inside: root) { coordinated in
             try self.requireNoConflict(coordinated)
@@ -1939,7 +2041,7 @@ public actor VaultStore {
             }
             frontmatter["updatedAt"] = Node(timestamp(), Tag(.str), .doubleQuoted)
             let displayTitle = noteTitleOverride(request.title, original: original, path: self.relative(coordinated, root: root))
-            var data = try self.compatible ? encodedObsidianNote(original, body: request.body, displayTitle: displayTitle) : encodedNote(frontmatter: frontmatter, body: request.body, originalHeader: original?.originalHeader, displayTitle: displayTitle)
+            var data = try self.compatible ? encodedObsidianNote(original, body: request.body, displayTitle: displayTitle) : encodedNote(frontmatter: frontmatter, body: request.body, original: original, displayTitle: displayTitle)
             if !clearingCovers.isEmpty, let before {
                 let visibility = try self.readPropertyLayout().visibility
                 let config = try self.readPropertyDefinitions(root)
@@ -1968,7 +2070,7 @@ public actor VaultStore {
             }
             let identity = FileIdentity(id: id, path: self.relative(coordinated, root: root), hash: sha256(data), createdAt: existing?.identityCreatedAt ?? timestamp())
             let note = try self.compatible ? parseObsidianNote(data, relativePath: identity.path, vaultID: metadata.vaultId, identity: identity, modified: Date()).note : parseNote(data, relativePath: identity.path, vaultID: metadata.vaultId).note
-            try self.writeSource(data, before: before, at: coordinated, identity: identity, root: root)
+            try self.writeSource(data, before: before, at: coordinated, identity: identity, root: root, source: reviewed ? "assistant" : checked?.mcpScope == nil ? "editor" : "mcp")
             return note
         } } catch { try recoverRename(); throw error }
         // Committing the source succeeds independently of best-effort draft cleanup.
@@ -2261,15 +2363,27 @@ public actor VaultStore {
         return (data, values, sha256(data ?? Data()))
     }
     private func cachedNoteProperties(_ item: ParsedNote) throws -> [NoteProperty] {
-        if let cached = parsedCache[item.note.relativePath], cached.hash == item.note.contentHash, let properties = cached.properties { return properties }
+        try cachedPropertyData(item).properties
+    }
+    // An older note can be valid Markdown but not editable by the property
+    // editor. Isolate that limitation to discovery and new-note defaults.
+    private func readablePropertyData(_ item: ParsedNote) throws -> NoteProperties? {
+        do { return try cachedPropertyData(item) }
+        catch let error as VaultError where error.code == "INVALID_PROPERTY" { return nil }
+    }
+    private func cachedPropertyData(_ item: ParsedNote) throws -> NoteProperties {
+        if let cached = parsedCache[item.note.relativePath], cached.hash == item.note.contentHash, let data = cached.propertyData { return data }
         // The snapshot already verified the source hash. Only YAML is needed for library options.
-        let properties = try readNoteProperties(Data((item.originalHeader ?? "").utf8)).properties
+        let properties = try readNoteProperties(Data((item.originalHeader ?? "").utf8))
         propertyParseMissCount += 1
-        if parsedCache[item.note.relativePath]?.hash == item.note.contentHash { parsedCache[item.note.relativePath]?.properties = properties }
+        if parsedCache[item.note.relativePath]?.hash == item.note.contentHash { parsedCache[item.note.relativePath]?.propertyData = properties }
         return properties
     }
-    private func libraryProperties(_ snapshot: Snapshot) throws -> [NoteProperty] {
-        try snapshot.notes.filter { $0.note.deletedAt == nil }.sorted { $0.note.relativePath < $1.note.relativePath }.flatMap(cachedNoteProperties)
+    private func libraryProperties(_ snapshot: Snapshot, forDefaults: Bool = false) throws -> [NoteProperty] {
+        try snapshot.notes.filter { $0.note.deletedAt == nil }.sorted { $0.note.relativePath < $1.note.relativePath }.flatMap { item in
+            if forDefaults { return try readablePropertyData(item)?.properties ?? [] }
+            return try cachedNoteProperties(item)
+        }
     }
     private func matchingChoiceProperties(_ selection: [String: [String]], in snapshot: Snapshot) throws -> Set<String>? {
         let selected = selection.filter { !$0.value.isEmpty }.mapValues(Set.init)
@@ -2345,7 +2459,7 @@ public actor VaultStore {
     }
     private func effectiveNoteProperties(_ data: Data, snapshot: Snapshot, config: (before: Data?, values: [String: PropertyDefinition], hash: String)) throws -> NoteProperties {
         let raw = try readNoteProperties(data)
-        let all = try libraryProperties(snapshot).map(listAsMultiSelect)
+        let all = try libraryProperties(snapshot, forDefaults: true).map(listAsMultiSelect)
         let groups = Dictionary(grouping: all, by: \.name)
         let inherited = try inheritedProperties(groups: groups, stored: config.values)
         let byName = Dictionary(uniqueKeysWithValues: inherited.map { ($0.name, $0) })
@@ -2390,7 +2504,7 @@ public actor VaultStore {
         var updatedSnapshot = snapshot
         var savedData = original
         for (index, item) in snapshot.notes.enumerated() where item.note.deletedAt == nil {
-            if removing, let cached = parsedCache[item.note.relativePath], cached.hash == item.note.contentHash, let fields = cached.properties, !fields.contains(where: { $0.name == change.name }) { continue }
+            if removing, let cached = parsedCache[item.note.relativePath], cached.hash == item.note.contentHash, let fields = cached.propertyData?.properties, !fields.contains(where: { $0.name == change.name }) { continue }
             let before = try coordinateRead(root.appendingPathComponent(item.note.relativePath), inside: root) { try self.readSource($0) }
             guard sha256(before) == item.note.contentHash else { throw VaultError(code: "HASH_CONFLICT", message: "笔记已在其他位置修改，库级属性未更新。") }
             let raw = try readNoteProperties(before)
@@ -2433,6 +2547,9 @@ public actor VaultStore {
                     guard try self.renameBytes(change.path, root: root) == change.before else { throw VaultError(code: "HASH_CONFLICT", message: "批量修改期间文件已改变，备份已保留。") }
                     let url = root.appendingPathComponent(change.path)
                     try self.requireNoConflict(url)
+                    if let item = snapshot.notes.first(where: { $0.note.relativePath == change.path }) {
+                        try self.noteHistory.record(id: item.note.id, path: change.path, source: "property", before: change.before, after: change.after!)
+                    }
                     try change.after!.write(to: url, options: change.before == nil ? .withoutOverwriting : .atomic)
                 }
                 if self.compatible {
@@ -2446,12 +2563,12 @@ public actor VaultStore {
         parsedCache.removeAll(); invalidateSnapshot()
         return PropertyUpdateResult(note: saved, propertyData: propertyData)
     }
-    private func updateNoteProperty(_ change: PropertyChange, editingCreationTime: Bool = false) throws -> PropertyUpdateResult {
+    private func updateNoteProperty(_ change: PropertyChange, editingCreationTime: Bool = false, using checked: Snapshot? = nil) throws -> PropertyUpdateResult {
         guard let noteID = change.id, let baseHash = change.baseHash else {
             throw VaultError(code: "INVALID_PARAMS", message: "更新笔记属性需要笔记 ID 和保存版本。")
         }
         let id = try canonicalID(noteID)
-        let snapshot = try scan()
+        let snapshot = try checked ?? scan()
         guard snapshot.coverage.complete else { throw VaultError(code: "SCAN_INCOMPLETE", message: "笔记库尚未完整读取，无法安全修改属性。") }
         guard let existing = snapshot.notes.first(where: { $0.note.id == id }), existing.note.deletedAt == nil else { throw VaultError(code: "NOTE_NOT_FOUND", message: "找不到可编辑的笔记。") }
         let (root, metadata) = try active()
@@ -2488,12 +2605,138 @@ public actor VaultStore {
             var updatedSnapshot = snapshot
             if let index = updatedSnapshot.notes.firstIndex(where: { $0.note.id == id }) { updatedSnapshot.notes[index] = parsed }
             let propertyData = try self.effectiveNoteProperties(data, snapshot: updatedSnapshot, config: config)
-            try self.writeSource(data, before: before, at: url, identity: identity, root: root)
+            try self.writeSource(data, before: before, at: url, identity: identity, root: root, source: checked?.mcpScope == nil ? "property" : "mcp")
             return PropertyUpdateResult(note: parsed.note, propertyData: propertyData)
         } } catch { try recoverRename(); throw error }
     }
 
-    private func writeSource(_ data: Data, before: Data?, at url: URL, identity: FileIdentity, root: URL) throws {
+    private func proposals(_ operation: String, params: Data, using snapshot: Snapshot, policy: MCPPolicy?) throws -> Data {
+        guard let localScope else { throw Self.mcpMissing }
+        let notes = snapshot.notes.map(\.note).filter { $0.deletedAt == nil }
+        let inbox = ProposalInbox(file: localDataURL.appendingPathComponent("proposals-v1-" + localScope + ".json"),
+                                  notes: Dictionary(uniqueKeysWithValues: notes.map { ($0.id, $0) }), policy: policy)
+        if operation == "submitProposal" {
+            let input = try decode(ProposalInput.self, params)
+            let original = snapshot.notes.first { $0.note.id == input.sources.first?.id }
+            return try encode(inbox.submit(input, original: original))
+        }
+        var items = try inbox.load()
+        if operation == "listProposals" {
+            return try encode(inbox.list(params, items: items, coverage: snapshot.coverage, scope: snapshot.mcpScope ?? binding.uuidString))
+        }
+        let input = try decode(ProposalReview.self, params)
+        guard policy == nil, input.confirm == true,
+              let index = items.firstIndex(where: { $0.input.id == input.id && inbox.visible($0) }),
+              items[index].revision == input.revision else { throw ProposalInbox.conflict }
+        var row = items[index]
+        let editable = row.state == "pending" || row.state == "deferred"
+        let fresh = inbox.fresh(row.input)
+        if input.remember == true {
+            guard ["draft", "project", "complete"].contains(input.action), row.decision == nil,
+                  let text = input.decision?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !text.isEmpty, text.utf8.count <= 2048 else { throw VaultError(code: "INVALID_PARAMS", message: "请填写要保留的决定。") }
+            row.decision = text
+        }
+        func linkedNote() throws -> String {
+            guard let id = input.targetId, let target = inbox.notes[id], target.contentHash == input.targetHash else { throw ProposalInbox.conflict }
+            return id
+        }
+        row.ignoredRound = nil
+        switch input.action {
+        case "apply" where editable && row.input.kind == "edit":
+            guard fresh, let target = row.input.sources.first, let body = input.body,
+                  !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !hasKnowledgeHeader(body) else { throw ProposalInbox.conflict }
+            row.state = "completed"
+            items[index] = row
+            // Leave room for the receipt before committing the Markdown.
+            _ = try inbox.checkedData(items, reserving: 96)
+            clearRefreshSnapshot()
+            let saved = try saveNote(SaveRequest(title: nil, id: target.id, body: body, tags: [], inheritedTags: nil, baseHash: target.baseHash,
+                                                   relativePath: nil, draftKey: UUID().uuidString.lowercased() + ":" + target.id),
+                                     using: snapshot, reviewed: true)
+            row.appliedHash = saved.contentHash
+        case "draft" where editable && row.input.kind == "idea":
+            guard fresh else { throw ProposalInbox.conflict }
+            // A retry after interruption must not create a second draft or
+            // overwrite a draft that the reviewer has already edited.
+            let draft = row.revision
+            let body = "> 助手提案小样 · " + row.input.id + "\n\n" + row.input.sample
+            row.state = "adopted"
+            row.draftId = draft
+            items[index] = row
+            _ = try inbox.checkedData(items)
+            _ = try saveDraft(SaveRequest(title: row.input.title, id: draft, body: body, tags: [], inheritedTags: nil,
+                                          baseHash: nil, relativePath: nil, draftKey: draft), createOnly: true)
+        case "project" where editable && row.input.kind == "idea":
+            guard fresh else { throw ProposalInbox.conflict }
+            row.projectId = try linkedNote()
+            row.state = "adopted"
+        case "complete" where row.state == "adopted":
+            row.workId = try linkedNote()
+            row.state = "completed"
+        case "defer" where editable:
+            guard let time = input.revisitAt, try parseDate(time) > Date(),
+                  let condition = input.condition?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !condition.isEmpty, condition.utf8.count <= 2048 else { throw VaultError(code: "INVALID_PARAMS", message: "请设置未来的日期和重提条件。") }
+            row.revisitAt = time
+            row.condition = condition
+            row.state = "deferred"
+        case "ignore" where editable:
+            row.ignoredRound = row.input.round ?? row.input.id
+        case "dismiss" where editable:
+            row.state = "dismissed"
+        default: throw VaultError(code: "INVALID_PARAMS", message: "此操作不适用于当前提案。")
+        }
+        if row.state != "deferred" { row.revisitAt = nil; row.condition = nil }
+        row.revision = UUID().uuidString.lowercased()
+        items[index] = row
+        try inbox.save(items)
+        return try encode(row)
+    }
+
+    private var noteHistory: NoteHistory {
+        NoteHistory(directory: localDataURL.appendingPathComponent("versions-v1/" + localScope!))
+    }
+
+    private func historyOperation(_ operation: String, _ params: Data, using snapshot: Snapshot) throws -> Data {
+        struct Input: Decodable { let id: String; var version, baseHash: String?; var confirm: Bool? }
+        struct List: Encodable { let versions: [NoteHistory.Version] }
+        struct Comparison: Encodable { let before, current: String }
+        let input = try decode(Input.self, params)
+        let id = try canonicalID(input.id)
+        guard let item = snapshot.notes.first(where: { $0.note.id == id && $0.note.deletedAt == nil }) else { throw Self.mcpMissing }
+        let path = item.note.relativePath
+        if operation == "listHistory" {
+            let entries = try noteHistory.read(id: id).filter { snapshot.mcpScope == nil || $0.path == path }
+            return try encode(List(versions: entries))
+        }
+        guard let version = input.version, let entry = try noteHistory.read(id: id, version: canonicalID(version)).first,
+              let bytes = entry.original else { throw VaultError(code: "NOT_FOUND", message: "此版本已过期，请重新查看历史。") }
+        let (root, metadata) = try active()
+        let url = root.appendingPathComponent(path)
+        let conflict = VaultError(code: "HASH_CONFLICT", message: "当前笔记已有新内容，请重新核对差异。")
+        guard input.baseHash == item.note.contentHash else { throw conflict }
+        if operation == "getRevision" {
+            let current = try coordinateRead(url, inside: root) { try self.readSource($0) }
+            guard sha256(current) == input.baseHash else { throw conflict }
+            return try encode(Comparison(before: String(decoding: bytes, as: UTF8.self), current: String(decoding: current, as: UTF8.self)))
+        }
+        guard input.confirm == true, snapshot.coverage.complete else { throw VaultError(code: "INVALID_PARAMS", message: "需完整读取笔记库并确认恢复。") }
+        clearRefreshSnapshot()
+        return try coordinateWrite(url, inside: root) { target in
+            try self.requireNoConflict(target)
+            let current = try self.readSource(target)
+            guard sha256(current) == input.baseHash else { throw conflict }
+            let identity = FileIdentity(id: id, path: path, hash: entry.contentHash, createdAt: item.identityCreatedAt)
+            let parsed = try self.compatible ? parseObsidianNote(bytes, relativePath: path, vaultID: metadata.vaultId, identity: identity, modified: Date()) : parseNote(bytes, relativePath: path, vaultID: metadata.vaultId)
+            guard parsed.note.id == id, parsed.note.deletedAt == nil else { throw conflict }
+            try self.writeSource(bytes, before: current, at: target, identity: identity, root: root, source: "restore")
+            return try encode(parsed.note)
+        }
+    }
+
+    private func writeSource(_ data: Data, before: Data?, at url: URL, identity: FileIdentity, root: URL, source: String) throws {
+        try noteHistory.record(id: identity.id, path: identity.path, source: source, before: before, after: data)
         if compatible {
             let journal = RenameJournal(root: root.path, scope: localScope, changes: [RenameChange(path: identity.path, before: before, after: data)], identities: identities)
             try encode(journal).write(to: renameJournalURL, options: .atomic)
@@ -2550,7 +2793,7 @@ public actor VaultStore {
         var frontmatter = parsed.frontmatter
         if !compatible { frontmatter["updatedAt"] = Node(timestamp(), Tag(.str), .doubleQuoted) }
         let displayTitle = noteTitleOverride(request.title, original: parsed, path: path)
-        let encoded = try compatible ? encodedObsidianNote(parsed, body: request.body, displayTitle: displayTitle) : encodedNote(frontmatter: frontmatter, body: request.body, originalHeader: parsed.originalHeader, displayTitle: displayTitle)
+        let encoded = try compatible ? encodedObsidianNote(parsed, body: request.body, displayTitle: displayTitle) : encodedNote(frontmatter: frontmatter, body: request.body, original: parsed, displayTitle: displayTitle)
         let data = Data(rewriteNoteLinks(String(decoding: encoded, as: UTF8.self), sourcePath: old, paths: paths, renames: renames).utf8)
         guard data.count <= 8 * 1024 * 1024 else { throw VaultError(code: "NOTE_TOO_LARGE", message: "单条 Markdown 最大支持 8 MiB。") }
         var changes = [RenameChange(path: path, before: nil, after: data, exactName: caseOnly ? true : nil)]
@@ -2582,7 +2825,13 @@ public actor VaultStore {
         try encode(journal).write(to: renameJournalURL, options: .atomic)
         do {
             try coordinateWrite(root, inside: root, options: .forMerging) { _ in
+                let origin = snapshot.mcpScope == nil ? "rename" : "mcp"
+                try self.noteHistory.record(id: existing.note.id, path: old, source: origin, before: original, after: data)
                 for change in changes {
+                    if let after = change.after, let before = change.before,
+                       let item = snapshot.notes.first(where: { $0.note.relativePath == change.path }) {
+                        try self.noteHistory.record(id: item.note.id, path: change.path, source: origin, before: before, after: after)
+                    }
                     guard try self.renameBytes(change.path, root: root) == change.before else { throw VaultError(code: "HASH_CONFLICT", message: "重命名期间文件被外部修改，原文与草稿已保留。") }
                     let url = root.appendingPathComponent(change.path)
                     if let bytes = change.after { try bytes.write(to: url, options: change.before == nil ? .withoutOverwriting : .atomic) }
@@ -2648,7 +2897,7 @@ public actor VaultStore {
             for tag in names { counts[tag, default: 0] += 1 }
             if includeRecent { try recordRecentTags(parsed.note, in: &latest) }
         }
-        if flat, let preferences = try? readTagPreferences() {
+        if checked == nil, flat, let preferences = try? readTagPreferences() {
             for tag in preferences.labels.keys where counts[tag] == nil { counts[tag] = 0 }
         }
         struct TagCount: Encodable { let name: String; let count: Int }
@@ -2717,7 +2966,7 @@ public actor VaultStore {
         }
     }
 
-    private func saveDraft(_ request: SaveRequest) throws -> Data {
+    private func saveDraft(_ request: SaveRequest, createOnly: Bool = false) throws -> Data {
         let id = try canonicalID(request.id)
         try validateDraftRequest(request, id: id)
         let tags = try validatedTags(inlineTags(request.body))
@@ -2728,7 +2977,14 @@ public actor VaultStore {
         let draft = Draft(title: request.title, id: id, body: request.body, tags: tags, inheritedTags: inheritedTags.isEmpty ? nil : inheritedTags, baseHash: request.baseHash,
                           relativePath: request.relativePath, updatedAt: timestamp(), pendingProperties: request.pendingProperties, draftKey: key,
                           revision: UUID().uuidString.lowercased(), captureSource: request.captureSource)
-        try coordinateWrite(target, inside: localDataURL) { try encode(draft).write(to: $0, options: .atomic) }
+        try coordinateWrite(target, inside: localDataURL) { url in
+            if createOnly && self.fm.fileExists(atPath: url.path) {
+                let previous = try decode(Draft.self, Data(contentsOf: url))
+                guard previous.id == id, previous.body == draft.body, previous.title == draft.title else { throw ProposalInbox.conflict }
+                return
+            }
+            try encode(draft).write(to: url, options: .atomic)
+        }
         if request.baseHash == nil && request.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false && request.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (request.pendingProperties ?? []).isEmpty {
             try? removeRecoveredDraft(request, id: id)
         }
@@ -2805,7 +3061,7 @@ public actor VaultStore {
         return TrashedNote(trashKey:key,deletedAt:date,note:note,identityCreatedAt:createdAt)
     }
 
-    private func getTrash() throws -> Data {
+    private func getTrash(policy: MCPPolicy? = nil) throws -> Data {
         struct Item: Encodable { let trashKey: String; let id: String; let title: String?; let relativePath: String; let deletedAt: String; let contentHash: String; let preview: String }
         struct Issue: Encodable { let path: String; let message: String }
         struct Result: Encodable { let notes: [Item]; let issues: [Issue] }
@@ -2821,9 +3077,10 @@ public actor VaultStore {
                     if try fileType(url) == .typeDirectory { if prefix.isEmpty { _ = try canonicalID(url.lastPathComponent) }; try walk(url,prefix:key) }
                     else if url.pathExtension.lowercased() == "md" {
                         let value = try readTrashedNote(key), note=value.note
+                        if policy?.access(note) == .hide { continue }
                         notes.append(Item(trashKey:key,id:note.id,title:note.title,relativePath:note.relativePath,deletedAt:value.deletedAt,contentHash:note.contentHash,preview:String(note.body.prefix(200))))
                     }
-                } catch { issues.append(Issue(path:key,message:"此回收记录无法读取，原文件已保留。")) }
+                } catch { if policy?.restricted == true { continue }; issues.append(Issue(path:key,message:"此回收记录无法读取，原文件已保留。")) }
             }
         }
         try walk(directory,prefix:"")
@@ -2841,7 +3098,7 @@ public actor VaultStore {
         return try encode(["deleted":true])
     }
 
-    private func restoreNote(_ key: String, baseHash: String, using checked: Snapshot?) throws -> Note {
+    private func restoreNote(_ key: String, baseHash: String, using checked: Snapshot?, policy: MCPPolicy? = nil) throws -> Note {
         let archived = try readTrashedNote(key), location = try trashLocation(key), (root, metadata) = try active(), snapshot = try checked ?? scan()
         guard snapshot.coverage.complete else { throw VaultError(code:"SCAN_INCOMPLETE",message:"笔记库尚未完成校验，请稍后重试。",retryable:true) }
         guard !snapshot.notes.contains(where:{$0.note.id == archived.note.id}) else { throw VaultError(code:"DUPLICATE_ID",message:"此笔记身份已存在，回收记录已保留。") }
@@ -2857,6 +3114,7 @@ public actor VaultStore {
                 let name = originalURL.deletingPathExtension().lastPathComponent + " (\(count))." + originalURL.pathExtension
                 path = originalURL.deletingLastPathComponent().appendingPathComponent(name).path.replacingOccurrences(of:root.path + "/",with:"");count += 1
             }
+            if policy?.restricted == true && (path != location.path || policy?.access(archived.note) != .write) { throw Self.mcpDenied }
             let target = root.appendingPathComponent(path)
             try self.validate(target,inside:root);try self.fm.createDirectory(at:target.deletingLastPathComponent(),withIntermediateDirectories:true);try self.validate(target,inside:root)
             let journal = RenameJournal(root:root.path,scope:self.localScope,changes:[RenameChange(path:path,before:nil,after:original),RenameChange(path:".memocard/trash/" + key,before:original,after:nil)],identities:self.identities)

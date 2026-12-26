@@ -257,6 +257,9 @@
         "apps/ui/ui/components/sidebar.tsx",
         "apps/ui/ui/components/tabs.tsx",
         "apps/ui/ui/components/toggle.tsx",
+        "apps/ui/ui/web/Discovery.tsx",
+        "apps/ui/ui/web/KnowledgeDialog.tsx",
+        "apps/ui/ui/web/KnowledgeReview.tsx",
         "apps/ui/ui/web/NoteAppearanceMenu.tsx",
         "apps/ui/ui/web/WebMoreDrawer.tsx",
         "apps/ui/ui/web/WebSettings.tsx"
@@ -302,7 +305,11 @@
         "apps/ui/ui/components/sheet.tsx",
         "apps/ui/ui/components/sidebar.tsx",
         "apps/ui/ui/components/tabs.tsx",
+        "apps/ui/ui/web/Discovery.tsx",
+        "apps/ui/ui/web/KnowledgeDialog.tsx",
+        "apps/ui/ui/web/KnowledgeReview.tsx",
         "apps/ui/ui/web/NoteAppearanceMenu.tsx",
+        "apps/ui/ui/web/ProposalReview.tsx",
         "apps/ui/ui/web/WebDraftsDialog.tsx",
         "apps/ui/ui/web/WebMoreDrawer.tsx",
         "apps/ui/ui/web/WorkspaceLoading.tsx"
@@ -325,7 +332,11 @@
         "apps/ui/ui/business/DatePropertyPicker.tsx",
         "apps/ui/ui/business/NoteCollectionFilterDrawer.tsx",
         "apps/ui/ui/business/NoteSearchDialog.tsx",
-        "apps/ui/ui/components/tabs.tsx"
+        "apps/ui/ui/components/tabs.tsx",
+        "apps/ui/ui/web/Discovery.tsx",
+        "apps/ui/ui/web/KnowledgeDialog.tsx",
+        "apps/ui/ui/web/KnowledgeReview.tsx",
+        "apps/ui/ui/web/ProposalReview.tsx"
       ]
     },
     {
@@ -337,7 +348,18 @@
         "apps/ui/ui/components/calendar.tsx",
         "apps/ui/ui/components/dialog.tsx",
         "apps/ui/ui/components/empty.tsx",
-        "apps/ui/ui/components/popover.tsx"
+        "apps/ui/ui/components/popover.tsx",
+        "apps/ui/ui/web/Discovery.tsx",
+        "apps/ui/ui/web/KnowledgeDialog.tsx",
+        "apps/ui/ui/web/KnowledgeReview.tsx"
+      ]
+    },
+    {
+      "utility": "gap-5",
+      "step": "5",
+      "value": "5",
+      "consumers": [
+        "apps/ui/ui/web/KnowledgeDialog.tsx"
       ]
     },
     {
@@ -358,11 +380,20 @@
       ]
     },
     {
+      "utility": "gap-x-4",
+      "step": "4",
+      "value": "4",
+      "consumers": [
+        "apps/ui/ui/web/KnowledgeDialog.tsx"
+      ]
+    },
+    {
       "utility": "gap-y-1",
       "step": "1",
       "value": "1",
       "consumers": [
-        "apps/ui/ui/business/NoteCollectionFilterDrawer.tsx"
+        "apps/ui/ui/business/NoteCollectionFilterDrawer.tsx",
+        "apps/ui/ui/web/KnowledgeDialog.tsx"
       ]
     },
     {
@@ -749,6 +780,7 @@
         "apps/ui/src/PropertyOptionMenu.core.tsx",
         "apps/ui/ui/business/NoteSearchDialog.tsx",
         "apps/ui/ui/components/dropdown-menu.tsx",
+        "apps/ui/ui/web/KnowledgeDialog.tsx",
         "apps/ui/ui/web/NoteAppearanceMenu.tsx"
       ]
     },
@@ -846,7 +878,8 @@
       "step": null,
       "value": "auto",
       "consumers": [
-        "apps/ui/ui/business/NoteSearchDialog.tsx"
+        "apps/ui/ui/business/NoteSearchDialog.tsx",
+        "apps/ui/ui/web/WebAppView.tsx"
       ]
     },
     {
@@ -950,7 +983,8 @@
         "apps/ui/src/components/name-editor.core.tsx",
         "apps/ui/ui/business/NoteSearchDialog.tsx",
         "apps/ui/ui/components/calendar.tsx",
-        "apps/ui/ui/components/table.tsx"
+        "apps/ui/ui/components/table.tsx",
+        "apps/ui/ui/web/KnowledgeReview.tsx"
       ]
     },
     {
@@ -1059,7 +1093,11 @@
       "consumers": [
         "apps/ui/ui/business/MobileTagActions.tsx",
         "apps/ui/ui/components/input-group.tsx",
-        "apps/ui/ui/components/native-select.tsx"
+        "apps/ui/ui/components/native-select.tsx",
+        "apps/ui/ui/web/Discovery.tsx",
+        "apps/ui/ui/web/KnowledgeDialog.tsx",
+        "apps/ui/ui/web/KnowledgeReview.tsx",
+        "apps/ui/ui/web/ProposalReview.tsx"
       ]
     },
     {
@@ -1120,6 +1158,7 @@
       "value": "2",
       "consumers": [
         "apps/ui/src/ImagePropertyEditor.core.tsx",
+        "apps/ui/ui/web/Discovery.tsx",
         "apps/ui/ui/web/WebMoreDrawer.tsx"
       ]
     },
@@ -1129,7 +1168,9 @@
       "value": "3",
       "consumers": [
         "apps/ui/ui/business/NoteSearchDialog.tsx",
-        "apps/ui/ui/components/input-group.tsx"
+        "apps/ui/ui/components/input-group.tsx",
+        "apps/ui/ui/web/Discovery.tsx",
+        "apps/ui/ui/web/KnowledgeReview.tsx"
       ]
     },
     {
@@ -1296,6 +1337,7 @@
         "apps/ui/ui/components/select.tsx",
         "apps/ui/ui/components/tabs.tsx",
         "apps/ui/ui/components/tooltip.tsx",
+        "apps/ui/ui/web/Discovery.tsx",
         "apps/ui/ui/web/NoteAppearanceMenu.tsx",
         "apps/ui/ui/web/WebMoreDrawer.tsx"
       ]
@@ -1322,6 +1364,9 @@
         "apps/ui/ui/components/input-group.tsx",
         "apps/ui/ui/components/select.tsx",
         "apps/ui/ui/components/sidebar.tsx",
+        "apps/ui/ui/web/KnowledgeDialog.tsx",
+        "apps/ui/ui/web/KnowledgeReview.tsx",
+        "apps/ui/ui/web/ProposalReview.tsx",
         "apps/ui/ui/web/WebMoreDrawer.tsx",
         "apps/ui/ui/web/WebSettings.tsx"
       ]
@@ -1353,6 +1398,17 @@
       "value": "4",
       "consumers": [
         "apps/ui/ui/business/NoteSearchDialog.tsx"
+      ]
+    },
+    {
+      "utility": "py-6",
+      "step": "6",
+      "value": "6",
+      "consumers": [
+        "apps/ui/ui/web/Discovery.tsx",
+        "apps/ui/ui/web/KnowledgeDialog.tsx",
+        "apps/ui/ui/web/KnowledgeReview.tsx",
+        "apps/ui/ui/web/ProposalReview.tsx"
       ]
     },
     {

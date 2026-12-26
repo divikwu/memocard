@@ -1,5 +1,6 @@
+import { recordVersion } from './browser-history';
 import type { Note } from '@memocard/contracts';
-import { encodeObsidianNote, encodeBrowserNote, noteTitleOverride, parseObsidianNote, parseBrowserNote, type ParsedBrowserNote } from './browser-files';
+import { encodeObsidianNote, encodeLegacyEdit, noteTitleOverride, parseObsidianNote, parseBrowserNote, type ParsedBrowserNote } from './browser-files';
 import { rewriteNoteLinks } from './note-files';
 import { BrowserVaultError, fileAt, sha256, type BrowserDirectoryHandle } from './browser-files';
 import type { BrowserVaultStorage, RenameJournal } from './browser-storage';
@@ -8,7 +9,7 @@ import { readNotePins } from './browser-note-pins';
 import { decodeSource, renameSource, transactionFile } from './browser-transaction-files';
 export { renameSource } from './browser-transaction-files';
 
-async function write(root: BrowserDirectoryHandle, path: string, before: string | null, after: string | null, compatible: boolean, active: () => Promise<unknown>) {
+export async function writeTransaction(root: BrowserDirectoryHandle, path: string, before: string | null, after: string | null, compatible: boolean, active: () => Promise<unknown>) {
   const verify = async () => {
     await active();
     if (await renameSource(root, path, compatible) !== before) throw new BrowserVaultError('HASH_CONFLICT', '重命名期间文件被外部修改，备份和草稿已保留。');
@@ -40,7 +41,7 @@ export async function recoverRename(root: BrowserDirectoryHandle, compatible: bo
   }
   for (const change of [...journal.changes].reverse()) {
     const current = await renameSource(root, change.path, compatible, change.exactName);
-    if (current !== change.before) await write(root, change.path, current, change.before, compatible, active);
+    if (current !== change.before) await writeTransaction(root, change.path, current, change.before, compatible, active);
   }
   if (compatible) await storage.saveIdentities(scope, journal.identities);
   await storage.saveRenameJournal(scope, undefined);
@@ -49,7 +50,7 @@ export async function recoverRename(root: BrowserDirectoryHandle, compatible: bo
 export async function commitRename(root: BrowserDirectoryHandle, compatible: boolean, storage: BrowserVaultStorage, scope: string, journal: RenameJournal, active: () => Promise<unknown>, move = true, restoredIdentity?: FileIdentity) {
   await storage.saveRenameJournal(scope, journal);
   try {
-    for (const change of journal.changes) await write(root, change.path, change.before, change.after, compatible, active);
+    for (const change of journal.changes) await writeTransaction(root, change.path, change.before, change.after, compatible, active);
     if (compatible) {
       const from = journal.changes.find(change => change.after === null)?.path;
       const to = journal.changes.find(change => change.before === null)?.path;
@@ -64,7 +65,8 @@ export async function commitRename(root: BrowserDirectoryHandle, compatible: boo
 }
 
 // The caller holds the index lock across the source write and local identity commit.
-export async function commitSource(root: BrowserDirectoryHandle, compatible: boolean, storage: BrowserVaultStorage, scope: string, change: RenameJournal['changes'][number], identity: FileIdentity, active: () => Promise<unknown>, writeSource: () => Promise<void>) {
+export async function commitSource(root: BrowserDirectoryHandle, compatible: boolean, storage: BrowserVaultStorage, scope: string, change: RenameJournal['changes'][number], identity: FileIdentity, active: () => Promise<unknown>, writeSource: () => Promise<void>, source = 'editor') {
+  await recordVersion(storage, scope, identity.id, identity.path, change.before, identity.hash, source);
   if (!compatible) return writeSource();
   const identities = await storage.identities(scope);
   // Autosave needs one recoverable transaction, without accumulating permanent full-note backups.
@@ -85,9 +87,8 @@ export async function renameNote(root: BrowserDirectoryHandle, compatible: boole
   if (await renameSource(root, path, compatible, caseOnly) !== null) throw new BrowserVaultError('HASH_CONFLICT', '目标文件已存在。');
   const sourceFile = await fileAt(root, old, compatible ? 'vault' : 'notes');
   const original = compatible ? await parseObsidianNote(textBytes(before), old, vaultId, { id: save.id, path: old, hash: save.baseHash!, createdAt: existing.identityCreatedAt }, (await sourceFile.getFile()).lastModified) : await parseBrowserNote(textBytes(before), old, vaultId);
-  if (!compatible) original.frontmatter.set('updatedAt', now());
   const title = noteTitleOverride(save.title, original, path);
-  const encoded = compatible ? encodeObsidianNote(original, save.body, title) : encodeBrowserNote(original.frontmatter, save.body, title);
+  const encoded = compatible ? encodeObsidianNote(original, save.body, title) : encodeLegacyEdit(original, now(), save.body, title);
   const after = rewriteNoteLinks(decodeSource(encoded), old, paths, { [old]: path });
   if (textBytes(after).length > 8 * 1024 * 1024) throw new BrowserVaultError('NOTE_TOO_LARGE', '单条 Markdown 最大支持 8 MiB。');
   const changes: import('./browser-storage').RenameJournal['changes'] = [{ path, before: null, after, ...(caseOnly && {exactName:true}) }];
@@ -114,6 +115,11 @@ export async function renameNote(root: BrowserDirectoryHandle, compatible: boole
   const removal = { path: old, before, after: null, ...(caseOnly && {exactName:true}) };
   if (caseOnly) changes.unshift(removal);
   else changes.push(removal);
+  await recordVersion(storage, scope, save.id, old, before, await sha256(textBytes(after)), 'rename');
+  for (const change of changes) {
+    const item = notes.find(n => n.note.relativePath === change.path);
+    if (item && change.before && change.after) await recordVersion(storage, scope, item.note.id, change.path, change.before, await sha256(textBytes(change.after)), 'rename');
+  }
   await commitRename(root, compatible, storage, scope, { changes, identities: await storage.identities(scope) }, active);
   const saved = compatible ? await parseObsidianNote(textBytes(after), path, vaultId, { id: save.id, path, hash: await sha256(textBytes(after)), createdAt: existing.identityCreatedAt }, Date.now()) : await parseBrowserNote(textBytes(after), path, vaultId);
   return saved.note;

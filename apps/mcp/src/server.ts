@@ -1,7 +1,10 @@
+import { discover } from '@memocard/contracts/discovery';
+import { relations } from '@memocard/contracts/links';
+import { origins } from '@memocard/contracts/knowledge';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { BridgeFailure, bindingSchema, requestNativeWithBinding } from './native-client.ts';
+import { BridgeFailure, bindingSchema, confirmReadScopes, requestNativeWithBinding } from './native-client.ts';
 import { baseNoteSchema, coverageSchema, cursorLimit, listTags, listVaults, pageSchema, searchNotes, tagsSchema, vaultListSchema } from './vault-reads.ts';
 
 // Includes both text and structuredContent plus JSON escaping; leaves headroom below
@@ -9,6 +12,66 @@ import { baseNoteSchema, coverageSchema, cursorLimit, listTags, listVaults, page
 const MAX_TOOL_RESULT_BYTES = 8 * 1024 * 1024;
 
 const noteSchema = baseNoteSchema.extend({ binding: bindingSchema });
+const fieldMap = z.record(z.string(), z.union([z.string(), z.boolean(), z.array(z.string())]));
+const summary = baseNoteSchema.omit({ body: true }).extend({
+  deletedAt: z.never().optional(), access: z.enum(['read', 'write']), propertiesReadOnly: z.boolean().optional(), fields: fieldMap, types: z.record(z.string(), z.string()),
+});
+const knowledgePage = z.object({
+  binding: bindingSchema, notes: z.array(summary), coverage: coverageSchema, snapshot: z.string(),
+  nextCursor: z.string().nullable().default(null), unavailable: z.array(z.string()),
+});
+const attributedNote = summary.extend({ body: z.string(), origins: z.object({
+  attribution: z.string(), sourceKeys: z.array(z.string()),
+  passages: z.array(z.object({ kind: z.string(), quote: z.string(), source: z.string(), line: z.number().nullable(),
+    sourceKey: z.string().nullable(), status: z.string(), confirmedDecision: z.boolean() })),
+}) });
+const batch = knowledgePage.extend({ notes: z.array(attributedNote) });
+const catalog = z.object({ binding: bindingSchema, fields: z.record(z.string(), z.array(z.string())),
+  allowedFields: z.array(z.string()), coverage: coverageSchema });
+const changes = z.object({ binding: bindingSchema, coverage: coverageSchema,
+  changes: z.array(z.object({ id: z.string(), kind: z.enum(['added', 'modified', 'removed', 'restored']), contentHash: z.string().optional() })),
+  nextCursor: z.string().nullable().default(null), checkpoint: z.string().nullable().default(null),
+});
+const link = z.object({ from: z.string(), to: z.string().optional(), target: z.string(), relation: z.string(), line: z.number(),
+  fragment: z.string(), status: z.string(), targetLine: z.number().optional(), passage: z.string().optional() });
+const graph = z.object({ binding: bindingSchema, coverage: coverageSchema, incoming: z.array(link), outgoing: z.array(link),
+  suggestions: z.array(z.object({ id: z.string(), relativePath: z.string(), pending: z.boolean(), reasons: z.array(z.string()) })) });
+const discovery = z.object({ binding: bindingSchema, coverage: coverageSchema, mode: z.enum(['local-ppmi', 'lexical']),
+  fallback: z.string().optional(), results: z.array(z.object({ id: z.string(), title: z.string(), sourceUrl: z.string(),
+    line: z.number().nullable(), passage: z.string(), score: z.number(), reasons: z.array(z.string()), sourceKey: z.string().nullable(),
+    sameSource: z.array(z.string()), attribution: z.string(), confirmedDecision: z.boolean() })) });
+const history = z.object({ binding: bindingSchema, versions: z.array(z.object({
+  version: z.string(), id: z.string(), path: z.string(), timestamp: z.string(), source: z.string(), contentHash: z.string(), nextHash: z.string(),
+})) });
+
+// Derived reads have no persistent copy of user data. Every page goes through
+// the same scoped projection. An instance change aborts the whole result.
+async function visibleLibrary(file: string, vaultId: unknown) {
+  const raw = knowledgePage.extend({ notes: z.array(summary.extend({ body: z.string() })) });
+  const notes: z.infer<typeof raw>['notes'] = [];
+  let cursor: string | undefined, snapshot: string | undefined;
+  do {
+    const response = await requestNativeWithBinding(file, 'listNotes', { vaultId, includeBody: true, limit: 100, cursor });
+    const parsed = raw.safeParse({ ...response.data as object, binding: response.binding });
+    if (!parsed.success) throw new BridgeFailure('PROTOCOL_ERROR', 'Invalid knowledge projection.');
+    const page = parsed.data;
+    if (snapshot && snapshot !== page.snapshot) throw new BridgeFailure('STALE_CURSOR', 'Visible notes changed. Read again.');
+    snapshot = page.snapshot;
+    notes.push(...page.notes);
+    if (!page.nextCursor) return { notes, binding: page.binding, coverage: page.coverage };
+    cursor = page.nextCursor;
+  } while (true);
+}
+const proposalInput = z.strictObject({
+  id: z.uuid(), kind: z.enum(['edit', 'idea']), title: z.string().min(1).max(512), reason: z.string().min(1).max(4096),
+  sample: z.string().min(1).max(256 * 1024), nextStep: z.string().min(1).max(4096), round: z.string().max(128).optional(),
+  sources: z.array(z.strictObject({ id: z.uuid(), baseHash: z.string().regex(/^[a-f0-9]{64}$/) })).min(1).max(8),
+});
+const proposal = z.object({ input: proposalInput, createdAt: z.string(), revision: z.string(), state: z.string(),
+  draftId: z.string().optional(), projectId: z.string().optional(), workId: z.string().optional(), appliedHash: z.string().optional(),
+  decision: z.string().optional(), ignoredRound: z.string().optional(), condition: z.string().optional(), revisitAt: z.string().optional() });
+const submissions = z.object({ binding: bindingSchema, nextCursor: z.string().nullable().default(null), items: z.array(proposal), coverage: coverageSchema });
+const submitted = proposal.extend({ binding: bindingSchema });
 const statusSchema = z.object({
   binding: bindingSchema,
   connected: z.boolean(), vaultId: z.string().nullable().default(null), vaultName: z.string().nullable().default(null),
@@ -47,6 +110,18 @@ export function createMemoCardServer(connectionFile: string): McpServer {
       let value: unknown;
       if (operation === 'listVaults') value = await listVaults(connectionFile);
       else if (operation === 'queryNotes') value = await searchNotes(connectionFile, params);
+      else if (operation === 'discoverNotes' || operation === 'getLinks') {
+        const { notes, binding, coverage } = await visibleLibrary(connectionFile, params.vaultId);
+        const id = String(params.id ?? params.relatedTo ?? '').toLowerCase();
+        if (id && !notes.some(note => note.id === id)) {
+          throw new BridgeFailure('NOTE_NOT_FOUND', 'The requested note is unavailable.');
+        }
+        const result = operation === 'getLinks' ? relations(notes, id) : await discover(notes, { ...params, relatedTo: id || undefined });
+        // The service can rotate a grant while the adapter is computing a
+        // graph or loading the model. Discard that result before returning it.
+        await confirmReadScopes(connectionFile, [binding]);
+        value = { ...result, binding, coverage };
+      }
       else if (operation === 'listTags') value = await listTags(connectionFile, params);
       else {
         const native = await requestNativeWithBinding(connectionFile, operation, params);
@@ -54,6 +129,11 @@ export function createMemoCardServer(connectionFile: string): McpServer {
           throw new BridgeFailure('PROTOCOL_ERROR', 'Native response must be an object.');
         }
         value = { ...native.data, binding: native.binding };
+        if (operation === 'getNotes') {
+          const raw = knowledgePage.extend({ notes: z.array(summary.extend({ body: z.string() })) }).safeParse(value);
+          if (!raw.success) throw new BridgeFailure('PROTOCOL_ERROR', 'Invalid batch.');
+          value = { ...raw.data, notes: raw.data.notes.map(note => ({ ...note, origins: origins(note) })) };
+        }
       }
       const result = schema.safeParse(value);
       if (!result.success) throw new BridgeFailure('PROTOCOL_ERROR', 'Native response does not match the data contract.');
@@ -96,6 +176,39 @@ export function createMemoCardServer(connectionFile: string): McpServer {
     description: 'Read one active MemoCard note by ID, including its source URL for citations. Deleted notes are unavailable. Encoded results over 8 MiB return RESPONSE_TOO_LARGE; open those notes in local Web.',
     inputSchema: z.strictObject({ vaultId, id: z.string().min(1).max(128) }), outputSchema: noteSchema, annotations,
   }, params => call('getNote', params, noteSchema));
+  const paging = { vaultId, limit: z.number().int().min(1).max(100).optional(), cursor: z.string().max(512).optional() };
+  server.registerTool('discover_notes', {
+    description: 'Local hybrid retrieval within one authorized vault. Use query or relatedTo (note ID), optional exact property and creation time filters. Inspect passage, reasons, source, mode and coverage. Count sameSource only once.',
+    inputSchema: z.strictObject({ vaultId, query: z.string().max(1000).optional(), relatedTo: z.uuid().optional(),
+      fields: z.record(z.string(), z.string()).optional(), from: searchInput.shape.from, to: searchInput.shape.to,
+      lexicalOnly: z.boolean().optional(), limit: z.number().int().min(1).max(100).optional() }),
+    outputSchema: discovery, annotations,
+  }, params => call('discoverNotes', params, discovery));
+  server.registerTool('get_links', {
+    description: 'Visible incoming and outgoing references, relation, block or heading anchor, broken/ambiguous references and pending suggestions with reasons.',
+    inputSchema: z.strictObject({ vaultId, id: z.uuid() }), outputSchema: graph, annotations,
+  }, params => call('getLinks', params, graph));
+  server.registerTool('list_history', {
+    description: 'Local version metadata for a visible active note at its current path. Full historical content and confirmed restore are only available in the app.',
+    inputSchema: z.strictObject({ vaultId, id: z.uuid() }), outputSchema: history, annotations,
+  }, params => call('listHistory', params, history));
+  server.registerTool('list_properties', {
+    description: 'Discover optional properties and observed types in one authorized vault. Only allowedFields may be patched on a writable note.',
+    inputSchema: singleVault, outputSchema: catalog, annotations,
+  }, params => call('listProperties', params, catalog));
+  server.registerTool('list_notes', {
+    description: 'List visible active note metadata without bodies. Exact property filters use AND. Sort by a property key. One vault at a time.',
+    inputSchema: z.strictObject({ ...paging, fields: z.record(z.string(), z.string()).optional(), sortBy: z.string().optional(), descending: z.boolean().optional() }),
+    outputSchema: knowledgePage, annotations,
+  }, params => call('listNotes', params, knowledgePage));
+  server.registerTool('get_notes', {
+    description: 'Read up to 50 IDs from one vault with properties and paragraph origins. Unknown is not personal. Count sourceKeys once. AI and hypothetical examples are never decisions. Only anchored, explicitly confirmed passages record decisions.',
+    inputSchema: z.strictObject({ vaultId, ids: z.array(z.uuid()).min(1).max(50) }), outputSchema: batch, annotations,
+  }, params => call('getNotes', params, batch));
+  server.registerTool('list_changes', {
+    description: 'Per-vault changes since a checkpoint. Initially omit cursor. Continue nextCursor to the end, then persist checkpoint only on complete coverage. On stale cursor or changed binding discard that vault cache and rebuild. Fetch changed IDs with get_notes.',
+    inputSchema: z.strictObject(paging), outputSchema: changes, annotations,
+  }, params => call('listChanges', params, changes));
   server.registerTool('list_tags', {
     description: 'Sum active-note tag counts in all authorized vaults or restrict to vaultId or vaultIds. Check per-vault coverage.',
     inputSchema: z.strictObject(scope), outputSchema: tagsSchema, annotations,
@@ -109,6 +222,20 @@ export function createMemoCardServer(connectionFile: string): McpServer {
     inputSchema: z.strictObject({ vaultId, trashKey: trashKeyInput }), outputSchema: trashedNoteSchema, annotations,
   }, params => call('getTrashedNote', params, trashedNoteSchema));
   const writeAnnotations = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+  server.registerTool('patch_property', {
+    description: 'Change one explicitly allowed knowledge property after reading get_notes and list_properties. Requires current binding and contentHash. Never changes policy, attribution or property definitions.',
+    inputSchema: z.strictObject({ binding: bindingSchema, id: z.uuid(), baseHash: contentHashInput,
+      name: z.enum(['mc_kind', 'mc_source', 'mc_project', 'mc_stage', 'mc_review']), value: z.string().max(2048) }),
+    outputSchema: writeReceiptSchema, annotations: { ...writeAnnotations, destructiveHint: true },
+  }, params => call('patchProperty', params, writeReceiptSchema));
+  server.registerTool('submit_proposal', {
+    description: 'Stage one suggestion only. Read the exact sources first. Use a new UUID, kind edit with one source and full replacement Markdown sample, or idea with a short sample. Reuse the same UUID for identical retries. Only the user can review, approve, defer or record decisions.',
+    inputSchema: proposalInput.extend({ binding: bindingSchema }), outputSchema: submitted, annotations: writeAnnotations,
+  }, params => call('submitProposal', params, submitted));
+  server.registerTool('list_proposals', {
+    description: 'Read authorized proposals and user feedback. Do not infer durable preferences from temporary feedback. Only decision records express explicit long-term consent. Pass round to omit suggestions ignored for that round. Follow nextCursor. Check deferred conditions before resurfacing.',
+    inputSchema: z.strictObject({ vaultId, cursor: z.string().max(512).optional(), round: z.string().min(1).max(128).optional() }), outputSchema: submissions, annotations,
+  }, params => call('listProposals', params, submissions));
   server.registerTool('create_note', {
     description: 'Create a MemoCard note in the binding returned by get_status. A changed vault instance is rejected. Body is Markdown; use #tags in the body. Optional id is a new UUID for checking the outcome after a timeout. Existing notes are never overwritten. Returns a compact receipt; use get_note to read the saved body.',
     inputSchema: z.strictObject({ binding: bindingSchema, id: z.uuid().optional(), title: z.string().max(512).optional(), body: z.string().max(8 * 1024 * 1024) }),

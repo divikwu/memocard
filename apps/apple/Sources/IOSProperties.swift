@@ -73,7 +73,9 @@ struct PropertyEntry: Identifiable {
     var title: String {
         [
             "system:tags": "标签", "system:filename": "文件名", "system:contentType": "内容类型", "system:updatedAt": "更新时间",
-            "system:createdAt": "创建时间",
+            "system:createdAt": "创建时间", "property:mc_kind": "类型", "property:mc_source": "来源",
+            "property:mc_project": "项目", "property:mc_stage": "创作状态", "property:mc_review": "回顾日期",
+            "property:mc_origins": "段落来源",
         ][key] ?? id
     }
     var text: String {
@@ -157,6 +159,28 @@ struct IOSProperties: View {
         if field.key == "system:tags" { values.append(contentsOf: session.captureTags) }
         var seen = Set<String>()
         return values.filter { seen.insert($0).inserted }
+    }
+    // Match Web/MCP anchoring. A moved exact line remains valid. Missing,
+    // repeated or contradictory quotations cannot establish a decision.
+    private func attributedText(_ field: PropertyEntry) -> String? {
+        guard field.key == "property:mc_origins", field.type == "text" else { return nil }
+        struct Mark: Decodable { let quote, kind, source: String }
+        let labels = ["experience": "本人经历", "opinion": "本人观点", "external": "外部引用",
+                      "ai": "AI 建议", "example": "假设示例", "decision": "本人确认的决定"]
+        let data = Data(field.text.utf8)
+        guard let values = try? JSONDecoder().decode([[String: String]].self, from: data),
+              values.allSatisfy({ $0.count == 3 }),
+              let marks = try? JSONDecoder().decode([Mark].self, from: data),
+              marks.allSatisfy({ labels[$0.kind] != nil && !$0.quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+        else { return nil }
+        let lines = session.body.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        let counts = Dictionary(grouping: lines, by: { $0 }).mapValues(\.count)
+        let kinds = Dictionary(grouping: marks, by: \.quote).mapValues { Set($0.map(\.kind)) }
+        return marks.map { mark in
+            let anchored = counts[mark.quote] == 1 && kinds[mark.quote]?.count == 1
+            let kind = anchored ? labels[mark.kind]! : "原文变化或重复，待复核"
+            return kind + (mark.source.isEmpty ? "" : " · " + mark.source) + "\n" + mark.quote
+        }.joined(separator: "\n\n")
     }
     private func displayValue(_ field: PropertyEntry) -> String {
         if field.key == "system:createdAt", let date = noteDate(field.text) {
@@ -303,9 +327,10 @@ struct IOSProperties: View {
 
     private func row(_ field: PropertyEntry) -> some View {
         let title = labels[field.key] ?? field.title
-        let value = displayValue(field)
+        let attribution = attributedText(field)
+        let value = attribution ?? displayValue(field)
         let pills = pills(for: field)
-        let editable = writable && field.raw["editable"] as? Bool == true
+        let editable = writable && attribution == nil && field.raw["editable"] as? Bool == true
         let alignThumbnail = !configuring && field.type == "image" && !value.isEmpty
         let alignText = !configuring && field.type != "checkbox" && !alignThumbnail
             && pills.isEmpty

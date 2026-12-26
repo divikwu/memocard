@@ -86,6 +86,10 @@ final class ServiceHostController {
                 defaults.set(true, forKey: "mcpEnabled")
                 MCPAuthorization.grantWrites(in: defaults)
             case "enable": try await host.enableMCP()
+            case "rules":
+                guard let vault = host.mcpVaults.first(where: { $0.name == command["name"] }),
+                      let rules = command["rules"] else { throw NSError(domain: "BAD_FIXTURE", code: 1) }
+                try await host.setMCPRules(for: vault.id, rules: rules)
             case "access":
                 guard let vault = host.mcpVaults.first(where: { $0.name == command["name"] }),
                       let access = command["access"].flatMap(MCPAccess.init(rawValue:)) else { throw NSError(domain: "BAD_FIXTURE", code: 1) }

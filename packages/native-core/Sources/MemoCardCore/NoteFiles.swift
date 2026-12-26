@@ -92,17 +92,19 @@ func noteLinkCandidates(_ target: String, sourcePath: String, paths: [String], w
     return []
 }
 
-func rewriteNoteLinks(_ source: String, sourcePath: String, paths: [String], renames: [String: String]) -> String {
+func rewriteNoteLinks(_ source: String, sourcePath: String, paths: [String], renames: [String: String],
+                      observe: (([String]) -> Void)? = nil) -> String {
     let text = source as NSString, full = NSRange(location: 0, length: text.length)
     let header = try! NSRegularExpression(pattern: #"^(?:\uFEFF)?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)"#)
-    let bodyStart = header.firstMatch(in: source, range: full).map { NSMaxRange($0.range) } ?? 0
+    let bodyStart = observe == nil ? (header.firstMatch(in: source, range: full).map { NSMaxRange($0.range) } ?? 0) : 0
     let bodyRange = NSRange(location: bodyStart, length: full.length - bodyStart)
     let literals = try! NSRegularExpression(pattern: #"(?m)^ {0,3}(?=`{3,}[^`\n]*\n|~{3,})(([`~])\2{2,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1\2*[ \t]*\r?(?:\n|$)|(?![\s\S]))|(?<!`)(`+)(?!`)(?:(?!\r?\n(?:[ \t]*\r?\n| {0,3}(?:`{3,}|~{3,})))[\s\S])*?(?<!`)\3(?!`)|^(?: {4}| {0,3}\t)[^\n]*|<!--[\s\S]*?-->"#)
     let protected = literals.matches(in: source, range: bodyRange).map(\.range)
     func destination(_ target: String, wiki: Bool) -> String {
         let components = target.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
         let raw = String(components[0]), fragment = components.count > 1 ? "#" + components[1] : ""
-        let matches = noteLinkCandidates(raw, sourcePath: sourcePath, paths: paths, wiki: wiki)
+        let matches = noteLinkCandidates(observe == nil ? raw : raw.trimmingCharacters(in: .whitespaces), sourcePath: sourcePath, paths: paths, wiki: wiki)
+        observe?(matches)
         guard matches.count == 1, var next = renames[matches[0]] else { return target }
         if !raw.lowercased().hasSuffix(".md") && !fileTitle(next).lowercased().hasSuffix(".md") { next = String(next.dropLast(3)) }
         if !wiki {
@@ -114,18 +116,19 @@ func rewriteNoteLinks(_ source: String, sourcePath: String, paths: [String], ren
         return next + fragment
     }
     let pattern = try! NSRegularExpression(pattern: #"(?m)!?\[\[([^\]\n]+)\]\]|!?\[(?:\\.|[^\]\\\n])*\]\([ \t]*(<[^>\n]+>|(?:\\.|[^\s()\\]|\([^()\n]*\))+)(?=[\s)])|^ {0,3}\[[^\]\n]+\]:[ \t]*(<[^>\n]+>|[^\s\n]+)"#)
-    let result = NSMutableString(string: source)
+    let result = observe == nil ? NSMutableString(string: source) : nil
     for match in pattern.matches(in: source, range: bodyRange).reversed() {
         if protected.contains(where: { NSLocationInRange(match.range.location, $0) }) { continue }
         if match.range(at: 1).location != NSNotFound {
             let range = match.range(at: 1), value = text.substring(with: range)
             let parts = value.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
-            result.replaceCharacters(in: range, with: destination(String(parts[0]), wiki: true) + (parts.count > 1 ? "|" + parts[1] : ""))
+            let next = destination(String(parts[0]), wiki: true)
+            result?.replaceCharacters(in: range, with: next + (parts.count > 1 ? "|" + parts[1] : ""))
         } else {
             let range = match.range(at: match.range(at: 2).location == NSNotFound ? 3 : 2), value = text.substring(with: range), angle = value.hasPrefix("<")
             let target = angle ? String(value.dropFirst().dropLast()) : value, next = destination(target, wiki: false)
-            result.replaceCharacters(in: range, with: angle ? "<" + next + ">" : next)
+            result?.replaceCharacters(in: range, with: angle ? "<" + next + ">" : next)
         }
     }
-    return result as String
+    return result as String? ?? source
 }

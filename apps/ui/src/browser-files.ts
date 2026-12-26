@@ -66,14 +66,12 @@ function documentTags(doc: Document): string[] {
 export async function parseBrowserNote(bytes: Uint8Array, relativePath: string, vaultId: string): Promise<ParsedBrowserNote> {
   if (bytes.byteLength > maxNoteBytes) throw new BrowserVaultError("NOTE_TOO_LARGE", "单条 Markdown 最大支持 8 MiB。");
   let text: string;
-  try { text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes).replace(/\r\n/g, "\n"); }
+  try { text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); }
   catch { throw new BrowserVaultError("INVALID_NOTE", "笔记必须为 UTF-8 Markdown 文件。"); }
-  const closing = /\n---(?:\n|$)/g;
-  closing.lastIndex = 4;
-  const end = closing.exec(text);
-  if (!text.startsWith("---\n") || !end) throw new BrowserVaultError("INVALID_FRONTMATTER", "笔记需要完整的 YAML frontmatter。");
-  const header = text.slice(0, end.index + end[0].length);
-  const doc = parseDocument(text.slice(4, end.index).replace(legacyTitleLine, ""), { schema: "yaml-1.1", uniqueKeys: true, prettyErrors: false });
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+  if (!match) throw new BrowserVaultError("INVALID_FRONTMATTER", "笔记需要完整的 YAML frontmatter。");
+  const header = match[0];
+  const doc = parseDocument(match[1]!.replace(legacyTitleLine, ""), { schema: "yaml-1.1", uniqueKeys: true, prettyErrors: false });
   if (doc.errors.length || !isMap(doc.contents) || doc.contents.items.some(({ key }) => !isScalar(key) || typeof key.value !== "string")) {
     throw new BrowserVaultError("INVALID_FRONTMATTER", "Frontmatter 必须是无重复字符串键的 YAML 对象。");
   }
@@ -88,7 +86,7 @@ export async function parseBrowserNote(bytes: Uint8Array, relativePath: string, 
   const id = canonicalId(scalar("id"));
   const createdAt = scalar("createdAt"), updatedAt = scalar("updatedAt");
   parseDate(createdAt); parseDate(updatedAt);
-  const { title, body } = noteContent(relativePath, header, text.slice(header.length));
+  const { title, body } = noteContent(relativePath, header, text.slice(header.length).replace(/\r\n/g, "\n"));
   const tags = [...new Set([...documentTags(doc), ...inlineTags(body)])];
   const deletedNode = doc.get("deletedAt", true);
   const deletedAt = deletedNode === undefined || (isScalar(deletedNode) && deletedNode.value === null) ? undefined : scalar("deletedAt");
@@ -98,6 +96,24 @@ export async function parseBrowserNote(bytes: Uint8Array, relativePath: string, 
     body, contentHash: await sha256(bytes), relativePath,
     sourceUrl: `memocard://note/${id}?vault=${vaultId}`,
   } };
+}
+
+// Retain the original YAML token stream, including comments and nested numbers
+// that cannot round-trip through JavaScript numbers. Only update the v1 clock.
+export function encodeLegacyEdit(original: ParsedBrowserNote, updatedAt: string, body: string, title?: string) {
+  const header = withoutLegacyNoteTitle(original.header ?? '');
+  const opening = headerOpening.exec(header)?.[0];
+  const stamp = original.frontmatter.get('updatedAt', true);
+  if (!opening || !isScalar(stamp) || !stamp.range || stamp.type?.startsWith('BLOCK')) {
+    throw new BrowserVaultError('INVALID_FRONTMATTER', '无法无损更新时间，请检查原文件的 updatedAt。');
+  }
+  const from = opening.length + stamp.range[0], to = opening.length + stamp.range[1];
+  const quote = stamp.type === 'QUOTE_DOUBLE' ? '"' : stamp.type === 'QUOTE_SINGLE' ? "'" : '';
+  const newline = header.includes('\r\n') ? '\r\n' : '\n';
+  const changed = header.slice(0, from) + quote + updatedAt + quote + header.slice(to);
+  const bytes = new TextEncoder().encode(changed + (changed.endsWith('---') ? newline : '') + bodyWithNoteTitle(body, title, newline));
+  if (bytes.byteLength > maxNoteBytes) throw new BrowserVaultError('NOTE_TOO_LARGE', '单条 Markdown 最大支持 8 MiB。');
+  return bytes;
 }
 
 export function encodeBrowserNote(frontmatter: Document, body: string, title?: string): Uint8Array {

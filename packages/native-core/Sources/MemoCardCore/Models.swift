@@ -291,7 +291,9 @@ func parseNote(_ data: Data, relativePath: String, vaultID: String) throws -> Pa
         throw VaultError(code: "INVALID_NOTE", message: "笔记必须为 UTF-8 Markdown 文件。")
     }
     // Normalize line endings only for parsing; hashes always cover the original bytes.
-    let text = source.replacingOccurrences(of: "\r\n", with: "\n")
+    let raw = data.starts(with: [0xEF, 0xBB, 0xBF]) ? String(decoding: data, as: UTF8.self) : source
+    let hasBOM = raw.hasPrefix("\u{FEFF}")
+    let text = raw.dropFirst(hasBOM ? 1 : 0).replacingOccurrences(of: "\r\n", with: "\n")
     guard text.hasPrefix("---\n"), let end = text.range(of: #"\n---(?:\n|$)"#, options: .regularExpression,
         range: text.index(text.startIndex, offsetBy: 4)..<text.endIndex) else {
         throw VaultError(code: "INVALID_FRONTMATTER", message: "笔记需要完整的 YAML frontmatter。")
@@ -327,7 +329,8 @@ func parseNote(_ data: Data, relativePath: String, vaultID: String) throws -> Pa
         _ = try parseDate(date)
         deleted = date
     }
-    let header = String(text[..<end.upperBound])
+    // Swift counts CRLF as one Character, the same as the normalized LF.
+    let header = String(raw.prefix(text[..<end.upperBound].count + (hasBOM ? 1 : 0)))
     let (title, body) = noteContent(String(text[end.upperBound...]), path: relativePath, header: header)
     let tags = try validatedTags(propertyTags(root["tags"]) + inlineTags(body))
     return ParsedNote(note: Note(
@@ -338,8 +341,25 @@ func parseNote(_ data: Data, relativePath: String, vaultID: String) throws -> Pa
     ), frontmatter: root, createdDate: createdDate, identityCreatedAt: created, originalHeader: header)
 }
 
-func encodedNote(frontmatter: Node, body: String, originalHeader: String?, displayTitle: String?) throws -> Data {
-    let yaml = try preservingPropertyTypes(Yams.serialize(node: frontmatter, allowUnicode: true), originalHeader: originalHeader)
+func encodedNote(frontmatter: Node, body: String, original: ParsedNote?, displayTitle: String?) throws -> Data {
+    if let original, let header = original.originalHeader {
+        // Replace only the parsed top-level timestamp. Reserializing a legacy
+        // document loses comments, unknown scalar spellings and newline style.
+        let invalid = VaultError(code: "INVALID_FRONTMATTER", message: "无法无损更新时间，请检查原文件的 updatedAt。")
+        guard let mark = original.frontmatter["updatedAt"]?.mark, let time = frontmatter["updatedAt"]?.scalar?.string,
+              mark.line > 0, mark.column > 0 else { throw invalid }
+        let lines = header.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        guard lines.indices.contains(mark.line) else { throw invalid }
+        let line = lines[mark.line].unicodeScalars.dropFirst(mark.column - 1)
+        let start = line.dropFirst(line.first == "'" || line.first == "\"" ? 1 : 0).startIndex
+        let token = header[start...].prefix(original.note.updatedAt.count)
+        guard token == original.note.updatedAt[...] else { throw invalid }
+        var updated = header.replacingCharacters(in: token.startIndex..<token.endIndex, with: time)
+        let newline = header.contains("\r\n") ? "\r\n" : "\n"
+        if updated.hasSuffix("---") { updated += newline }
+        return Data((withoutLegacyNoteTitle(updated) + bodyWithNoteTitle(body, title: displayTitle, newline: newline)).utf8)
+    }
+    let yaml = try preservingPropertyTypes(Yams.serialize(node: frontmatter, allowUnicode: true), originalHeader: nil)
     return Data(("---\n" + yaml + "---\n" + bodyWithNoteTitle(body, title: displayTitle, newline: "\n")).utf8)
 }
 

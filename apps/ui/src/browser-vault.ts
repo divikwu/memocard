@@ -1,10 +1,9 @@
 import type { BridgeRequest, BridgeResponse, ContentType, Coverage, Note, NotePage, NoteQuickFilter, PropertyChange, VaultStatus } from "@memocard/contracts";
-import type { Document } from "yaml";
 import { createId } from "./uuid";
 import { inlineTags } from "./inline-tags";
 import { BrowserVaultError, canonicalId, fileAt, fileError, parseDate, readBytes, safeParts, sha256, validatedTags } from "./browser-file-io";
 import type { parseBrowserNote, parseObsidianNote } from "./browser-files";
-import type { BrowserDirectoryHandle, BrowserFileHandle, BrowserPicker, BrowserWritable, ParsedBrowserNote } from "./browser-files";
+import type { BrowserDirectoryHandle, BrowserPicker, BrowserWritable, ParsedBrowserNote } from "./browser-files";
 import { IndexedDBVaultStorage } from "./browser-storage";
 import type { BrowserDraft, BrowserVaultStorage, StoredSelection } from "./browser-storage";
 import { readNotePins, resolvedNotePins, setNotePinned } from "./browser-note-pins";
@@ -19,7 +18,7 @@ type Metadata = { formatVersion: 1 | 2; vaultId: string };
 type Binding = StoredSelection & { binding: string };
 type Snapshot = { folders: string[]; parsed: ParsedBrowserNote[]; duplicateIds: Set<string>; coverage: Coverage };
 type ParsedCacheEntry = { hash: string; vaultId: string; identityId?: string; createdAt?: string; modified?: number; parsed: ParsedBrowserNote; quickFilters?: NoteQuickFilter[] };
-type Save = { id: string; title?: string; body: string; tags: string[]; inheritedTags?: string[]; pendingProperties?: PropertyChange[]; baseHash: string | null; relativePath?: string; draftKey: string };
+export type Save = { id: string; title?: string; body: string; tags: string[]; inheritedTags?: string[]; pendingProperties?: PropertyChange[]; baseHash: string | null; relativePath?: string; draftKey: string };
 type BrowserLock = <T>(name: string, task: () => Promise<T>) => Promise<T>;
 type Options = {
   storage?: BrowserVaultStorage;
@@ -31,7 +30,7 @@ type Options = {
   parseCompatible?: typeof parseObsidianNote;
 };
 const propertyOperations = ["getNoteProperties", "updateNoteProperty", "setNoteCreatedAt"];
-const operations = ["getStatus", "queryNotes", "getNote", "saveNote", ...propertyOperations, "getPropertyLabels", "renamePropertyLabel", "getPropertyLayout", "setPropertyLayout", "getPropertyIcons", "setPropertyIcon", "getNotePins", "setNotePinned", "getTagPreferences", "setTagPreferences", "listTags", "listFolders", "resolveLink", "getPhotoInfo", "saveDraft", "getDrafts", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "importAttachment"];
+const operations = ["listHistory", "getRevision", "restoreRevision", "listNotes", "getStatus", "queryNotes", "getNote", "saveNote", ...propertyOperations, "getPropertyLabels", "renamePropertyLabel", "getPropertyLayout", "setPropertyLayout", "getPropertyIcons", "setPropertyIcon", "getNotePins", "setNotePinned", "getTagPreferences", "setTagPreferences", "listTags", "listFolders", "resolveLink", "getPhotoInfo", "saveDraft", "getDrafts", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "importAttachment"];
 const coverageEmpty = (): Coverage => ({ complete: false, indexed: 0, pending: 0, issues: 0, indexedAt: null });
 const now = () => new Date().toISOString();
 const textBytes = (text: string) => new TextEncoder().encode(text);
@@ -465,7 +464,6 @@ export class BrowserVault {
     return this.lock(`memocard:browser:vault:${selected.vaultId}`, async () => {
       this.requireBinding(selected);
       const snapshot = await this.scan(selected);
-      const [{ Document }, { encodeBrowserNote, encodeObsidianNote, noteTitleOverride, parseBrowserNote, parseObsidianNote }] = await Promise.all([import("yaml"), import("./browser-files")]);
       if (snapshot.duplicateIds.has(save.id)) throw new BrowserVaultError("DUPLICATE_ID", "多份文件使用同一个 ID，无法覆盖保存。");
       if (!snapshot.coverage.complete) throw new BrowserVaultError("SCAN_INCOMPLETE", "笔记库包含不可读或格式异常文件；草稿已保留，处理后再提交。", true);
       const existing = snapshot.parsed.find(({ note }) => note.id === save.id);
@@ -485,95 +483,12 @@ export class BrowserVault {
       }
       return this.lock(`memocard:browser:index:${this.scope(selected)}`, async () => {
         const path = existing?.note.relativePath ?? this.newNotePath(requestedPath, save.id, snapshot);
-        let file: BrowserFileHandle | undefined;
-        try { file = await fileAt(selected.handle, path, this.compatible ? "vault" : "notes"); } catch (error) { if (!missing(error)) throw error; }
-        if (file && !existing) throw new BrowserVaultError("HASH_CONFLICT", "目标文件已存在，原文未被覆盖。");
-        if (!file && existing) throw new BrowserVaultError("NOTE_NOT_FOUND", "原文件已移除，不能从旧草稿自动恢复。");
-        let frontmatter: Document;
-        let original: ParsedBrowserNote | undefined;
-        let before: string | null = null;
-        if (file) {
-          const bytes = await readBytes(file);
-          before = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
-          if (await sha256(bytes) !== save.baseHash) throw new BrowserVaultError("HASH_CONFLICT", "文件已在其他位置修改，原文未被覆盖；草稿仍然保留。");
-          const parsed = this.compatible ? await parseObsidianNote(bytes, path, selected.vaultId, { id: save.id, path, hash: save.baseHash!, createdAt: existing!.identityCreatedAt }, (await file.getFile()).lastModified) : await parseBrowserNote(bytes, path, selected.vaultId);
-          original = parsed;
-          if (parsed.note.id !== save.id || parsed.note.deletedAt) throw new BrowserVaultError("HASH_CONFLICT", "目标文件的身份或删除状态已改变。");
-          frontmatter = parsed.frontmatter;
-        } else {
-          frontmatter = new Document({ id: save.id, createdAt: now() }, { schema: "yaml-1.1" });
-        }
-        if (!this.compatible) frontmatter.set("updatedAt", now());
-        const title = noteTitleOverride(save.title, original, path);
-        let bytes = this.compatible ? encodeObsidianNote(original, save.body, title) : encodeBrowserNote(frontmatter, save.body, title);
-        let definitionSource:string | null = null;
-        if (!existing) {
-          const { inheritedProperties, parsePropertyDefinitions, propertyDefinitionPath } = await import('./property-definitions');
-          const { readProperties } = await import('./note-properties');
-          const { patchProperty } = await import('./patch-note-property');
-          const { renameSource } = await import('./browser-rename');
-          definitionSource = await renameSource(selected.handle,propertyDefinitionPath,this.compatible);
-          let definitions;
-          try { definitions = parsePropertyDefinitions(definitionSource ?? ''); }
-          catch { throw new BrowserVaultError('INVALID_PROPERTY','属性定义配置无法读取，请检查 .memocard/property-definitions.json。'); }
-          const all = snapshot.parsed.filter(item => !item.note.deletedAt).sort((a,b) => a.note.relativePath.localeCompare(b.note.relativePath)).flatMap(item => readProperties(item.source ?? `---\n${item.frontmatter.toString()}---\n`,item.note.contentHash).properties);
-          let source = new TextDecoder().decode(bytes);
-          for (const property of inheritedProperties(all,definitions)) source = patchProperty(source,{name:property.name,type:property.type as import('@memocard/contracts').PropertyType,value:property.value,options:property.options,create:true});
-          if (save.inheritedTags?.length) source = patchProperty(source,{name:'tags',type:'list',value:save.inheritedTags});
-          bytes = textBytes(source);
-        }
-        if (bytes.length > 8 * 1024 * 1024) throw new BrowserVaultError('NOTE_TOO_LARGE','单条 Markdown 最大支持 8 MiB。');
-        const identity = {id:save.id,path,hash:await sha256(bytes),createdAt:existing?.identityCreatedAt ?? now()};
-        const saved = this.compatible ? await parseObsidianNote(bytes, path, selected.vaultId, identity, Date.now()) : await parseBrowserNote(bytes, path, selected.vaultId);
-        const newlyCreated = !file;
-        await this.active(selected);
-        file ??= await fileAt(selected.handle, path, this.compatible ? "vault" : "notes", true);
-        let stream: BrowserWritable | undefined;
-        try {
-          const {commitSource} = await import('./browser-rename');
-          await commitSource(selected.handle,this.compatible,this.storage,this.scope(selected),{path,before,after:new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)},identity,()=>this.active(selected),async()=>{
-            try {
-              stream = await file.createWritable({ mode: "exclusive" });
-              const verify = async () => {
-                await this.active(selected);
-                const current = await fileAt(selected.handle, path, this.compatible ? "vault" : "notes");
-                if (!await current.isSameEntry(file!)) throw new BrowserVaultError("HASH_CONFLICT", "文件路径已被外部修改，草稿仍然保留。");
-                const source = await readBytes(current);
-                if (newlyCreated ? source.byteLength !== 0 : await sha256(source) !== save.baseHash) {
-                  throw new BrowserVaultError("HASH_CONFLICT", "文件已在其他位置修改，原文未被覆盖；草稿仍然保留。");
-                }
-                if (newlyCreated) {
-                  const { renameSource } = await import('./browser-rename');
-                  const { propertyDefinitionPath } = await import('./property-definitions');
-                  if (await renameSource(selected.handle,propertyDefinitionPath,this.compatible) !== definitionSource) throw new BrowserVaultError('HASH_CONFLICT','属性定义已修改，请重新保存。');
-                }
-                this.requireBinding(selected);
-              };
-              await verify();
-              await stream.write(bytes);
-              // The browser stages writes until close. It offers no OS-wide compare-and-swap;
-              // external editors can still change the file in the final check/close interval.
-              await verify();
-              await stream.close();
-              stream = undefined;
-            } catch (error) { await stream?.abort().catch(() => undefined); stream = undefined; throw error; }
-          });
-        } catch (error) {
-          await stream?.abort().catch(() => undefined);
-          if (newlyCreated) {
-            // Remove only our still-empty placeholder, never a file another editor filled.
-            try {
-              const current = await fileAt(selected.handle, path, this.compatible ? "vault" : "notes");
-              if (await current.isSameEntry(file) && (await current.getFile()).size === 0) {
-                let directory = selected.handle;
-                const parts = path.split("/");
-                for (const part of parts.slice(0, -1)) directory = await directory.getDirectoryHandle(part);
-                await directory.removeEntry(parts.at(-1)!);
-              }
-            } catch { /* Preserve recovery evidence when cleanup is uncertain. */ }
-          }
-          throw error;
-        }
+        const { saveBrowserSource } = await import('./browser-save');
+        this.requireBinding(selected);
+        const saved = await saveBrowserSource({
+          selected, save, existing, parsed: snapshot.parsed, path, compatible: this.compatible, storage: this.storage,
+          scope: this.scope(selected), active: () => this.active(selected), requireBinding: () => this.requireBinding(selected),
+        });
         try {
           await this.storage.removeMatchingDraft(this.scope(selected), { ...draft, pendingProperties: [] });
           const recovered = [...this.recoveredDrafts.values()].find((value) => value.key === draft.draftKey);
@@ -757,7 +672,7 @@ export class BrowserVault {
     if (operation === "getEnvironment") return this.environment();
     if (operation === "getStatus") return this.status(selected);
     this.requireBinding(selected, operation === "getPhotoInfo" ? checkString(params.vaultBinding, "vaultBinding") : params.vaultBinding);
-    if (["queryNotes", "listTags", "getNoteProperties", "updateNoteProperty", "setNoteCreatedAt", "getNote", "saveNote", "saveDraft", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "importAttachment"].includes(operation) && params.vaultId !== undefined && params.vaultId !== selected.vaultId) throw new BrowserVaultError('VAULT_CHANGED', '笔记库已切换，请重新打开笔记。');
+    if (["listHistory", "getRevision", "restoreRevision", "listNotes", "queryNotes", "listTags", "getNoteProperties", "updateNoteProperty", "setNoteCreatedAt", "getNote", "saveNote", "saveDraft", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "importAttachment"].includes(operation) && params.vaultId !== undefined && params.vaultId !== selected.vaultId) throw new BrowserVaultError('VAULT_CHANGED', '笔记库已切换，请重新打开笔记。');
     if (operation === "getPhotoInfo") {
       await this.active(selected);
       const { browserPhotoInfo } = await import("./browser-photo-info");
@@ -829,6 +744,21 @@ export class BrowserVault {
         const snapshot = await this.scan(selected);
         return this.lock(`memocard:browser:index:${this.scope(selected)}`, () => propertyOperation(operation, params, selected, this.compatible, this.storage, () => this.active(selected), () => Promise.resolve(snapshot)));
       }).finally(() => this.invalidateSnapshot());
+    }
+    if (["listHistory", "getRevision", "restoreRevision"].includes(operation)) {
+      const { browserHistory } = await import('./browser-history');
+      return this.lock(`memocard:browser:vault:${selected.vaultId}`, async () => {
+        const snapshot = await this.scan(selected);
+        return this.lock(`memocard:browser:index:${this.scope(selected)}`, () =>
+          browserHistory(operation, params, snapshot, selected, this.compatible, this.storage, this.scope(selected), () => this.active(selected)));
+      }).finally(() => this.invalidateSnapshot());
+    }
+    if (operation === "listNotes") {
+      const { browserKnowledgePage } = await import('./browser-knowledge');
+      const snapshot = await this.scan(selected);
+      const page = await browserKnowledgePage(snapshot, selected.binding, params);
+      await this.active(selected);
+      return page;
     }
     if (operation === "queryNotes") return this.query(selected, params);
     if (operation === "importAttachment") return this.attachment(selected, params);

@@ -1,1 +1,1 @@
-{"name":"@memocard/contracts","version":"0.1.0","private":true,"type":"module","exports":"./index.ts"}
+{"name":"@memocard/contracts","version":"0.1.0","private":true,"type":"module","exports":{".":"./index.ts","./knowledge":"./knowledge.ts","./link-candidates":"./link-candidates.ts","./links":"./links.ts","./discovery":"./discovery.ts"}}

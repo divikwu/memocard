@@ -156,7 +156,8 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let offline = current != .off && !host.mcpOnline(vault.id)
             let duplicate = vaults.contains { $0.name == vault.name && $0.id != vault.id }
             let name = duplicate ? "\(vault.name) (\(vault.id.prefix(8)))" : vault.name
-            let title = "\(name) · \(current.title)" + (offline ? "（未连接）" : "")
+            let scoped = !host.mcpRules(for: vault.id).isEmpty
+            let title = "\(name) · \(current.title)" + (scoped ? " · 已设规则" : "") + (offline ? "（未连接）" : "")
             let row = list.addItem(withTitle: title, action: nil, keyEquivalent: "")
             let choices = NSMenu()
             choices.autoenablesItems = false
@@ -168,6 +169,10 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 option.representedObject = (vault.id, access)
                 choices.addItem(option)
             }
+            let rules = item("笔记范围与属性…", #selector(editMCPRules(_:)))
+            rules.representedObject = (vault.id, name)
+            choices.addItem(.separator())
+            choices.addItem(rules)
             row.submenu = choices
         }
         entry.submenu = list
@@ -219,6 +224,37 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openWeb() { run { try await self.host.openWeb() } }
     @objc private func copyLink() { run { try await self.host.copyWebLink() } }
     @objc private func stopWeb() { host.stopWeb(); rebuildMenu() }
+    @objc private func editMCPRules(_ sender: NSMenuItem) {
+        guard let (id, name) = sender.representedObject as? (String, String) else { return }
+        let alert = NSAlert()
+        alert.messageText = name + " · MCP 范围"
+        alert.informativeText = """
+        关闭访问时也能预设规则，保存不会开启访问。重新授权沿用已存规则。
+        每行一条规则，后面的匹配优先。无范围规则时沿用整库权限。有范围规则时，未匹配笔记不可见，禁止新建和改名。只读库不能写入。
+        read *（只读全部）
+        hide 私人/（隐藏目录）
+        write 项目/草案.md（允许修改，路径也可换成 id:笔记UUID）
+        属性修改需另加 field mc_project 等规则。可选 mc_kind、mc_project、mc_source、mc_stage、mc_review。输入时省略括号说明。
+        """
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 390, height: 162))
+        scroll.hasVerticalScroller = true
+        let text = NSTextView(frame: scroll.bounds)
+        text.isRichText = false
+        text.isAutomaticQuoteSubstitutionEnabled = false
+        text.isAutomaticDashSubstitutionEnabled = false
+        text.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        text.string = host.mcpRules(for: id)
+        scroll.documentView = text
+        alert.accessoryView = scroll
+        alert.addButton(withTitle: host.mcpAccess(for: id) == .off ? "保存规则" : "确认更新授权")
+        alert.addButton(withTitle: "取消")
+        alert.window.initialFirstResponder = text
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let rules = text.string
+        run(failureTitle: "无法更新笔记范围") { try await self.host.setMCPRules(for: id, rules: rules) }
+    }
+
     @objc private func changeMCPAccess(_ sender: NSMenuItem) {
         guard let (id, access) = sender.representedObject as? (String, MCPAccess) else { return }
         run(failureTitle: "无法更新 MCP 权限") {

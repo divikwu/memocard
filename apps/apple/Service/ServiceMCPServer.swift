@@ -6,7 +6,7 @@ import Foundation
 final class ServiceMCPServer {
     typealias Handler = @MainActor (String, [String: Any]) async -> [String: Any]
     static let fileName = "service-connection.json"
-    private static let operations: Set<String> = ["getStatus", "queryNotes", "getNote", "listTags", "getTrash", "getTrashedNote", "createNote", "updateNote", "deleteNote", "restoreNote"]
+    private static let operations = LocalReadServer.operations
     struct Export: Encodable {
         let vaultId: String
         let name: String
@@ -31,12 +31,12 @@ final class ServiceMCPServer {
         requests.removeAll()
     }
 
-    func start(vaultID: String, writable: Bool, handler: @escaping Handler) async throws {
+    func start(vaultID: String, writable: Bool, excluded: Set<String> = [], handler: @escaping Handler) async throws {
         stop()
         let attempt = generation
         let candidate = LocalReadServer(vaultId: vaultID, allowsWrites: writable) { [weak self] operation, params in
             guard let self else { return Self.failure("APP_NOT_RUNNING", "后台服务已退出") }
-            return await self.respond(operation, params, generation: attempt, handler: handler)
+            return await self.respond(operation, params, generation: attempt, excluded: excluded, handler: handler)
         }
         server = candidate
         do {
@@ -51,14 +51,19 @@ final class ServiceMCPServer {
         }
     }
 
-    private func respond(_ operation: String, _ params: [String: Any], generation expected: UUID,
+    private func respond(_ operation: String, _ params: [String: Any], generation expected: UUID, excluded: Set<String>,
                          handler: @escaping Handler) async -> [String: Any] {
         guard generation == expected, running,
               let config = configuration else { return Self.failure("UNAUTHORIZED", "MCP 实例已失效") }
         guard Self.operations.contains(operation), params["deleted"] as? Bool != true else {
             return Self.failure("UNAUTHORIZED", "不允许此 MCP 操作")
         }
-        if ["createNote", "updateNote", "deleteNote", "restoreNote"].contains(operation) {
+        // A derived or multi-vault result may outlive its first response.
+        // Confirm this live listener without reading the vault a second time.
+        if operation == "getStatus", params["validateBindingOnly"] as? Bool == true {
+            return ["ok": true, "data": ["connected": true, "vaultId": config.vaultId]]
+        }
+        if LocalReadServer.writes.contains(operation) {
             guard writesEnabled else { return Self.failure("WRITE_DISABLED", "请明确启用后台服务 MCP 写入") }
             guard let binding = params["binding"] as? [String: Any],
                   binding["vaultId"] as? String == config.vaultId,
@@ -85,7 +90,7 @@ final class ServiceMCPServer {
             return Self.failure("NOT_FOUND", "笔记已删除")
         }
         if operation == "getStatus", var status = reply["data"] as? [String: Any] {
-            status["capabilities"] = Self.operations.filter { writesEnabled || !["createNote", "updateNote", "deleteNote", "restoreNote"].contains($0) }.sorted()
+            status["capabilities"] = Self.operations.subtracting(excluded).filter { writesEnabled || !LocalReadServer.writes.contains($0) }.sorted()
             reply["data"] = status
         }
         return reply

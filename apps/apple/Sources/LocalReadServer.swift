@@ -14,6 +14,9 @@ struct LocalReadConfiguration: Codable, Sendable {
 // Mutable network state is confined to queue after start; credential fields are immutable.
 final class LocalReadServer: @unchecked Sendable {
     typealias Handler = (String, [String: Any]) async -> [String: Any]
+    static let writes: Set<String> = ["createNote", "updateNote", "deleteNote", "restoreNote", "patchProperty", "submitProposal"]
+    static let operations = writes.union(["getStatus", "queryNotes", "getNote", "listTags", "getTrash", "getTrashedNote",
+                                          "listProposals", "listHistory", "listNotes", "getNotes", "listChanges", "listProperties"])
     private let vaultId: String
     private let instanceId = UUID().uuidString
     private let token: String
@@ -110,10 +113,9 @@ final class LocalReadServer: @unchecked Sendable {
               secureEquals(request["token"] as? String ?? "", token),
               request["instanceId"] as? String == instanceId,
               request["vaultId"] as? String == vaultId else { return error("UNAUTHORIZED", "Connection authorization expired", id: requestId) }
-        let operations = ["getStatus", "queryNotes", "getNote", "listTags", "getTrash", "getTrashedNote", "createNote", "updateNote", "deleteNote", "restoreNote"]
-        guard let operation = request["operation"] as? String, operations.contains(operation),
+        guard let operation = request["operation"] as? String, Self.operations.contains(operation),
               let params = request["params"] as? [String: Any] else { return error("INVALID_ARGUMENT", "Operation not allowed", id: requestId) }
-        if ["createNote", "updateNote", "deleteNote", "restoreNote"].contains(operation) {
+        if Self.writes.contains(operation) {
             guard allowsWrites else { return error("WRITE_DISABLED", "Explicit MCP write authorization required", id: requestId) }
             guard let binding = params["binding"] as? [String: Any],
                   binding["vaultId"] as? String == vaultId, binding["instanceId"] as? String == instanceId else {

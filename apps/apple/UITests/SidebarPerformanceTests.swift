@@ -573,6 +573,43 @@ final class SidebarPerformanceTests: XCTestCase {
         add(shot)
     }
 
+    func testKnowledgeAttributionAndPropertyRoundTrip() throws {
+        let id = UUID().uuidString.lowercased()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        app.launchArguments = try fixtureVaultArguments(folder: folder, vaultID: id)
+        let file = folder.appendingPathComponent("渡口.md")
+        let marks = #"[{"kind":"example","quote":"试开夜航","source":"模型 A"},{"kind":"decision","quote":"保留访谈","source":"会议 A"},{"kind":"decision","quote":"旧稿","source":"旧会议"}]"#
+        let header = String(decoding: try JSONEncoder().encode(marks), as: UTF8.self)
+        let body = "试开夜航\n保留访谈\n#港湾 ![[photo.png]]"
+        try "---\nmc_project: Bay\nmc_origins: \(header)\nforeign: {x: 1} # keep\n---\n\(body)"
+            .write(to: file, atomically: true, encoding: .utf8)
+        launchToNavigation()
+        app.buttons["tab-notes"].tap()
+        app.buttons["打开 渡口"].tap()
+        app.buttons["查看属性"].tap()
+        let project = app.buttons["property-value-property:mc_project"]
+        XCTAssertTrue(project.waitForExistence(timeout: 8))
+        XCTAssertEqual(project.label, "项目")
+        XCTAssertEqual(project.value as? String, "Bay")
+        let summary = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "假设示例 · 模型 A")).firstMatch
+        XCTAssertTrue(summary.waitForExistence(timeout: 5))
+        XCTAssertTrue(summary.label.contains("本人确认的决定 · 会议 A"))
+        XCTAssertTrue(summary.label.contains("原文变化或重复，待复核 · 旧会议"))
+        keepScreenshot("knowledge-ios")
+        project.tap()
+        let value = app.descendants(matching: .any)["property-value"].firstMatch
+        value.tap()
+        value.typeText("X")
+        app.buttons["保存"].tap()
+        XCTAssertTrue(project.waitForExistence(timeout: 8))
+        XCTAssertTrue((project.value as? String)?.contains("X") == true)
+        let result = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertTrue(result.contains("mc_origins: " + header))
+        XCTAssertTrue(result.contains("foreign: {x: 1} # keep"))
+        XCTAssertTrue(result.hasSuffix(body))
+    }
+
     func testLibraryChoicePropertiesAppearAndFilterNotes() throws {
         let id = UUID().uuidString.lowercased()
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id)

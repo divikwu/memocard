@@ -65,12 +65,19 @@ public func inlineTags(_ body: String) -> [String] {
     }
 }
 
+private let obsidianHeader = try! NSRegularExpression(pattern: #"^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)"#)
+
+// Validate body-only writes with exactly the same parser as disk reads,
+// including a UTF-8 BOM or CRLF. A lone horizontal rule stays body text.
+func hasKnowledgeHeader(_ body: String) -> Bool {
+    obsidianHeader.firstMatch(in: body, range: NSRange(body.startIndex..., in: body)) != nil
+}
+
 func parseObsidianNote(_ data: Data, relativePath: String, vaultID: String, identity: FileIdentity, modified: Date) throws -> ParsedNote {
     guard let decoded = String(data: data, encoding: .utf8) else { throw VaultError(code: "INVALID_NOTE", message: "笔记必须为 UTF-8 Markdown 文件。") }
     // Foundation validates UTF-8 but strips a leading BOM. Keep it in the original header.
     let source = data.starts(with: [0xEF, 0xBB, 0xBF]) ? String(decoding: data, as: UTF8.self) : decoded
-    let regex = try! NSRegularExpression(pattern: #"^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)"#)
-    let match = regex.firstMatch(in: source, range: NSRange(source.startIndex..., in: source))
+    let match = obsidianHeader.firstMatch(in: source, range: NSRange(source.startIndex..., in: source))
     var header = source.hasPrefix("\u{FEFF}") ? "\u{FEFF}" : ""
     var root = Node([(Node, Node)]())
     if let match, let whole = Range(match.range, in: source), let yaml = Range(match.range(at: 1), in: source) {

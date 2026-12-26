@@ -39,6 +39,7 @@ function clearCardPress(event: PointerEvent<HTMLButtonElement>) {
 export type NoteCollectionProps = {
   home?: { tab: "recent" | "pinned"; pinnedCount: number; onTabChange: (tab: "recent" | "pinned") => void };
   heading?: ReactNode;
+  toolbarAction?: ReactNode;
   hidden?: boolean;
   notes: Note[];
   activeTag?: string | null;
@@ -174,7 +175,7 @@ function NoteTypeTabs({ disabled, scrollerRef, children }: Pick<NoteCollectionFi
   </TabsList>;
 }
 
-export function NoteCollection({ home, heading, hidden, notes, activeTag, recentTags, loading = false, tagFiltersDisabled, filters, children, hasMore, paging, loadMoreDisabled, canOpen, canCreate, showCreateInToolbar = true, onNewNote, onOpen, onSelectTag, onSelectRecentTag = onSelectTag, onSelectAll, onLoadMore, onError, formatDate }: NoteCollectionProps) {
+export function NoteCollection({ home, heading, toolbarAction, hidden, notes, activeTag, recentTags, loading = false, tagFiltersDisabled, filters, children, hasMore, paging, loadMoreDisabled, canOpen, canCreate, showCreateInToolbar = true, onNewNote, onOpen, onSelectTag, onSelectRecentTag = onSelectTag, onSelectAll, onLoadMore, onError, formatDate }: NoteCollectionProps) {
   const [layout, changeLayout] = useCollectionLayout();
   const recentTagScroller = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -237,7 +238,7 @@ export function NoteCollection({ home, heading, hidden, notes, activeTag, recent
 
   if (home) return <Tabs hidden={hidden} value={home.tab} onValueChange={value => { if (value === "recent" || value === "pinned") home.onTabChange(value); }} className="ui-note-collection" data-slot="note-collection" data-layout={layout}>
     <div className="ui-note-toolbar"><div className="ui-note-home-tabs">{isIOSNative ? <IOSInlineSegments title="主页内容" value={home.tab}
-      options={[{ id: "recent", title: "最近更新" }, { id: "pinned", title: `已固定 ${home.pinnedCount}` }]} onChange={home.onTabChange} /> : <TabsList variant="line" aria-label="主页内容"><TabsTrigger value="recent"><HugeiconsIcon icon={Clock03Icon} aria-hidden="true" strokeWidth={2} />最近更新</TabsTrigger><TabsTrigger value="pinned"><HugeiconsIcon icon={PinIcon} aria-hidden="true" strokeWidth={2} />已固定<span className="text-xs text-secondary tabular-nums">{home.pinnedCount}</span></TabsTrigger><Suspense fallback={null}><TabsIndicator /></Suspense></TabsList>}</div><div className="ui-note-actions">{loading && notes.length > 0 && <Spinner aria-hidden="true" className="text-icon-secondary" />}{layoutButtons}</div></div>
+      options={[{ id: "recent", title: "最近更新" }, { id: "pinned", title: `已固定 ${home.pinnedCount}` }]} onChange={home.onTabChange} /> : <TabsList variant="line" aria-label="主页内容"><TabsTrigger value="recent"><HugeiconsIcon icon={Clock03Icon} aria-hidden="true" strokeWidth={2} />最近更新</TabsTrigger><TabsTrigger value="pinned"><HugeiconsIcon icon={PinIcon} aria-hidden="true" strokeWidth={2} />已固定<span className="text-xs text-secondary tabular-nums">{home.pinnedCount}</span></TabsTrigger><Suspense fallback={null}><TabsIndicator /></Suspense></TabsList>}</div><div className="ui-note-actions">{toolbarAction}{loading && notes.length > 0 && <Spinner aria-hidden="true" className="text-icon-secondary" />}{layoutButtons}</div></div>
     <TabsContent value={home.tab}>{content}</TabsContent>
   </Tabs>;
 
@@ -255,7 +256,7 @@ export function NoteCollection({ home, heading, hidden, notes, activeTag, recent
             aria-label={`筛选最近标签 ${name}`} disabled={tagFiltersDisabled} onClick={() => onSelectRecentTag(name)}><span data-ui-tooltip-overflow>{name}</span></Button>)}
         </div>}
       {heading}
-      <div className="ui-note-actions">{showCreateInToolbar && <CreateButton disabled={!canCreate} onClick={onNewNote}>新建</CreateButton>}{filters && <NoteCollectionFilters {...filters} disabled={tagFiltersDisabled} />}{layoutButtons}</div>
+      <div className="ui-note-actions">{toolbarAction}{showCreateInToolbar && <CreateButton disabled={!canCreate} onClick={onNewNote}>新建</CreateButton>}{filters && <NoteCollectionFilters {...filters} disabled={tagFiltersDisabled} />}{layoutButtons}</div>
     </div>
     {filters ? <TabsContent value={typeTab}>{content}</TabsContent> : content}
   </Tabs>;
