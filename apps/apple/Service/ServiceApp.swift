@@ -98,8 +98,12 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         webStatus.isEnabled = false
         menu.addItem(webStatus)
         menu.addItem(.separator())
-        for (index, vault) in host.registeredVaults.enumerated() {
-            let entry = item(vault.name, #selector(activateVault(_:)), enabled: !vault.active)
+        let vaults = host.registeredVaults
+        let removal = NSMenu()
+        for (index, vault) in vaults.enumerated() {
+            let duplicate = vaults.contains { $0.name == vault.name && $0.id != vault.id }
+            let name = duplicate ? "\(vault.name) (\(vault.id.prefix(8)))" : vault.name
+            let entry = item(name, #selector(activateVault(_:)), enabled: !vault.active)
             if index < 9 {
                 entry.keyEquivalent = String(index + 1)
                 entry.keyEquivalentModifierMask = [.option]
@@ -107,10 +111,18 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             entry.state = vault.active ? .on : .off
             entry.representedObject = vault.id
             menu.addItem(entry)
+            if !vault.active {
+                let option = item(name, #selector(removeVaultRecord(_:)))
+                option.representedObject = vault.id
+                removal.addItem(option)
+            }
         }
-        if !host.registeredVaults.isEmpty { menu.addItem(.separator()) }
+        if !vaults.isEmpty { menu.addItem(.separator()) }
         menu.addItem(item(host.currentVaultName == "未选择笔记库" ? "打开已有笔记库…" : "切换笔记库…", #selector(selectVault)))
         menu.addItem(item("创建新笔记库…", #selector(createVault)))
+        if removal.numberOfItems > 0 {
+            menu.addItem(withTitle: "从列表移除", action: nil, keyEquivalent: "").submenu = removal
+        }
         menu.addItem(.separator())
         menu.addItem(item("打开 Web", #selector(openWeb), enabled: true))
         menu.addItem(item("复制访问链接", #selector(copyLink), enabled: true))
@@ -137,7 +149,7 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func mcpPermissions(_ host: ServiceHost) -> NSMenuItem {
         let entry = NSMenuItem(title: "MCP 笔记库权限", action: nil, keyEquivalent: "")
         let list = NSMenu()
-        let vaults = host.registeredVaults
+        let vaults = host.mcpVaults
         if vaults.isEmpty { list.addItem(withTitle: "请先打开或创建笔记库", action: nil, keyEquivalent: "") }
         for vault in vaults {
             let current = host.mcpAccess(for: vault.id)
@@ -192,6 +204,16 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func activateVault(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
         run(failureTitle: "无法切换笔记库") { try await self.host.chooseRegisteredVault(id: id) }
+    }
+    @objc private func removeVaultRecord(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        let alert = NSAlert()
+        alert.messageText = "从列表移除「\(sender.title)」？"
+        alert.informativeText = "只移除此 Mac 上的记录。笔记库文件和草稿都会保留，MCP 权限不变。以后可以重新打开该文件夹。"
+        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: "移除")
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        run(failureTitle: "无法移除笔记库记录") { try self.host.removeVaultRecord(id: id) }
     }
     @objc private func createVault() { run { try await self.host.chooseVault(create: true) } }
     @objc private func openWeb() { run { try await self.host.openWeb() } }

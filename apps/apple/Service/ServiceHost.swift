@@ -79,6 +79,10 @@ final class ServiceHost {
     func mcpOnline(_ id: String) -> Bool { mcp.session(for: id) != nil }
     var mcpEnabled: Bool { defaults.bool(forKey: "mcpEnabled") }
     var registeredVaults: [(id: String, name: String, active: Bool)] { vaultRegistry.listed }
+    // An independent MCP grant must remain manageable after its Web shortcut is removed.
+    var mcpVaults: [StoredVaultRecord] {
+        vaultRegistry.records + mcp.grantedRecords.filter { vaultRegistry.record(id: $0.id) == nil }
+    }
     private var webRestartFile: URL { localDataURL.appendingPathComponent("LocalWeb/restart.json") }
 
     func waitUntilRestored() async { await restoreTask?.value }
@@ -128,6 +132,18 @@ final class ServiceHost {
 
     func chooseRegisteredVault(id: String) async throws {
         _ = try await activateVault(id: id, reconnect: false)
+    }
+
+    func removeVaultRecord(id: String) throws {
+        guard !selectingVault else { throw fault("BUSY", "请先完成当前笔记库选择") }
+        guard id != vaultID, id != vaultRegistry.activeID else {
+            throw fault("INVALID_ARGUMENT", "请先切换到其他笔记库，再移除当前笔记库的记录。")
+        }
+        var next = vaultRegistry
+        guard next.removeInactive(id: id) else { throw fault("NOT_FOUND", "找不到这条笔记库记录。") }
+        defaults.set(try JSONEncoder().encode(next.records), forKey: "vaultBookmarks")
+        vaultRegistry = next
+        stateChanged?()
     }
 
     private func restoreVault(attempt: UUID) async {
@@ -234,7 +250,7 @@ final class ServiceHost {
 
     private let webOperations: Set<String> = [
         "getPhotoMap", "getPhotoPlace", "openPhotoMap",
-        "getEnvironment", "getStatus", "selectVault", "listVaults", "activateVault", "queryNotes", "getNote", "listTags", "listFolders",
+        "getEnvironment", "getStatus", "selectVault", "listVaults", "activateVault", "removeVaultRecord", "queryNotes", "getNote", "listTags", "listFolders",
         "resolveLink", "getPhotoInfo", "getDrafts", "saveDraft", "dismissDraftReminder", "deleteDraft", "deleteNote", "getTrash", "getTrashedNote", "restoreNote", "permanentlyDeleteNote", "saveNote", "getNotePins", "setNotePinned", "getTagPreferences", "setTagPreferences", "getNoteProperties", "updateNoteProperty", "setNoteCreatedAt", "getPropertyLabels", "renamePropertyLabel", "getPropertyLayout", "setPropertyLayout", "getPropertyIcons", "setPropertyIcon", "importAttachment",
     ]
 
@@ -251,7 +267,11 @@ final class ServiceHost {
                 let create = params["create"] as? Bool ?? false
                 return ["ok": true, "data": try await selectVault(create: create, reconnect: true)]
             }
-            if operation == "listVaults" {
+            if operation == "listVaults" || operation == "removeVaultRecord" {
+                if operation == "removeVaultRecord" {
+                    guard let id = params["vaultId"] as? String, !id.isEmpty else { throw fault("INVALID_ARGUMENT", "请选择笔记库") }
+                    try removeVaultRecord(id: id)
+                }
                 return ["ok": true, "data": ["vaults": registeredVaults.map { ["vaultId": $0.id, "name": $0.name, "active": $0.active] }]]
             }
             if operation == "activateVault" {
@@ -262,7 +282,7 @@ final class ServiceHost {
                 return ["ok": true, "data": [
                     "platform": "web", "phase": "M1", "storage": "local-web", "mcpEnabled": vaultID.map { mcp.session(for: $0) === webVault } ?? false,
                     "mcpWritesEnabled": vaultID.map { mcp.session(for: $0) === webVault && mcp.access(for: $0) == .readWrite } ?? false,
-                    "webEnabled": true, "vaultBinding": webBinding.uuidString.lowercased(), "capabilities": ["selectVault", "createVault", "listVaults", "activateVault", "pickImage", "openExternal"],
+                    "webEnabled": true, "vaultBinding": webBinding.uuidString.lowercased(), "capabilities": ["selectVault", "createVault", "listVaults", "activateVault", "removeVaultRecord", "pickImage", "openExternal"],
                 ]]
             }
             let selectedStore = store
@@ -284,7 +304,7 @@ final class ServiceHost {
             } else if operation == "getStatus" {
                 var value = try await status(of: selectedStore, binding: vaultURL == nil ? nil : generation, background: params["background"] as? Bool ?? false)
                 value["capabilities"] = (value["capabilities"] as? [String] ?? []).filter { webOperations.contains($0) }
-                    + ["selectVault", "createVault", "listVaults", "activateVault", "pickImage", "openExternal"]
+                    + ["selectVault", "createVault", "listVaults", "activateVault", "removeVaultRecord", "pickImage", "openExternal"]
                 data = value
             } else {
                 let encoded = try JSONSerialization.data(withJSONObject: params)
@@ -469,7 +489,7 @@ final class ServiceHost {
         var transferred = false
         defer { if !transferred { selected.stopAccessingSecurityScopedResource() } }
         if !create {
-            let existing = registeredVaults.compactMap { mcp.session(for: $0.id) } + [webVault].compactMap { $0 }
+            let existing = mcpVaults.compactMap { mcp.session(for: $0.id) } + [webVault].compactMap { $0 }
             if let session = existing.first(where: {
                 (expectedVaultID == nil || $0.id == expectedVaultID) && $0.url.standardizedFileURL == selected.standardizedFileURL
             }) {
@@ -576,7 +596,7 @@ final class ServiceHost {
 
     func setMCPAccess(for id: String, to access: MCPAccess, pickDirectory: Bool = false) async throws {
         await waitUntilRestored()
-        guard let record = vaultRegistry.record(id: id) else { throw fault("NOT_FOUND", "找不到这条笔记库记录。") }
+        guard let record = mcpVaults.first(where: { $0.id == id }) else { throw fault("NOT_FOUND", "找不到这条笔记库记录。") }
         mcpSelection = UUID()
         let selection = mcpSelection, selectedVault = vaultAttempt
         defer { stateChanged?() }

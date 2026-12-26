@@ -28,6 +28,12 @@ public struct VaultRegistry: Equatable, Sendable {
 
     public func record(id: String) -> StoredVaultRecord? { records.first { $0.id == id } }
 
+    public mutating func removeInactive(id: String) -> Bool {
+        guard id != activeID, let index = records.firstIndex(where: { $0.id == id }) else { return false }
+        records.remove(at: index)
+        return true
+    }
+
     public mutating func remember(_ record: StoredVaultRecord) {
         if let index = records.firstIndex(where: { $0.id == record.id }) {
             records[index] = record

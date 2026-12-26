@@ -87,6 +87,8 @@
 | `apps/ui/ui/business/TagsLoading.tsx` | 标签加载 | 标签目录布局和标签组占位；保留读取状态 | tag / state / theme | `apps/ui/ui/stories/web-workspace.stories.tsx` | 页面模块和标签数据读取共用标签组占位 |
 | `apps/ui/ui/business/TrashPage.tsx` | 当前回收站视图与原生投影 | 读取、只读预览、恢复、永久删除与确认/失败 | trash / state / destructive | `apps/ui/ui/business/TrashPage.test.tsx`；`apps/ui/ui/stories/web-workspace.stories.tsx` | 真实回收文件和跨进程状态另验 |
 | `apps/ui/ui/business/TrashLoading.tsx` | 回收站加载 | 标题、日期与操作列占位 | trash / state / responsive | `apps/ui/ui/business/TrashPage.test.tsx` | 操作占位随永久删除能力调整 |
+| `apps/ui/ui/business/use-vault-actions.tsx` | 笔记库菜单操作 | 切换、区分同名库、按服务能力显示非当前库的移除入口 | navigation / state | `apps/ui/src/App.test.tsx` | 侧栏和更多面板共用 |
+| `apps/ui/ui/business/VaultRemovalDialog.tsx` | 移除笔记库记录确认框 | 取消、提交、失败重试与列表更新 | overlay / state | `apps/ui/src/App.test.tsx` | 仅移除本机记录，保留文件、草稿和 MCP 授权 |
 | `apps/ui/ui/business/property-confirmation.tsx` | 当前属性内部控件 | 共享属性控制器的控件/确认/Popover→Sheet适配 | property / overlay / state | `apps/ui/ui/business/NoteProperties.test.tsx`；`apps/ui/ui/stories/business-note-properties.stories.tsx` | 内部组合无需独立Story；嵌套弹层/软键盘另验 |
 | `apps/ui/ui/business/property-editors.tsx` | 当前属性内部控件 | 共享属性控制器的控件/确认/Popover→Sheet适配 | property / overlay / state | `apps/ui/ui/business/NoteProperties.test.tsx`；`apps/ui/ui/stories/business-note-properties.stories.tsx` | 内部组合无需独立Story；嵌套弹层/软键盘另验 |
 | `apps/ui/ui/business/property-icon-catalog.tsx` | 属性与标签图标 | 默认图标、Emoji 与按需加载的已选图标 | property / tag / icon | `apps/ui/test-support/ui-quality.browser.tsx` | 随属性与标签维护 |

@@ -1705,6 +1705,11 @@
           "value": "var(--font-size-sm)"
         },
         {
+          "source": "apps/ui/ui/business/VaultRemovalDialog.tsx",
+          "scope": "text-sm",
+          "value": "var(--font-size-sm)"
+        },
+        {
           "source": "apps/ui/ui/components/accordion.tsx",
           "scope": "text-sm",
           "value": "var(--font-size-sm)"
@@ -2714,6 +2719,11 @@
         {
           "source": "apps/ui/ui/web/WebMoreDrawer.css",
           "scope": ".web-more-drawer-item",
+          "value": "var(--font-weight-normal)"
+        },
+        {
+          "source": "apps/ui/ui/web/WebMoreDrawer.tsx",
+          "scope": "font-normal",
           "value": "var(--font-weight-normal)"
         }
       ]
@@ -4573,6 +4583,11 @@
         },
         {
           "source": "apps/ui/ui/business/TrashPage.tsx",
+          "scope": "text-sm",
+          "value": "var(--tw-leading, var(--text-sm--line-height))"
+        },
+        {
+          "source": "apps/ui/ui/business/VaultRemovalDialog.tsx",
           "scope": "text-sm",
           "value": "var(--tw-leading, var(--text-sm--line-height))"
         },

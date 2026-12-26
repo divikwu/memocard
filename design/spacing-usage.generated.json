@@ -246,6 +246,7 @@
       "value": "1",
       "consumers": [
         "apps/ui/ui/business/MobileTagActions.tsx",
+        "apps/ui/ui/business/sidebar.tsx",
         "apps/ui/ui/business/tag-navigation-editor.tsx",
         "apps/ui/ui/components/badge.tsx",
         "apps/ui/ui/components/button.tsx",
@@ -257,6 +258,7 @@
         "apps/ui/ui/components/tabs.tsx",
         "apps/ui/ui/components/toggle.tsx",
         "apps/ui/ui/web/NoteAppearanceMenu.tsx",
+        "apps/ui/ui/web/WebMoreDrawer.tsx",
         "apps/ui/ui/web/WebSettings.tsx"
       ]
     },

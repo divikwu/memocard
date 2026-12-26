@@ -28,6 +28,8 @@ Bare URL markers (`http://`, `https://`, `www.`) accept ASCII case variants; Uni
 
 The menu bar service exchanges a one-use fragment token at `POST /api/session` for an HttpOnly SameSite=Strict cookie. `POST /api/bridge` carries the same versioned envelope, and same-origin requests to `/api/assets/<relativePath>` require the session. The service supports native directory selection through `selectVault`, `listVaults`, and `activateVault`. The browser handles image selection and external links.
 
+When advertised, `removeVaultRecord` accepts `{ vaultId }` over the authenticated local Web bridge and returns the updated `{ vaults }` in the same format as `listVaults`. Only inactive entries can be removed. This operation forgets the switcher entry on this Mac without opening the folder or changing files, drafts, the active session or independent MCP grants. Opening the folder again restores its entry.
+
 `memocard-service://open-web` asks the installed service to create an authorized page. The command accepts neither file paths nor return URLs. Configure MCP consent and export its connection file from the service menu. See [local Web](../../docs/LOCAL_WEB.md) for session and recovery behavior.
 
 M1 UI includes honest setup/empty state, draft+save, cards/search/preview, native image import, and status. No mock persistence or fake completed statistics/trash. M2/M3 operations stay unavailable until platform gate passes.

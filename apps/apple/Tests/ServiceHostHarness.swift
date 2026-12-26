@@ -87,12 +87,13 @@ final class ServiceHostController {
                 MCPAuthorization.grantWrites(in: defaults)
             case "enable": try await host.enableMCP()
             case "access":
-                guard let vault = host.registeredVaults.first(where: { $0.name == command["name"] }),
+                guard let vault = host.mcpVaults.first(where: { $0.name == command["name"] }),
                       let access = command["access"].flatMap(MCPAccess.init(rawValue:)) else { throw NSError(domain: "BAD_FIXTURE", code: 1) }
                 try await host.setMCPAccess(for: vault.id, to: access)
             case "switch":
                 guard let vault = host.registeredVaults.first(where: { $0.name == command["name"] }) else { throw NSError(domain: "BAD_FIXTURE", code: 1) }
                 try await host.chooseRegisteredVault(id: vault.id)
+            case "reopen-first-folder": try await host.regressionOpenFolder(root.appendingPathComponent("Vault A"))
             case "web-launch": data = ["url": try await host.regressionWebLaunch().absoluteString]
             case "mock-photo-place":
                 host.lookupPhotoPlace = { [unowned self] location in

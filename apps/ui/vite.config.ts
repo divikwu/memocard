@@ -55,6 +55,9 @@ export default defineConfig({
       // Keep local bootstrap modules separate from the eager UI groups:
       // browser-runtime awaits a dynamic storage graph that imports shared local helpers.
       { name: "initial-vendor", test: /node_modules/, tags: ["$initial"] },
+      // Share the bridge's synchronous helpers across the shell and lazy vault menus.
+      // Do not group browser-runtime here: it awaits the browser storage graph.
+      { name: "bridge-helpers", test: /\/apps\/ui\/src\/(client-mode|web-connection|uuid|error-messages)\.ts$/, tags: ["$initial"], includeDependenciesRecursively: false },
       // Coalesce only eager UI modules. Pulling their shared storage dependencies
       // into this chunk would create an async bootstrap cycle with browser-runtime.
       { name: "initial-ui", test: /\/apps\/ui\/ui\//, tags: ["$initial"], includeDependenciesRecursively: false },

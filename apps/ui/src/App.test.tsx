@@ -59,7 +59,7 @@ function setMobileViewport() {
 
 beforeAll(async () => {
   // Keep cold module transformation outside the UI assertion timeout.
-  await Promise.all([import("@ui/business/NoteCollection"), import("@ui/business/sidebar"), import("@ui/business/QuickCapture"), import("@ui/business/HomeMascot"), import("@ui/business/Editor"), import("@ui/web/WebSettings"), import("@ui/web/layouts/rail")]);
+  await Promise.all([import("@ui/business/NoteCollection"), import("@ui/business/sidebar"), import("@ui/business/QuickCapture"), import("@ui/business/HomeMascot"), import("@ui/business/Editor"), import("@ui/web/WebSettings"), import("@ui/web/WebMoreDrawer"), import("@ui/business/VaultRemovalDialog"), import("@ui/web/layouts/rail")]);
 }, 30_000);
 
 beforeEach(() => {
@@ -760,9 +760,64 @@ describe("note workspace", () => {
     await userEvent.click(screen.getByRole("button", { name: "设置" }));
     await userEvent.click(await screen.findByRole("button", { name: "笔记库操作（切换）" }));
     const vaultDrawer = await screen.findByRole("dialog", { name: "切换笔记库" });
+    expect(within(vaultDrawer).queryByRole("button", { name: /移除/ })).toBeNull();
     fireEvent.click(within(vaultDrawer).getByRole("button", { name: "另一个库" }));
     await waitFor(() => expect(bridge.request).toHaveBeenCalledWith("activateVault", { vaultId: "other-vault" }));
     expect(bridge.reconnect).toHaveBeenCalledWith("http://127.0.0.1:5194/#/connect?token=other");
+  });
+
+  it("confirms removal of an inactive shortcut, keeps failed rows and updates shortcuts without switching vaults", async () => {
+    bridge.web = true;
+    window.history.replaceState(null, "", "#/settings");
+    const implementation = bridge.request.getMockImplementation()!;
+    const active = { vaultId: status.vaultId, name: "当前库", active: true };
+    let vaults = [active, { vaultId: "other-vault", name: "另一个库", active: false }];
+    let attempts = 0;
+    let holdRefresh = false;
+    let finishRefresh: (() => void) | undefined;
+    bridge.request.mockImplementation((operation, params) => {
+      if (operation === "getEnvironment") return Promise.resolve({ platform: "web", storage: "local-web", capabilities: ["listVaults", "activateVault", "removeVaultRecord"] });
+      if (operation === "listVaults" && holdRefresh) {
+        const snapshot = { vaults };
+        return new Promise(resolve => { finishRefresh = () => resolve(snapshot); });
+      }
+      if (operation === "listVaults") return Promise.resolve({ vaults });
+      if (operation === "removeVaultRecord") {
+        if (++attempts === 1) return Promise.reject(new Error("请先完成当前笔记库选择"));
+        vaults = [active];
+        return Promise.resolve({ vaults });
+      }
+      return implementation(operation, params);
+    });
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "笔记库操作（切换）" }));
+    const drawer = await screen.findByRole("dialog", { name: "切换笔记库" });
+    expect(within(drawer).queryByRole("button", { name: "移除「当前库」" })).toBeNull();
+    const ask = async () => {
+      await userEvent.click(within(drawer).getByRole("button", { name: "移除「另一个库」" }));
+      return within(await screen.findByRole("dialog", { name: "从列表移除「另一个库」？" }));
+    };
+    const dialog = await ask();
+    expect(dialog.getByText(/笔记库文件和草稿都会保留/)).toBeTruthy();
+    fireEvent.keyDown(window, { altKey: true, code: "Digit2" });
+    expect(bridge.request).not.toHaveBeenCalledWith("activateVault", expect.anything());
+    await userEvent.click(dialog.getByRole("button", { name: "取消" }));
+    expect(attempts).toBe(0);
+    const retry = await ask();
+    await userEvent.click(retry.getByRole("button", { name: "移除" }));
+    expect((await retry.findByRole("alert")).textContent).toContain("请先完成");
+    expect(drawer.textContent).toContain("另一个库");
+    holdRefresh = true;
+    fireEvent.focus(window);
+    await waitFor(() => expect(finishRefresh).toBeDefined());
+    await userEvent.click(retry.getByRole("button", { name: "移除" }));
+    await waitFor(() => expect(within(drawer).getByRole("button", { name: /当前笔记库/ })).toBeTruthy());
+    await act(async () => { finishRefresh!(); });
+    expect(drawer.textContent).not.toContain("另一个库");
+    expect(bridge.request).toHaveBeenCalledWith("removeVaultRecord", { vaultId: "other-vault" });
+    fireEvent.keyDown(window, { altKey: true, code: "Digit2" });
+    expect(bridge.request).not.toHaveBeenCalledWith("activateVault", expect.anything());
+    expect(bridge.reconnect).not.toHaveBeenCalled();
   });
 
   it("switches the first nine registered vaults with Option-number outside editable controls", async () => {

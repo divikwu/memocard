@@ -29,6 +29,7 @@ export interface WorkspaceNavigationProps {
   onSearch: () => void;
   onSelectVault: (create: boolean) => void;
   onActivateVault: (vaultId: string) => void;
+  onVaultListChange?: (vaults: RegisteredVault[]) => void;
   onReauthorize: () => void;
   canRefresh?: boolean;
   onRefresh?: () => void;
@@ -60,11 +61,4 @@ export function workspaceActions(p: WorkspaceNavigationProps) {
     refresh: action("刷新笔记库", !p.canRefresh, () => p.onRefresh?.()),
     drafts: action(`保留草稿（${p.draftCount ?? 0}）`, !p.onOpenDrafts, () => p.onOpenDrafts?.()),
   };
-}
-
-export function workspaceVaultActions(p: WorkspaceNavigationProps, vaults = p.registeredVaults ?? []) {
-  return vaults.map(vault => ({ ...vault, disabled: p.working, run: () => {
-    if (p.working) return;
-    if (vault.active) p.onNavigate("notes", undefined, undefined); else p.onActivateVault(vault.vaultId);
-  } }));
 }

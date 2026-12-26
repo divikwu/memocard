@@ -36,6 +36,9 @@ extension ServiceHost {
       "params": ["background": true], "_authorizationEpoch": webAuthorizationEpoch])
   }
   func regressionWebLaunch() async throws -> URL { try await launchURL() }
+  func regressionOpenFolder(_ folder: URL) async throws {
+    _ = try await switchVault(to: folder, bookmark: authorize(folder), create: false, reconnect: false)
+  }
   func regressionRestoreMCP() async { await restoreMCP() }
 }
 `);
@@ -249,6 +252,73 @@ test('a missing registered folder gives the reason and recovery steps in the men
   assert.equal(web.error.message, menu.message);
   assert.equal((await (await request('getStatus', { background: true })).json()).data.vaultName, 'Vault A');
   assert.deepEqual((await f.call('getStatus')).binding, before);
+});
+
+test('removeVaultRecord forgets an inactive folder without writing files, switching Web or changing MCP', async t => {
+  const f = await fixture(t);
+  const request = await webSession((await f.host.command('web-launch')).data.url);
+  const call = async (op, params) => (await request(op, params)).json();
+  const { data: env } = await call('getEnvironment');
+  assert.ok(env.capabilities.includes('removeVaultRecord'));
+  const { data: { vaults } } = await call('listVaults');
+  const [active, other] = vaults;
+  assert.equal((await call('removeVaultRecord', { vaultId: active.vaultId })).error.code, 'INVALID_ARGUMENT');
+  assert.equal((await call('removeVaultRecord', {})).error.code, 'INVALID_ARGUMENT');
+  assert.equal((await call('removeVaultRecord', { vaultId: randomUUID() })).error.code, 'NOT_FOUND');
+  assert.deepEqual((await call('listVaults')).data.vaults, vaults);
+
+  const folder = join(f.root, other.name);
+  await mkdir(join(folder, 'assets'), { recursive: true });
+  await writeFile(join(folder, 'note.md'), '---\ncustom: preserved\n---\n![](assets/photo.png)');
+  await writeFile(join(folder, 'assets/photo.png'), Buffer.from([0, 1, 2]));
+  const contents = () => Promise.all(['.memocard/vault.json', 'note.md', 'assets/photo.png'].map(file => readFile(join(folder, file))));
+  const files = await contents();
+  assert.equal((await f.host.command('access', { name: other.name, access: 'readOnly' })).error, undefined);
+  const config = await f.config();
+  const result = await call('removeVaultRecord', { vaultId: other.vaultId });
+  assert.deepEqual(result.data.vaults, [active]);
+  assert.deepEqual((await call('listVaults')).data.vaults, [active]);
+  assert.equal((await call('activateVault', { vaultId: other.vaultId })).error.code, 'NOT_FOUND');
+  assert.equal((await call('getEnvironment')).data.vaultBinding, env.vaultBinding);
+  assert.deepEqual(await f.config(), config);
+  assert.deepEqual(await contents(), files);
+
+  assert.equal((await f.restart()).vaultName, active.name);
+  const next = await webSession((await f.host.command('web-launch')).data.url);
+  assert.deepEqual((await (await next('listVaults')).json()).data.vaults, [active]);
+  assert.ok((await f.config()).vaults.some(v => v.vaultId === other.vaultId && v.access === 'readOnly'));
+  assert.equal((await f.host.command('access', { name: other.name, access: 'off' })).error, undefined);
+  assert.equal((await f.config()).vaultId, active.vaultId);
+  assert.deepEqual(await contents(), files);
+});
+
+test('switching away, removing and reopening a folder restores the original vault and draft', async t => {
+  const f = await fixture(t);
+  const open = async () => webSession((await f.host.command('web-launch')).data.url);
+  const first = await open();
+  const { data: { vaults: [a, b] } } = await (await first('listVaults')).json();
+  const draft = { id: randomUUID(), body: 'Unsaved text', tags: [] };
+  assert.equal((await (await first('saveDraft', draft)).json()).ok, true);
+  assert.equal((await f.host.command('switch', { name: b.name })).vaultName, b.name);
+  const second = await open();
+  const removed = await (await second('removeVaultRecord', { vaultId: a.vaultId })).json();
+  assert.deepEqual(removed.data.vaults, [{ ...b, active: true }]);
+  assert.equal((await f.host.command('reopen-first-folder')).vaultName, a.name);
+  const reopened = await open();
+  assert.deepEqual((await (await reopened('listVaults')).json()).data.vaults, [b, a]);
+  const { data: { drafts } } = await (await reopened('getDrafts')).json();
+  assert.ok(drafts.some(item => item.id === draft.id && item.body === draft.body));
+});
+
+test('removeVaultRecord also works when a registered folder is no longer available', async t => {
+  const f = await fixture(t);
+  const request = await webSession((await f.host.command('web-launch')).data.url);
+  const { data: { vaults: [active, missing] } } = await (await request('listVaults')).json();
+  const folder = join(f.root, missing.name);
+  await rm(folder, { recursive: true });
+  const result = await (await request('removeVaultRecord', { vaultId: missing.vaultId })).json();
+  assert.deepEqual(result.data.vaults, [active]);
+  await assert.rejects(stat(folder), { code: 'ENOENT' });
 });
 
 test('a registered vault with missing or damaged metadata gives recovery steps without recreating its identity', async t => {

@@ -153,6 +153,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
   const recentTagFallback = useRef<{ vaultId: string; quickFilter: string | null; tags: string[] } | null>(null);
   const [folderList, setFolderList] = useState<{ vaultId: VaultStatus["vaultId"]; folders: string[] } | null>(null);
   const [registeredVaults, setRegisteredVaults] = useState<RegisteredVault[]>([]);
+  const vaultListRevision = useRef(0);
   const [activeTags, setActiveTags] = useState<string[]>([]);
   const [quickFilters, setQuickFilters] = useState<NoteQuickFilter[]>([]);
   const [contentType, setContentType] = useState<ContentType | null>(null);
@@ -276,9 +277,12 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
         void promise.catch(() => undefined);
         routeNoteRequest.current = { id, generation: current, promise };
       }
+      const revision = vaultListRevision.current;
       const vaultResult = allowed.has("listVaults") ? request<{ vaults: RegisteredVault[] }>("listVaults") : Promise.resolve({ vaults: [] });
       // Attach rejection handling now; the registry does not gate note recovery.
-      const registry = vaultResult.then(value => { if (current === generation.current) setRegisteredVaults(value.vaults); });
+      const registry = vaultResult.then(value => {
+        if (current === generation.current && revision === vaultListRevision.current) setRegisteredVaults(value.vaults);
+      });
       void registry.catch(() => undefined);
       if (!nextStatus.connected) {
         await registry;
@@ -447,7 +451,7 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
 
   useEffect(() => {
     const onVaultShortcut = (event: KeyboardEvent) => {
-      if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.repeat || event.isComposing || working) return;
+      if (!event.altKey || document.querySelector("[data-vault-removal]") || event.metaKey || event.ctrlKey || event.shiftKey || event.repeat || event.isComposing || working) return;
       const match = /^Digit([1-9])$/.exec(event.code);
       if (!match) return;
       const target = event.target;
@@ -883,6 +887,11 @@ export function App({ renderView = renderWebApp, preloadEditor = preloadWebEdito
     canCreate, canChooseVault: chooseAllowed, canCreateVault: createAllowed, needsPermission, working: switchingVault,
     onNavigate: navigate, onNewNote: () => { void newNote(); setMenuOpen(false); }, onSearch: searchNotes,
     onSelectVault: create => void selectVault(create), onActivateVault: vaultId => void activateVault(vaultId),
+    onVaultListChange: capabilities.has("removeVaultRecord") ? vaults => {
+      // Ignore list replies started before the removal completed.
+      vaultListRevision.current++;
+      setRegisteredVaults(vaults);
+    } : undefined,
     onReauthorize: () => void reauthorizeVault(),
   };
   const changeRecoveryOpen = (open:boolean) => {if(deletingDraft.current)return;setRecoveryOpen(open);setRecoveryError(null);if(!open)setDraftToDelete(null);};
